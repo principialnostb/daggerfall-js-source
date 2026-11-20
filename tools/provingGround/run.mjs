@@ -10,7 +10,7 @@
 
 import { chromium } from 'playwright';
 import { createServer } from 'vite';
-import { readFileSync, mkdirSync, existsSync, writeFileSync } from 'node:fs';
+import { readFileSync, mkdirSync, existsSync, writeFileSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -52,15 +52,16 @@ export function laneSeed(lane) {
 async function main() {
   mkdirSync(OUT, { recursive: true });
   process.env.ARENA2_PATH = ARENA2;
+  const studio = command === 'axe-studio-export' ? await import('./axeStudio/capture.mjs') : null;
   const lab = command === 'lab' ? (await import('./lab/server.mjs')).createLabPlugin() : null;
   // LAB2: the ground serves the game alone. A second checkout or a data folder inside the root (a worktree, .dream-*)
   // is neither scanned for entries nor watched - one such copy cost the boot minutes and the server gigabytes.
   const aside = ['**/.proving-ground/**', '**/.claude/**', '**/.dream-*/**', '**/.git/**', '**/ARENA2/**', '**/Morrowind models/**', '**/Mods/**', '**/dist/**'];
-  const server = await createServer({ root: ROOT, configFile: join(ROOT, 'vite.config.js'), logLevel: 'error', plugins: lab ? [lab.plugin] : [],
+  const server = await createServer({ root: ROOT, configFile: join(ROOT, 'vite.config.js'), logLevel: 'error', plugins: studio ? [studio.capturePlugin()] : lab ? [lab.plugin] : [],
     optimizeDeps: { entries: ['play/index.html'] }, server: { port: PORT, strictPort: true, hmr: false, watch: { ignored: aside } } });
   await server.listen();
   const base = `http://localhost:${PORT}`;
-  const context = await chromium.launchPersistentContext(PROFILE, {
+  const context = await chromium.launchPersistentContext(studio ? join(HOME, 'axe-studio-profile') : PROFILE, {
     headless: !opt('headed'),
     viewport: { width: 1280, height: 960 },
     args: ['--use-angle=d3d11', '--ignore-gpu-blocklist', '--enable-gpu-rasterization', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'],
@@ -71,14 +72,15 @@ async function main() {
   const page = wire(context.pages()[0] ?? await context.newPage());
   lab?.watch(page);
   try {
-    await ensureMorrowind(page, base, lab ? '/__lab/blank' : '/');
+    await ensureMorrowind(page, base, studio ? '/__axe-probe' : lab ? '/__lab/blank' : '/', !!studio);
     const lane = opt('lane', 'fork');
     await context.addInitScript({ content: readFileSync(join(ROOT, 'tools', 'provingGround', 'clock.js'), 'utf8') });
     await context.addInitScript(({ seed }) => {
       if (sessionStorage.getItem('__pgSeeded')) return;
       for (const [k, v] of Object.entries(seed)) localStorage.setItem(k, v);
       sessionStorage.setItem('__pgSeeded', '1');
-    }, { seed: laneSeed(lane) });
+    }, { seed: studio ? await studio.captureSeed() : laneSeed(lane) });
+    if (studio) await studio.capture(await boot(context, page, base, lane), opt('output', join(HOME, 'axe-studio-rig.json')));
     if (command === 'boot') await boot(context, page, base, lane);
     if (command === 'session') { const live = await boot(context, page, base, lane); await session(live, lane, server); }
     if (command === 'lab') {
@@ -109,15 +111,17 @@ async function load(page, url, tries = 4) {
   }
 }
 
-async function ensureMorrowind(page, base, door = '/') {
+async function ensureMorrowind(page, base, door = '/', coreFilesOnly = false) {
   await load(page, `${base}${door}`);
   await page.waitForTimeout(3000);
   const stored = await page.evaluate(async () => (await import('/src/scenes/dataSource.js')).storedMorrowindNames());
   if (stored?.length) { console.log(`Morrowind data: ${stored.length} files stored`); return; }
   if (!existsSync(MW_DATA)) throw new Error(`no Morrowind Data Files at ${MW_DATA} (MORROWIND_DATA)`);
   console.log(`attaching Morrowind data from ${MW_DATA} (once) ...`);
-  await page.evaluate(() => { const i = document.createElement('input'); i.type = 'file'; i.id = '__pgDir'; i.webkitdirectory = true; i.multiple = true; document.body.appendChild(i); });
-  await page.setInputFiles('#__pgDir', MW_DATA);
+  await page.evaluate(coreOnly => { const i = document.createElement('input'); i.type = 'file'; i.id = '__pgDir'; i.webkitdirectory = !coreOnly; i.multiple = true; document.body.appendChild(i); }, coreFilesOnly);
+  const files = coreFilesOnly ? readdirSync(MW_DATA).filter(f => /^(Morrowind|Tribunal|Bloodmoon)\.(bsa|esm)$/i.test(f)).map(f => join(MW_DATA, f)) : MW_DATA;
+  if (coreFilesOnly && !files.length) throw Error('Set MORROWIND_DATA to the installed Morrowind Data Files directory');
+  await page.setInputFiles('#__pgDir', files);
   const n = await page.evaluate(async () => {
     const files = [...document.getElementById('__pgDir').files];
     await (await import('/src/scenes/dataSource.js')).storeMorrowindFiles(files);

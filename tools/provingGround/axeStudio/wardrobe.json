@@ -1,0 +1,75 @@
+{
+  "dfjs-mod-settings": {
+    "morrowind-animation": {
+      "FemaleWalk": 0,
+      "NpcFemaleWalk": 1,
+      "PlayerWalkSource": 1,
+      "WalkSourceChoices@ANIM-UI4": true,
+      "NpcMaleWalk": 1,
+      "AnimationOverhaul": 1,
+      "AnimationBlendDuration": 2,
+      "FirstPersonSource": 3,
+      "HitReactionSource": 1,
+      "OpenMWDynamicAnimations": 1,
+      "PlayerRunSource": 1,
+      "SimplyAnimatedCloaks": 1,
+      "AnimationOverhaulChoices@ANIM-UI5": true,
+      "FirstPersonSourceChoices@ANIM-UI5": true,
+      "OpenMWDynamicAnimationsChoices@ANIM-UI5": true,
+      "HitReactionSourceChoices@ANIM-UI5": true,
+      "NpcFemaleRun": 1
+    },
+    "morrowind-textures": {
+      "IntelligentTextures": true,
+      "VurtsBetterClothes": true,
+      "BetterClothesRetextured": true,
+      "BetterMorrowindArmor": false,
+      "WestlysFineClothiers": true,
+      "WestlysFacesRefurbished": false,
+      "CompleteArmorJoints": true,
+      "BetterBodies": true,
+      "SeamlessDMRA": false,
+      "BetterBodiesSource": 2,
+      "SeamlessDMRASource": 1,
+      "HighResolutionBetterBodyFemaleTextures": true,
+      "HighResolutionBetterBodyFemaleTexturesSource": 1,
+      "IntelligentTexturesSource": 2,
+      "VurtsBetterClothesSource": 2,
+      "BetterClothesRetexturedSource": 2,
+      "BetterMorrowindArmorSource": 1,
+      "CompleteArmorJointsSource": 2,
+      "WestlysFineClothiersSource": 2,
+      "WestlysFacesRefurbishedSource": 1,
+      "FirstPersonHands": 1
+    },
+    "eye-of-the-beholder": {
+      "Graphics.LayeredGear": 3
+    }
+  },
+  "mw-character-appearance-identity-v1": {
+    "race": "dark elf",
+    "faceIndex": 9,
+    "female": false,
+    "headId": "b_n_dark elf_m_head_15",
+    "hairId": "b_n_dark elf_m_hair_14"
+  },
+  "mw-character-underwear-v1": false,
+  "mw-character-body-hair-v1": false,
+  "dagger.ui.v1": {
+    "mwSteelHelm": "horned",
+    "mwArmorLooks": {
+      "daggerfall_steel_cuirass": "iron",
+      "daggerfall_steel_left_pauldron": "iron",
+      "daggerfall_steel_right_pauldron": "iron",
+      "daggerfall_steel_gauntlets": "iron",
+      "daggerfall_steel_boots": "iron",
+      "daggerfall_steel_greaves": "iron"
+    },
+    "simplyAnimatedCloaks": false,
+    "modelCustomization": true,
+    "enhancedBattleaxes": true,
+    "mwFullGait": false,
+    "mwBodyMotion": false,
+    "mwClipSmooth": false
+  }
+}

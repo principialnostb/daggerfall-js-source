@@ -229,3 +229,19 @@ systems would leave nothing worth comparing.
 4. The body's capsules: shield, blade and elbows kept out of the trunk and the thighs.
 5. The shield: run, guard and bash.
 6. The owner's game, once.
+
+### Better Axes pose studio
+
+Run `tools/provingGround/axeStudio/Open-Axe-Editor.cmd` on Windows. The local WebGL editor uses the Better Bodies
+character, the elongated Better Axes mesh and the Morrowind Animation Overhaul `idle2w` clip. The artist's saved
+reference is `tools/provingGround/axeStudio/artist-pose.json`. The editor opens the working copy in
+`.proving-ground/axe-user-pose-v3.json` when present. Saving writes that working copy. The reference preserves the
+manually placed axe and hands with automatic grip disabled. Palm sockets constrain the shaft when binding is enabled.
+Finger contact still needs inspection on the posed geometry.
+
+For a fresh export, install the project dependencies and Playwright Chromium, set `MORROWIND_DATA` to the owner's
+Morrowind Data Files and `ARENA2_PATH` to the prepared Daggerfall data. Keep the installed graphics mods and
+`Mods/Animations/Morrowind Animation Overhaul/Data Files/Meshes/Xbase_anim.kf` available. The launcher runs
+`node tools/provingGround/run.mjs axe-studio-export` when the rig is absent. Run that command again after changing
+the character assets. It writes the rig and textures under `.proving-ground/`. The server command is
+`node tools/provingGround/axeStudio/server.mjs` and its local port is 5378.

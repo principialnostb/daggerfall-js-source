@@ -20,6 +20,7 @@
 // not pose still walks) and laid on the pose on the frames that pose (`apply`). The switch is the viewer's (`on`):
 // systems/features.js 'mw-body-motion' - off, the body moves as Morrowind's clips move it.
 
+import { artistAxeActive } from './artistAxeMotion.js';
 import { MW_WEAPON_TYPE, MW_UNITS_PER_METER } from '../../formats/morrowind/mwFirstPerson.js';
 import { getPref } from '../../systems/uiPrefs.js';
 import { algebra, ease, clamp01, smooth, RAD, bodyOf, bodyKindOf, reflect } from './bodyKit.js';
@@ -186,8 +187,8 @@ export function motionWord({
 } = {}) {
   const mv = (cam && cam.move) || {};
   const kind = bodyKindOf(rig?.settingsSkeleton);
-  const on =
-    !!third && !!kind && !!rig?.ok && !built?.creature && !built?.werewolf && getPref('mwBodyMotion') !== false;
+  const thirdBiped = !!third && !!kind && !!rig?.ok && !built?.creature && !built?.werewolf;
+  const on = thirdBiped && getPref('mwBodyMotion') !== false;
   const busy = dead
     ? 'dead'
     : hit
@@ -219,6 +220,7 @@ export function motionWord({
     weight: built?.raceScale?.weight ?? 1,
     mwType: rig?.mwType ?? MW_WEAPON_TYPE.None,
     shown: !!shown,
+    enhancedAxe: thirdBiped && rig.mwType === MW_WEAPON_TYPE.AxeTwoHand && rig.weapon?.enhancedAxe === true,
     hands,
     torch: !!torch,
     spell: !!spell,
@@ -346,6 +348,7 @@ export function createBodyMotion({ trunkClear = TRUNK_CLEAR } = {}, legs = null)
    *  a blow's over them; `steady` the turn that takes the stride's wave off the trunk (HELD-STEADY - carry.js
    *  carryHands). Exposed for the pins. */
   function handsFor(ctx, gp, bp, steady = null) {
+    if (artistAxeActive(input)) return null;
     let hands = carryHands(cls, gp, ctx, { armW, shares: shares.x, steady });
     if (clsFrom && clsMix < 1) {
       const from = carryHands(clsFrom, gp, ctx, { armW, shares: shares.x, steady });
@@ -591,7 +594,7 @@ export function createBodyMotion({ trunkClear = TRUNK_CLEAR } = {}, legs = null)
         externalArms: false,
         armW: { L: armW.L, R: armW.R },
         arms: (ctx) => handsFor(ctx, gp, null, null),
-        trunk: trunkNow(),
+        trunk: artistAxeActive(input) ? null : trunkNow(),
         collarR: cls === 'one' ? armW.R : 0, // ONE-COLLAR (bodySolve.js): the sword arm's collarbone held at rest on the chest
         haft: TWO_HAND_GRIP[cls] != null && (!clsFrom || TWO_HAND_GRIP[clsFrom] != null), // HILT-HOLD (bodySolve.js)
         kind: input.kind, // TRUNK-SKIN: the held wrist's elbow kept out of this body's trunk
