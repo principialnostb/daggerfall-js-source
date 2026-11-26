@@ -9,7 +9,7 @@ import { assembleFirstPersonArm } from '../../../src/formats/morrowind/mwFirstPe
 import { composeWornArmor } from '../../../src/formats/morrowind/mwItemMap.js';
 import { CLASSIC_ARMOR_TEMPLATE } from '../../../src/characters/ownModels/ownArmorModels.js';
 import { isCloakSlot } from '../../../src/characters/ownModels/ownClothingModels.js';
-import { cloakSheet, sheetCellKey, surfaceSamples } from '../../../src/formats/morrowind/mwCloakFit.js';
+import { cloakSheet, surfaceSamples } from '../../../src/formats/morrowind/mwCloakFit.js';
 import { HOLSTER_SLOTS } from '../../../src/systems/weaponSheathing.js';
 import { retailSkeleton } from './retailRig.mjs';
 
@@ -82,7 +82,7 @@ export function through(asm, which) {
   for (const p of asm.pieces.filter((q) => q !== cloak && which(q))) {
     const pts = surfaceSamples(p.positions, p.indices);
     for (let v = 0; v < pts.length; v += 3) {
-      const c = sheet.get(sheetCellKey(pts[v], pts[v + 2]));
+      const c = sheet.at(pts[v], pts[v + 2]);
       if (c) worst = Math.max(worst, c.front - pts[v + 1]);
     }
   }

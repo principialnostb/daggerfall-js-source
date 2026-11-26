@@ -128,11 +128,41 @@ test('a heel below the solver hide still pushes the free guard coat out of its p
     if (fur.positions[i + 2] < top) rear = Math.min(rear, fur.positions[i + 1]);
   }
   const y = rear - 2;
+  const before = fur.positions.slice();
   r.arm.pieces.push({ slot: 'heel', indices: new Uint16Array([0,1,2,0,2,3]),
     positions: new Float32Array([-25,y,bottom-4, 25,y,bottom-4, 25,y,top, -25,y,top]) });
   stepWolfPeltMotion(r.state, r.arm, 1 / 60, {}, new Set(['heel']));
   assert.ok(r.state.contacts > 0);
   for (let i = 0; i < fur.positions.length; i += 3) {
     if (fur.positions[i + 2] < top - 3) assert.ok(fur.positions[i + 1] < y);
+    // A contacting lock keeps its width along each row of its UV strip.
+    if (before[i+2] > top || Math.floor(i/3)%5 === 4 || Math.floor(i/3)%35 < 5) continue;
+    const width = p => Math.hypot(p[i]-p[i+3], p[i+1]-p[i+4], p[i+2]-p[i+5]);
+    assert.ok(Math.abs(width(fur.positions)-width(before)) < .03);
   }
+});
+
+test('a narrow back mount presses only the fur it covers during a swing', local, async () => {
+  const free = await rig(), worn = await rig();
+  const gear = { positions: Float32Array.of(-2,0,40, 2,0,40, 2,0,85, -2,0,85),
+    indices: Uint16Array.of(0,1,2,0,2,3) };
+  const motion = { gait:.6, gaitPhase:.4, attack:1, attackProgress:.5, attackGroup:'chop' };
+  for (let i=0; i<10; i++) {
+    frame(free, 1/60, motion);
+    poseAssembly(worn.arm);
+    stepWolfPeltMotion(worn.state, worn.arm, 1/60, motion, new Set(), [gear]);
+  }
+  const panel = r => r.state.layers.find(l => l.piece.batch.name === 'Wolf_Back_Panel').piece.positions;
+  const a = panel(free), b = panel(worn);
+  let pressed = 0, loose = 0;
+  for (let i=0; i<a.length; i+=3) {
+    if (Math.abs(a[i]) < 1.99 && a[i+2] > 40.01 && a[i+2] < 84.99 && a[i+1] < 0) {
+      assert.ok(b[i+1] >= .69);
+      pressed++;
+    } else if (Math.abs(a[i]) > 3.1) {
+      assert.equal(a[i+1], b[i+1]);
+      loose++;
+    }
+  }
+  assert.ok(pressed > 0 && loose > pressed);
 });
