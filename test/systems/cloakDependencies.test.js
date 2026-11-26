@@ -4,7 +4,7 @@ import { getPref, setPref } from '../../src/systems/uiPrefs.js';
 import { animatedCloaksEnabled, animatedCloaksRequirement, extraAppearanceRequirements, extraAppearanceEnabled } from '../../src/systems/extraAppearance.js';
 import { setModGroupEnabled, modResourceGlob } from '../../src/systems/enhancedModResources.js';
 import { MOD_PACKS } from '../../src/systems/enhancedModCatalog.js';
-test('standard cloak animation needs 3D customization, while new cloak and armor need connected replacement bodies',()=>{
+test('standard cloak animation needs 3D customization; wolf looks also require connected bodies and cloak animation',()=>{
  const old=globalThis.localStorage;globalThis.localStorage={getItem:()=>null,setItem:()=>{}};
  const previous=getPref('modelCustomization');
  try{
@@ -17,6 +17,7 @@ test('standard cloak animation needs 3D customization, while new cloak and armor
   for(const pack of MOD_PACKS.filter(p=>p.group==='bodies')){const path='../../Mods/'+pack.folder+'/test.nif';modResourceGlob('../../Mods/**/*',{[path]:'test-url'});}
   assert.equal(extraAppearanceEnabled('armor'),true);assert.equal(extraAppearanceEnabled('cloak'),true);
   setModGroupEnabled('cloak-animation',false);assert.equal(extraAppearanceEnabled('cloak'),false);assert.equal(extraAppearanceEnabled('armor'),true);
-  setPref('modelCustomization',false);assert.equal(animatedCloaksEnabled(),false);assert.equal(extraAppearanceEnabled('armor'),false);
+  setModGroupEnabled('cloak-animation',true);setPref('modelCustomization',false);
+  assert.equal(animatedCloaksEnabled(),false);assert.equal(extraAppearanceEnabled('armor'),false);assert.equal(extraAppearanceEnabled('cloak'),false);
  }finally{setModGroupEnabled('bodies',true);setModGroupEnabled('animations',true);setModGroupEnabled('cloak-animation',true);setPref('modelCustomization',previous);globalThis.localStorage=old;}
 });

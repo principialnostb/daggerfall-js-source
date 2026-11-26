@@ -1,13 +1,16 @@
 import { CLOAK_TEMPLATES, wolfCloakModel } from './wolfCloak.js';
+import { CLOAK_NAMES } from './ownClothingModels.js';
 import { OWN_MW_URLS } from '../../systems/ownMwAssets.js';
 
 // Only equipped pieces reach the worn composer. Follow its first valid cloak,
 // consistently even if two cloak slots are occupied. Classic preserves the set.
 export function wolfArmorPalette(pieces, cloakLooks) {
   for (const piece of pieces ?? []) {
-    if (piece.kind !== 'clothing' || !CLOAK_TEMPLATES.includes(piece.templateIndex)) continue;
-    const look = cloakLooks?.[piece.templateIndex];
-    if (!wolfCloakModel(look)) continue;
+    if (piece.kind !== 'clothing') continue;
+    const isCloak = piece.name == null ? CLOAK_TEMPLATES.includes(piece.templateIndex) : CLOAK_NAMES.includes(piece.name);
+    if (!isCloak) continue;
+    const look = piece.ownStyle ?? cloakLooks?.[piece.templateIndex];
+    if (!wolfCloakModel(look)) return 'classic';
     return look === 'wolf-white' ? 'white' : look === 'wolf-black' ? 'black' : 'classic';
   }
   return 'classic';

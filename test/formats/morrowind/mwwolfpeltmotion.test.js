@@ -111,3 +111,28 @@ test('live rear contact pushes the continuous base and fur together, with an unc
   assert.ok(panel.piece.positions.some((v, i) => i % 3 === 1 && v < before[i] - .1));
   for (const l of r.state.layers) if (!l.movable && !l.fur) assert.deepEqual(l.piece.batch.positions, l.base);
 });
+
+test('a heel below the solver hide still pushes the free guard coat out of its path', local, async () => {
+  const r = await rig();
+  const panel = r.state.layers.find((l) => l.piece.batch.name === 'Wolf_Back_Panel');
+  const fur = r.state.layers.find((l) => l.piece.batch.name === 'Wolf_Back_Locks').piece;
+  const lowestZ = (positions) => {
+    let z = Infinity;
+    for (let i = 2; i < positions.length; i += 3) z = Math.min(z, positions[i]);
+    return z;
+  };
+  const bottom = lowestZ(fur.positions), top = lowestZ(panel.piece.positions) - 2;
+  assert.ok(top > bottom + 3);
+  let rear = Infinity;
+  for (let i = 0; i < fur.positions.length; i += 3) {
+    if (fur.positions[i + 2] < top) rear = Math.min(rear, fur.positions[i + 1]);
+  }
+  const y = rear - 2;
+  r.arm.pieces.push({ slot: 'heel', indices: new Uint16Array([0,1,2,0,2,3]),
+    positions: new Float32Array([-25,y,bottom-4, 25,y,bottom-4, 25,y,top, -25,y,top]) });
+  stepWolfPeltMotion(r.state, r.arm, 1 / 60, {}, new Set(['heel']));
+  assert.ok(r.state.contacts > 0);
+  for (let i = 0; i < fur.positions.length; i += 3) {
+    if (fur.positions[i + 2] < top - 3) assert.ok(fur.positions[i + 1] < y);
+  }
+});

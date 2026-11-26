@@ -52,7 +52,7 @@ export function modelLookRow({ item, fpArm, ownLooks = null, onChange, catalog =
   for (const l of looks) if (l.kind === 'own' && !l.picture && l.value === 'classic') l.records = modelLookOwnRecords(item, catalog);
   for (const look of looks) {
     const cloak = ownCloakFor({ kind: 'clothing', name: CLOTHING_NAME[item.templateIndex], dye: item.dye ?? 0 }, { look: look.value ?? 'classic' });
-    if (cloak) { look.picture = null; look.records = [{ id: cloak.id, model: cloak.model }]; }
+    if (cloak) look.records = [{ id: cloak.id, model: cloak.model }];
   }
   const kind = modelLookKind(item);
   const pauldron = armorRowOf(item.templateIndex)?.tokens.includes('pauldron') ?? false;
@@ -87,6 +87,7 @@ export function modelLookRow({ item, fpArm, ownLooks = null, onChange, catalog =
       root.append(dyes);
     }
     const cards = make('div', 'look-cards');
+    const dye = modelDyeOf(itemAppearanceKey(item));
     for (const look of visible.slice(page * PAGE, page * PAGE + PAGE)) {
       const on = look.key === current;
       const button = make('button', `look-pick${on ? ' on' : ''}`);
@@ -96,11 +97,11 @@ export function modelLookRow({ item, fpArm, ownLooks = null, onChange, catalog =
       const name = make('span', 'look-name', look.label);
       const show = (src) => { if (!src) return; const image = make('img', ''); image.style?.setProperty('image-rendering', itemPreviewImageRendering()); image.alt = look.label; pixelatedPreviewUrl(src).then((url) => { image.src = url; }); name.remove(); button.replaceChildren(image); };
       button.append(name);
-      if (look.picture) show(look.picture);
+      if (look.picture && (dye === null || !catalog || !look.records?.length)) show(look.picture);
       else if (look.records?.length && catalog) {
-        const rk = `${previewPixelKey()}:${itemAppearanceKey(item)}:${modelDyeOf(itemAppearanceKey(item))}:${catalog.gen ?? 0}:${look.records.map((r) => `${r.id}:${r.model}`).join('+')}`;
+        const rk = `${previewPixelKey()}:${itemAppearanceKey(item)}:${dye}:${catalog.gen ?? 0}:${look.records.map((r) => `${r.id}:${r.model}`).join('+')}`;
         if (urls.has(rk)) show(urls.get(rk));
-        else Promise.resolve(thumb(look.records, kind, catalog, { pauldron, dye: modelDyeOf(itemAppearanceKey(item)) })).then((img) => { const u = dataUrl(img); if (u) { urls.set(rk, u); show(u); } }).catch(() => {});
+        else Promise.resolve(thumb(look.records, kind, catalog, { pauldron, dye })).then((img) => { const u = dataUrl(img); if (u) { urls.set(rk, u); show(u); } }).catch(() => {});
       }
       button.onclick = () => {
         let changed = false;

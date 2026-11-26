@@ -27,7 +27,15 @@ export function createWolfPeltMotion(pieces) {
   for (let v = 0; v < proxy.clothPhysics.pinned.length; v++) proxy.clothPhysics.pinned[v] = panel.base[v*3+2] >= ROOT ? 1 : 0;
   for (const layer of layers.filter((l) => l.movable)) {
     layer.links = [];
+    layer.contactSamples = [];
     for (let i = 0; i < layer.base.length; i += 3) {
+      // Sample the connected hide and the outer, middle and inner shafts of
+      // each free fur strip. Some of these tips reach far below the hide.
+      const vertex = (i / 3) % 35;
+      const row = Math.floor(vertex / 5), column = vertex % 5;
+      if (layer.base[i + 2] < 104 && (!layer.fur || row === 6 || (row % 2 === 0 && column % 2 === 0))) {
+        layer.contactSamples.push(i);
+      }
       const nearest = [];
       for (let j = 0; j < panel.base.length; j += 3) {
         const d = (layer.base[i]-panel.base[j])**2 + (layer.base[i+2]-panel.base[j+2])**2;
@@ -79,7 +87,16 @@ function rearEnvelope(pieces) {
       }
     }
   }
-  return (x, z) => grid.get(key(Math.round(x / cell), Math.round(z / cell)));
+  // Enclose the swept heel between raster samples. Most vertices map to the
+  // same few cells, so compute this bound once per occupied query cell.
+  const bounds = new Map();
+  return (x, z) => {
+    const i = Math.floor(x / cell), j = Math.floor(z / cell), id = key(i, j);
+    if (!bounds.has(id)) bounds.set(id, Math.min(grid.get(id) ?? Infinity,
+      grid.get(key(i + 1, j)) ?? Infinity, grid.get(key(i, j + 1)) ?? Infinity,
+      grid.get(key(i + 1, j + 1)) ?? Infinity));
+    return bounds.get(id);
+  };
 }
 
 /** Called AFTER poseAssembly, BEFORE upload; only owned wolf layers are changed. */
@@ -226,19 +243,22 @@ export function stepWolfPeltMotion(state, arm, dt, motion = {}, underSlots = new
     const rear = rearEnvelope(body);
     // One correction per height band, shared by the base and every fur layer:
     // contact never peels a single card away from the pelt.
-    const panel = state.layers.find((l) => /Back_Panel/.test(l.piece.batch?.name ?? l.piece.name ?? ''));
     const bands = new Float32Array(24);
-    if (panel) {
-      const p = panel.piece.positions;
-      for (let i = 0; i < p.length; i += 3) {
-        if (panel.base[i + 2] >= ROOT) continue;
+    for (const layer of state.layers) {
+      if (!layer.movable) continue;
+      const p = layer.piece.positions;
+      for (const i of layer.contactSamples) {
         const y = rear(p[i], p[i + 2]);
-        if (y == null || p[i + 1] < y - .7) continue;
-        state.maxContactDemand = Math.max(state.maxContactDemand, p[i + 1] - y + .7);
-        const band = clamp(Math.round((ROOT - panel.base[i + 2]) / (ROOT - HEM) * 23), 0, 23);
+        // Leave room for the span between a triangle's vertices where a
+        // bent knee or boot meets the long free hem.
+        const margin = layer.base[i + 2] < 50 ? 3.2 : 1.4;
+        const demand = p[i + 1] - y + margin;
+        if (demand <= 0) continue;
+        state.maxContactDemand = Math.max(state.maxContactDemand, demand);
+        const band = clamp(Math.round((ROOT - layer.base[i + 2]) / (ROOT - HEM) * 23), 0, 23);
         // A running heel can travel well behind the torso. Reserve a larger
         // contact envelope than the free spring sway, without lifting the roots.
-        bands[band] = Math.max(bands[band], Math.min(32, p[i + 1] - y + .7));
+        bands[band] = Math.max(bands[band], Math.min(36, demand));
         state.contacts++;
       }
     }
@@ -260,7 +280,8 @@ export function stepWolfPeltMotion(state, arm, dt, motion = {}, underSlots = new
         const h = clamp((ROOT - base[i + 2]) / (ROOT - HEM), 0, 1);
         const v = h * 23, lo = Math.floor(v), hi = Math.min(23, lo + 1);
         const f = v - lo, w = f * f * (3 - 2 * f);
-        const push = (state.contactBands[lo] * (1 - w) + state.contactBands[hi] * w) * Math.min(1, h * 8);
+        const pin = clamp((106 - base[i + 2]) / 6, 0, 1);
+        const push = (state.contactBands[lo] * (1 - w) + state.contactBands[hi] * w) * pin;
         piece.positions[i + 1] -= push;
       }
       if (piece.normals) rebuildNormals(piece.positions, piece.indices, piece.normals, null);

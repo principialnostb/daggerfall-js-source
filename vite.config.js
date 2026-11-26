@@ -1,4 +1,5 @@
 import { defineConfig } from 'vite';
+import { execFileSync } from 'node:child_process';
 import { createCosmeticsHost } from './app/lib/cosmeticsServer.mjs';
 import { createReadStream, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -10,6 +11,18 @@ import { noImportedTopLevelAwait } from './scripts/noTopLevelAwait.mjs';   // WE
 import { limitOpenFiles } from './scripts/openFileLimit.mjs';   // FOUNDATION F5: the assets' reads held under Windows' open-file limit (EMFILE)
 
 limitOpenFiles();
+
+// Materialize the original wearable before Vite indexes the NIFs, DDS maps
+// and inventory pictures. Worker builds share these files with the main build.
+function wolfMantleAssets() {
+  return {
+    name: 'wolf-mantle-assets',
+    configResolved(config) {
+      if (config.isWorker || config.isPreview) return;
+      execFileSync(process.execPath, ['tools/skyrim/importWolfCloak.mjs', '--from-source'], { cwd: config.root, stdio: 'inherit' });
+    },
+  };
+}
 
 /** Soft URL `/2d-playground` → folder index (Pages + Vite; artists' sprite preview). */
 function floraPlaygroundAlias() {
@@ -372,5 +385,5 @@ export default defineConfig({ worker: { format: "es" },
       },
     },
   },
-  plugins: [devLazyUrlGlobs(), arena2DevServer(), localMorrowindDevServer(), cosmeticsDevHost(), buildTagMeta(), landingHtml(), studioArtIndex(), firstVisitPinsPlugin(), floraPlaygroundAlias(), noImportedTopLevelAwait()],
+  plugins: [wolfMantleAssets(), devLazyUrlGlobs(), arena2DevServer(), localMorrowindDevServer(), cosmeticsDevHost(), buildTagMeta(), landingHtml(), studioArtIndex(), firstVisitPinsPlugin(), floraPlaygroundAlias(), noImportedTopLevelAwait()],
 });

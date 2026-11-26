@@ -2,6 +2,7 @@ import { emcText } from './emcLanguage.js';
 import { morrowindDataCount } from '../../scenes/dataSource.js';
 import { textureIntro } from './texturePresentation.js';
 import { animatedCloaksRequirement, extraAppearanceRequirements } from '../../systems/extraAppearance.js';
+import { wolfCloaksAvailable } from '../../characters/ownModels/wolfCloak.js';
 import { setPaperdollCustomization } from '../../systems/helmetPaperdollLooks.js';
 import { invalidatePaperDoll } from '../paperDoll.js';
 import { setInventory2D } from './inventoryPresentation.js';
@@ -141,9 +142,11 @@ export function enhancedModCatalog({ section, render, openFiles, textureNodes, p
       setPref(key, getPref(key) === false);
       render();
     });
-    const cloaks=node('section','card');
-    cloaks.append(node('h3',null,'Дополнительный внешний вид плащей'),node('p','meta','Автор: BLOODBATH'),node('p','meta','Волчьи шкуры: коричневая, белая и чёрная.'),toggleLook('extraCloakLooks','cloak'),equipmentRequirements(),requirements([[!animatedCloaksRequirement() && modGroupEnabled('cloak-animation'),'Анимация плащей']]));
-    page.append(cloaks);
+    if (wolfCloaksAvailable) {
+      const cloaks=node('section','card');
+      cloaks.append(node('h3',null,'Дополнительный внешний вид плащей'),node('p','meta','Автор: BLOODBATH'),node('p','meta','Волчьи шкуры: коричневая, белая и чёрная.'),toggleLook('extraCloakLooks','cloak'),equipmentRequirements(),requirements([[!animatedCloaksRequirement() && modGroupEnabled('cloak-animation'),'Анимация плащей']]));
+      page.append(cloaks);
+    }
     const axes=node('section','card');
     const axeToggle=button(getPref('enhancedBattleaxes')===true?'Отключить':'Включить',async()=>{setPref('enhancedBattleaxes',getPref('enhancedBattleaxes')!==true);noteModPresentationChanged();await rebuild();render();});
     axeToggle.disabled=morrowindDataCount() === 0;

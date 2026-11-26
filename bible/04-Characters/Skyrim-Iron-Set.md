@@ -194,7 +194,11 @@ and thighs over them); `test/formats/morrowind/mwfit1.test.js` (the horned helm 
 
 ## Equipment worktree handoff (2026-10-29)
 
-The local fork adds cosmetic inventory faces, independent 2D helmet art, the accepted heavy wolf pelt and secondary motion, and a strict shield appearance catalogue. The complete handoff, local-asset reproduction paths and validation limits are in [Equipment-Claude-Handoff](../../docs/Equipment-Claude-Handoff.md). The generated Skyrim/Pelts meshes and textures remain local and ignored; the existing iron set import policy above is unchanged.
+The wolf mantle has ten overlapping back folds and a two-layer shoulder collar. The fitting scene, `scratch/skyrim/wolf/rebuilt.blend`, includes the local armoured figure. The game's source contains the five wearable meshes and original fur artwork. Vite bakes these into brown, white and black variants and their inventory pictures before it indexes equipment. The command `node tools/skyrim/importWolfCloak.mjs --from-source` also runs this export directly. It only needs the repository's assets and Node.
+
+For a new fit, `node tools/skyrim/importWolfCloak.mjs` rebuilds the Blender scene and updates the wearable geometry from the locally fitted model. To edit the fur, `tools/skyrim/groomWolfAtlas.py` turns the project's original `src/assets/mw/source/wolf_winter_coat.png` study into the two atlas images used by the exporter.
+
+The local fork adds cosmetic inventory faces, independent 2D helmet art, the accepted heavy wolf pelt and secondary motion, and a strict shield appearance catalogue. The complete handoff, local-asset reproduction paths and validation limits are in [Equipment-Claude-Handoff](../../docs/Equipment-Claude-Handoff.md). The Skyrim equipment and older Pelts imports are local assets. The wearable wolf mantle is authored for this project.
 
 ## 9. Steel double-bladed battleaxe (MW-SKY-AXE, 2026-10-29)
 

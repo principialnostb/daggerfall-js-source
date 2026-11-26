@@ -22,7 +22,7 @@ const shapes = rig.pieces.filter((p) => p.positions?.length).map((p) => {
     const d = decodeDds(new Uint8Array(readFileSync(`src/assets/mw/textures/${texture}`)), { levels: 1 }).mips[0];
     png = resolve(`${out}/${texture}.png`); writeFileSync(png, writePng({ width: d.width, height: d.height, data: d.rgba }));
   }
-  return { name: p.slot, positions: Array.from(p.positions), indices: Array.from(p.indices), uvs: Array.from(p.uvs ?? []), png, alpha: p.material?.alphaTest ?? p.batch?.material?.alphaTest ?? false };
+  return { name: p.slot, colors: p.slot.startsWith('wolf_pelt_') && p.colors ? Array.from(p.colors) : null, positions: Array.from(p.positions), indices: Array.from(p.indices), normals: Array.from(p.normals ?? []), uvs: Array.from(p.uvs ?? []), png, alpha: p.material?.alphaTest ?? p.batch?.material?.alphaTest ?? false };
 });
 writeFileSync(`${out}/scene.json`, JSON.stringify(shapes));
 console.log(`Runtime posed: ${shapes.length} shapes; run Blender with tools/skyrim/renderWolfCloak.py`);
