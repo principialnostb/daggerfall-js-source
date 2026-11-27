@@ -1,4 +1,5 @@
 import { enhancedAxeRecord } from '../characters/ownModels/enhancedBattleaxe.js';
+import { noteModelDyePlayer } from './modelDye.js';
 import { itemAppearanceKey } from './item/itemAppearanceKey.js';
 // MODEL-LOOKS (BLOODBATH, 2026-11-08; bible/10-UI/Enhanced-Mod-Compatibility.md "3D looks"): THE 3D LOOK OF A PIECE ON
 // THE PLAYER'S OWN BODY - the Morrowind record it is drawn as, chosen in the item card's 3D tab. Independent of the 2D
@@ -32,7 +33,7 @@ const AMMO_TYPES = new Set([MW_WEAPON_TYPE.Arrow, MW_WEAPON_TYPE.Bolt, MW_WEAPON
 
 /** The player whose pieces may wear a look - noted where the player's body is built (combat/weapon/weaponRig.js). */
 let _player = null;
-export function noteModelLookPlayer(entity) { if (entity) _player = entity; }
+export function noteModelLookPlayer(entity) { if (entity) { _player = entity; noteModelDyePlayer(entity); } }
 
 /** Whether a piece is the player's own: worn, carried, or the Wardrobe's drawn copy of one worn. */
 export function isPlayersOwn(item) {

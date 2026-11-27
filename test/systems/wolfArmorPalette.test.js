@@ -44,13 +44,14 @@ test('the first worn cloak and its item look decide the palette; regular steel k
     assert.ok(adds.some(a => a.model === 'steel_plate_cuirass.nif'));
     assert.ok(adds.every(a => !a.model.startsWith('wolf_armor_')));
   }
-  const armourModels = pieces => composeWornArmor({ pieces, looks: { daggerfall_steel_cuirass:'iron' },
-    cloakLooks: legacy, armors: [], bodyPool: [] }).adds.filter(row => row.piece === armor).map(row => row.model);
-  const plain = armourModels([armor]);
-  assert.ok(plain.length > 0);
-  for (const ownStyle of ['wolf-white','wolf-black','classic']) {
-    assert.deepEqual(armourModels([armor,{ ...cloak, ownStyle }]), plain);
+  const iron = { daggerfall_steel_cuirass: 'iron' };
+  for (const [look, palette] of [['wolf-white', 'white'], ['wolf-black', 'black'], ['classic', 'classic']]) {
+    const pieces = [armor, { ...cloak, ownStyle: look }];
+    const { adds } = composeWornArmor({ pieces, looks: iron, cloakLooks: legacy, armors: [], bodyPool: [] });
+    assert.ok(adds.some(a => a.model === wolfArmorModel('iron_cuirass.nif', palette)));
   }
+  const removed = composeWornArmor({ pieces: [armor], looks: iron, cloakLooks: legacy, armors: [], bodyPool: [] });
+  assert.ok(removed.adds.some(a => a.model === 'iron_cuirass.nif'));
   assert.equal(wolfArmorPalette([cloak, other], { 155: 'wolf-white' }), 'classic');
   assert.equal(wolfArmorPalette([armor], legacy), 'classic');
   assert.equal(wolfArmorModel('wolf_pelt_white.nif', 'black'), 'wolf_pelt_white.nif');

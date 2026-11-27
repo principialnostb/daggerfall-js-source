@@ -1,4 +1,3 @@
-import { WOLF_FUR_RAMP as COATS } from '../../src/characters/ownModels/cloakPalette.js';
 // --from-source bakes the game's three pelts using the authored mesh and paint.
 // Run without the flag after changing the Blender pattern to refit and publish the mesh.
 import { execFileSync } from 'node:child_process';
@@ -36,7 +35,11 @@ const GEOMETRY_SOURCE = 'src/assets/mw/source/wolf_mantle_geometry.json.gz';
 const PELT_SHAPES = ['Wolf_Back_Panel', 'Wolf_Back_Locks', 'Wolf_Upper_Drape', 'Wolf_Nape_Locks', 'Wolf_Shoulder_Locks'];
 
 // Dark guard hairs, warm undercoat, and sun-bleached tips sampled along the lock.
-
+const COATS = {
+  brown: [[31, 20, 16], [105, 77, 58], [234, 205, 177]],
+  white: [[57, 52, 50], [162, 154, 146], [247, 238, 220]],
+  black: [[19, 18, 20], [67, 63, 64], [143, 132, 121]],
+};
 
 function coatPainting(source, colour, undercoat) {
   const image = source;

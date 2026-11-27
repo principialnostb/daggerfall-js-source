@@ -4091,11 +4091,11 @@ export function clipSweepTimes(sources, idleState, { perClip = 9 } = {}) {
  *  every clip's samples - two thousand poses on a retail rig with the animation packs, measured 500-750 ms held on the
  *  frame's thread at every equip (tools/mwBuildProbe.mjs). The same union, the same poses in the same order; the thread
  *  is handed back each `budgetMs`. `yieldNow` is the door back (a macrotask by default). */
-export const yieldBuildTask = () => new Promise((resolve) => {
+const macrotask = () => new Promise((resolve) => {
   if (typeof globalThis.MessageChannel === 'function') { const ch = new globalThis.MessageChannel(); ch.port1.onmessage = () => { ch.port1.close(); resolve(); }; ch.port2.postMessage(0); }
   else setTimeout(resolve, 0);
 });
-export async function clipUnionBoundsSliced(assembly, poseAt, times, { budgetMs = 6, yieldNow = yieldBuildTask, now = () => performance.now() } = {}) {
+export async function clipUnionBoundsSliced(assembly, poseAt, times, { budgetMs = 6, yieldNow = macrotask, now = () => performance.now() } = {}) {
   let acc = null;
   let mark = now();
   for (const t of times ?? []) {

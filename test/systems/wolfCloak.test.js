@@ -149,9 +149,10 @@ test('low rear nape bridges shoulders without enclosing the front neck', { skip:
   assert.ok(nape.positions.some((p) => p[0] < -12) && nape.positions.some((p) => p[0] > 12), 'fan reaches both rear shoulders');
 });
 
-test('one pelt card switches between its three authored colours independently of the fabric dye', async t => {
+test('a backpack cloak shows its baked fur image and renders its model with the chosen dye', async (t) => {
   const { fakeDom } = await import('../invdrag.mjs');
   const { modelLookRow } = await import('../../src/ui/enhanced/modelLookRow.js');
+  const { modelDyeKey, setModelDye } = await import('../../src/systems/modelDye.js');
   const previousDocument = globalThis.document;
   globalThis.document = fakeDom().doc;
   t.after(() => { globalThis.document = previousDocument; _resetForTests(); });
@@ -160,36 +161,24 @@ test('one pelt card switches between its three authored colours independently of
     modResourceGlob('../../Mods/**/*', { [`../../Mods/${pack.folder}/test.nif`]: 'local' });
   }
   const item = { templateIndex: 154, group: 'MensClothing' };
-  const ownLooks = lookChoices(item).map(look => ({ ...look, thumb: look.value + '.png' }));
-  const calls = [], changes = [];
-  const row = modelLookRow({ item, catalog: { clothes: [] }, ownLooks, onChange() { changes.push('mesh'); }, onColour() { changes.push('colour'); },
-    thumb: (records, kind, catalog, { dye }) => { calls.push([records[0].model, dye]); return null; } });
-  const chips = () => row.querySelector('.look-dyes').children;
-  const cards = () => row.querySelector('.look-cards').children;
-  assert.equal(cards().length, 2);
-  assert.equal(chips().length, 10);
-  assert.equal(chips()[0].getAttribute('aria-pressed'), 'true');
-  chips()[2].onclick();
-  assert.deepEqual(calls.findLast(([model]) => model === 'cloak_blue.nif'), ['cloak_blue.nif', 2]);
-  cards()[1].onclick();
-  assert.equal(chips().length, 3);
-  chips()[1].onclick();
-  assert.equal(lookChoices(item).find(l => l.on).value, 'wolf-white');
-  assert.equal(cards().length, 2);
-  assert.equal(chips()[1].getAttribute('aria-pressed'), 'true');
-  assert.ok(calls.filter(([model]) => model.startsWith('wolf_pelt')).every(([, dye]) => dye === null));
-  cards()[0].onclick();
-  assert.equal(chips()[2].getAttribute('aria-pressed'), 'true');
-  assert.deepEqual(changes, ['colour','mesh','colour','mesh']);
-});
-
-test('only a change of palette on the visible cloak can reuse the standing mesh', async () => {
-  const { cloakPaletteChange } = await import('../../src/characters/ownModels/cloakPalette.js');
-  const fabric = { kind: 'clothing', templateIndex: 155, dye: 0 };
-  const wolf = { ...fabric, ownStyle: 'wolf-white' };
-  assert.deepEqual(cloakPaletteChange([fabric],[{ ...fabric, cosmeticDye: 2 }],'cloak (daggerfall_cloak)'), { dye: 2 });
-  assert.deepEqual(cloakPaletteChange([wolf],[{ ...wolf, ownStyle: 'wolf-black' }],'cloak (wolf_pelt_cloak)'), { fur: 'black' });
-  assert.equal(cloakPaletteChange([fabric],[wolf],'cloak (daggerfall_cloak)'), null);
-  assert.equal(cloakPaletteChange([wolf],[fabric],'cloak (wolf_pelt_cloak)'), null);
-  assert.equal(cloakPaletteChange([fabric],[{ ...fabric, mwRecord:'shirt' }],'cloak (daggerfall_cloak)'), null);
+  const brown = lookChoices(item).find(look => look.value === 'wolf-brown');
+  const calls = [];
+  const makeRow = () => modelLookRow({
+    item, catalog: { clothes: [] }, ownLooks: [{ ...brown, thumb: 'authored-brown.png' }],
+    onChange() {}, thumb: (records, kind, catalog, options) => { calls.push([records[0].model, options.dye]); return null; },
+  });
+  const original = makeRow();
+  await Promise.resolve();
+  assert.equal(original.querySelector('img').src, 'authored-brown.png');
+  assert.equal(calls.length, 0);
+  original.querySelector('.look-pick').onclick();
+  assert.equal(lookChoices(item).find(look => look.on).value, 'wolf-brown');
+  const key = modelDyeKey(item, brown);
+  assert.equal(setModelDye(key, 2), true);
+  makeRow();
+  assert.deepEqual(calls, [['wolf_pelt_brown.nif', 2]]);
+  assert.equal(setModelDye(key, null), true);
+  const reset = makeRow();
+  await Promise.resolve();
+  assert.equal(reset.querySelector('img').src, 'authored-brown.png');
 });
