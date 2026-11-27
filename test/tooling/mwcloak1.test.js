@@ -20,7 +20,7 @@ import { composeWornArmor, composeWornModest, fpWornAdds, itemMapCoverage, mwIte
 import { ARMOR_MATERIAL } from '../../src/systems/armorMaterials.js';
 import { CLASSIC_ARMOR_TEMPLATE } from '../../src/characters/ownModels/ownArmorModels.js';
 import { CLOAK_NAMES, CLOAK_PAINTINGS, CLOAK_DYE_PAINTING, ownCloakFor, ownCloakModelPaths, cloakModel, isCloakSlot, SIMPLY_CLOAK_MODEL_BY_PAINTING, isSimplyCloakModel } from '../../src/characters/ownModels/ownClothingModels.js';
-import { CLOAK_CLEARANCE, CLOAK_PUSH_LIMIT, HIP_PITCH_LIMIT, SLUNG_PITCH_LIMIT, cloakSheet, fitCloakOver, fitStowedGear, surfaceSamples } from '../../src/formats/morrowind/mwCloakFit.js';
+import { CLOAK_CLEARANCE, CLOAK_PUSH_LIMIT, HIP_PITCH_LIMIT, SLUNG_PITCH_LIMIT, cloakSheet, sheetCellKey, fitCloakOver, fitStowedGear, surfaceSamples } from '../../src/formats/morrowind/mwCloakFit.js';
 import { readPng } from '../../tools/pngIO.mjs';
 import { readFbx } from '../../tools/fbxRead.mjs';
 import { meshModelNames } from '../../tools/fbxStrip.mjs';
@@ -123,7 +123,7 @@ test('MW-CLOAK1: the Casual and Formal Cloak, a man\'s and a woman\'s, wear it i
   assert.deepEqual(cloaked.shadows, plate.shadows);
   assert.deepEqual(cloaked.notes, []);
   const add = cloaked.adds.at(-1);
-  assert.deepEqual({ ...add, piece: null }, { slot: 'cloak (daggerfall_cloak)', partName: 'cloak', bones: [], model: 'cloak_red.nif', recordId: 'daggerfall_cloak', piece: null, fitMode: 'drape', fitBodySlots: ['chest', 'clavicle', 'upperarm'] });
+  assert.deepEqual({ ...add, piece: null }, { slot: 'cloak (daggerfall_cloak)', partName: 'cloak', bones: [], model: 'cloak_red.nif', recordId: 'daggerfall_cloak', piece: null });
   assert.equal(add.piece, CLOAK);
   assert.ok(isCloakSlot(add.slot) && !isCloakSlot('cuirass (daggerfall_steel_cuirass)'));
   assert.deepEqual(fpWornAdds(cloaked.adds), fpWornAdds(plate.adds), 'the first person never draws it');
@@ -290,7 +290,7 @@ test('MW-CLOAK1: stowed gear against the cloak, on the addon\'s own scabbards - 
   for (const p of asm.pieces.filter(isGear)) {
     const pts = surfaceSamples(p.positions, p.indices);
     for (let v = 0; v < pts.length; v += 3) {
-      const c = sheet.at(pts[v], pts[v + 2]);
+      const c = sheet.get(sheetCellKey(pts[v], pts[v + 2]));
       if (!c) continue;
       if (p.bone === 'Bip01 LongBladeTwoClose' || p.bone === 'Bip01 MarksmanBow') assert.ok(pts[v + 1] <= c.back - CLOAK_CLEARANCE + 1e-3, `${p.bone} wholly over the cloak`);
       else assert.ok(pts[v + 1] >= c.front + CLOAK_CLEARANCE - 1e-3, `${p.bone} wholly under it`);
@@ -306,29 +306,25 @@ test('MW-CLOAK1: stowed gear against the cloak, on the addon\'s own scabbards - 
   assert.equal(bare.pieces[0].source, was);
 });
 
-test('MW-CLOAK setting: the catalog keeps its legacy control and the runtime follows the animation group', () => {
+test('MW-CLOAK setting: the visible feature writes the exact runtime setting that chooses the cloak mesh', () => {
   const features = src('src/systems/features.js');
   const runtime = src('src/combat/fpArm.js');
   const settings = src('src/systems/modSettings.js');
   assert.ok(features.includes("id: 'simply-animated-cloaks'"));
   assert.ok(features.includes("control: Object.freeze({ store: 'mods', vendor: 'morrowind-animation', key: 'SimplyAnimatedCloaks' })"));
-  assert.ok(runtime.includes('const simplyCloakMode = () => animatedCloaksEnabled() ? 1 : 0'));
-  assert.ok(src('src/systems/extraAppearance.js').includes("modGroupEnabled('cloak-animation')"));
-  assert.match(settings, /SimplyAnimatedCloaks: Object\.freeze\(\{\s*default: 1,/);
+  assert.ok(runtime.includes("modSetting('morrowind-animation', 'SimplyAnimatedCloaks') !== false"));
+  assert.ok(settings.includes("SimplyAnimatedCloaks: Object.freeze({\n        default: true,"));
   assert.match(runtime, /const hasBoundCloak = \(built\) => \{[\s\S]*?piece\.kind !== 'skinned'[\s\S]*?built\.arm\?\.notes[\s\S]*?influences are skipped/);
 });
 
 test('MW-CLOAK1 by source: the third-person build fits the cloak over the body\'s skin and what it wears, once it is assembled, and ties the stowed gear to it; a weapon swap fits the new holster; seated or astride the cloak rides the chest as standing (MW-CAPE-RIGID: no batch swapped); a cloak\'s icon is its own', () => {
   const fp = src('src/combat/fpArm.js');
-  assert.ok(fp.includes('const cloth = await fitBodyCloak(arm, underSlots, fitCloakDuringBuild)'));
-  assert.ok(fp.includes('fitThirdPersonCloak(arm, underSlots, cloth)'));
+  assert.match(fp, /hangHipLight\(arm\);[^\n]*\n\s*const cloakFit = fitThirdPersonCloak\(arm, new Set\(\[\.\.\.skinRows, \.\.\.worn\.adds\]\.map\(\(row\) => row\.slot\)\)\);/);
   assert.match(fp, /\.\.\.resolvedHolster\.notes, \.\.\.cloakFit\.notes,/);
   assert.match(fp, /bindPartsInto\(t\.arm, \[\.\.\.tResolved\.parts, \.\.\.tHolster\.parts\]\);\s*const tFit = fitThirdPersonCloak\(t\.arm, null\);[^\n]*\n\s*t\.holster = tHolster\.info;\s*t\.notes = \[\.\.\.\(t\.notes \|\| \[\]\)\.filter\(\(n\) => !\/\^holster\[ :@\]\/\.test\(n\)\), \.\.\.tHolster\.notes, \.\.\.tFit\.notes\];/);
-  assert.ok(fp.includes('isUnder: (p) => coversCloakSlot(underSlots, p.slot)'));
-  assert.ok(fp.includes('fitStowedGear(arm, {'));
-  assert.ok(fp.includes('followCloak(arm, { isCloak, isGear: isFollowGear })'));
+  assert.match(fp, /export function fitThirdPersonCloak\(arm, underSlots\) \{\s*const isCloak = \(p\) => isCloakSlot\(p\.slot\);\s*const isGear = \(p\) => HOLSTER_SLOTS\.includes\(p\.slot\);\s*const covered = \(slot\) => underSlots\.has\(slot\) && slot !== 'tail' && !\/\^shield\\b\/\.test\(slot\);\s*const cloak = underSlots \? fitCloakOver\(arm, \{ isCloak, isUnder: \(p\) => covered\(p\.slot\) \}\) : null;\s*const gear = fitStowedGear\(arm, \{ isCloak, isGear \}\);\s*const follow = followCloak\(arm, \{ isCloak, isGear \}\);/);
   assert.doesNotMatch(fp, /seatCloak|cloaked:|seatedBatch/, 'MW-CAPE-RIGID: one bone, one batch - a seat swaps nothing');
-  assert.match(fp, /const cloak = ownCloakFor\(\{ kind: 'clothing', name: CLOTHING_NAME\[item\.templateIndex\][^\n]*\n\s*if \(cloak\) return \{ id: [^\n]*model: cloak\.model/);
+  assert.match(fp, /const cloak = ownCloakFor\(\{ kind: 'clothing', name: CLOTHING_NAME\[item\.templateIndex\], dye: item\.dye \?\? 0 \}\);\s*if \(cloak\) return \{ id: `\$\{cloak\.id\}_\$\{cloak\.painting\}`, model: cloak\.model \};/);
   assert.match(fp, /if \(\(item\.group === 'MensClothing' \|\| item\.group === 'WomensClothing'\) && !ownCloakFor\(/);
   assert.match(src('src/formats/morrowind/mwFirstPerson.js'), /assembly\.time = time;[\s\S]{0,400}if \(assembly\.afterPose\) assembly\.afterPose\(assembly\);\s*assembly\.bounds = /);
 });

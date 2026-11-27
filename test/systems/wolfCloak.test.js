@@ -170,14 +170,14 @@ test('one pelt card switches between its three authored colours independently of
   assert.equal(chips().length, 10);
   assert.equal(chips()[0].getAttribute('aria-pressed'), 'true');
   chips()[2].onclick();
-  assert.deepEqual(calls.at(-1), ['cloak_blue.nif', 2]);
+  assert.deepEqual(calls.findLast(([model]) => model === 'cloak_blue.nif'), ['cloak_blue.nif', 2]);
   cards()[1].onclick();
   assert.equal(chips().length, 3);
   chips()[1].onclick();
   assert.equal(lookChoices(item).find(l => l.on).value, 'wolf-white');
   assert.equal(cards().length, 2);
   assert.equal(chips()[1].getAttribute('aria-pressed'), 'true');
-  assert.equal(calls.some(([model]) => model.startsWith('wolf_pelt')), false);
+  assert.ok(calls.filter(([model]) => model.startsWith('wolf_pelt')).every(([, dye]) => dye === null));
   cards()[0].onclick();
   assert.equal(chips()[2].getAttribute('aria-pressed'), 'true');
   assert.deepEqual(changes, ['colour','mesh','colour','mesh']);

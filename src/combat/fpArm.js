@@ -422,10 +422,9 @@ import { diffuseAt, emissiveAt } from '../formats/morrowind/mwNifMesh.js';   // 
 import { fpLightingOn } from './fpsWeapon.js';   // MAC-P: the first-person lighting switch, shared with the classic sprite it stands in for
 import { createParticleSystem, packParticleQuads, particleDrawState, affineOfTransform, affineMul, affineApply, affineScale } from '../formats/morrowind/mwParticles.js';   // MAC-Q: the torch's flame, and any other particle system a part carries
 import { boneSourcesFor, resolveHolsterParts, holsterPartPaths, holsterHidden, HOLSTER_SLOTS } from '../systems/weaponSheathing.js';   // WS1
-import { fitCloakOver, fitCloakDuringBuild, fitStowedGear, followCloak, CLOAK_STILL_POSES, CLOAK_ANIMATED_FIT_POSES, HIP_PITCH_LIMIT, CLOAK_PUSH_LIMIT, SLUNG_MOVE_LIMIT } from '../formats/morrowind/mwCloakFit.js';   // MW-CLOAK1: the cloak over what the body wears, stowed gear against it; AUDIT MW-CLOAK: and going with it
-import { createCloakPhysics, stepCloakPhysics, poseSolvedCloth } from '../formats/morrowind/mwCloakPhysics.js';
-import { backMount, updateCloakGear } from '../formats/morrowind/mwCloakGear.js';
-import { cloakColliders } from '../formats/morrowind/mwCloakColliders.js';   // CLOAK-CONTACT
+import { fitCloakOver, fitStowedGear, followCloak, posePiecePositions, CLOAK_STILL_POSES, CLOAK_ANIMATED_FIT_POSES, HIP_PITCH_LIMIT, CLOAK_PUSH_LIMIT, SLUNG_MOVE_LIMIT } from '../formats/morrowind/mwCloakFit.js';   // MW-CLOAK1: the cloak over what the body wears, stowed gear against it; AUDIT MW-CLOAK: and going with it
+import { createCloakPhysics, stepCloakPhysics, resolveCloakShieldContact, releaseCloakShieldContact } from '../formats/morrowind/mwCloakPhysics.js';
+import { cloakColliders, cloakGearDue } from '../formats/morrowind/mwCloakColliders.js';   // CLOAK-CONTACT
 import { isCloakSlot, ownCloakFor, isOutfitSlot, isSimplyCloakModel } from '../characters/ownModels/ownClothingModels.js';   // MW-CLOAK1; AUDIT MW-CLOAK: and its picture; AUDIT MW-FOLK1: an outfit's add, by its label
 import { injectSkeletonNodes } from '../formats/morrowind/mwSkin.js';   // WS1: the dry injection the holster's bone probe runs
 // MAP3: THE HELD SHEET - the pose deltas over the idle, the paper piece
@@ -2321,21 +2320,7 @@ export function hangHipLight(arm) {
  *  A beast's TAIL and a carried SHIELD are no part of what the cloak covers - each swings on its own through the pose,
  *  and a bulge fitted at rest round either would stand where it no longer is. A body with no cloak answers nulls and
  *  is not touched. Answers `{ cloak, gear, follow, notes }`. */
-function coversCloakSlot(underSlots, slot) {
-  return underSlots.has(slot) && slot !== 'tail' && !/^shield\b/.test(slot);
-}
-
-function fitBodyCloak(arm, underSlots, fit) {
-  if (!underSlots || !arm.pieces.some((p) => isCloakSlot(p.slot)) || arm.pieces.some((p) => isWolfCloakSlot(p.slot))) return null;
-  return fit(arm, {
-    isCloak: (p) => isCloakSlot(p.slot),
-    isUnder: (p) => coversCloakSlot(underSlots, p.slot),
-    drape: vanillaAnimatedCloaksEnabled() || simplyAnimatedCloaksEnabled(),
-    poses: vanillaAnimatedCloaksEnabled() || simplyAnimatedCloaksEnabled() ? CLOAK_ANIMATED_FIT_POSES : CLOAK_STILL_POSES,
-  });
-}
-
-export function fitThirdPersonCloak(arm, underSlots, cloak = fitBodyCloak(arm, underSlots, fitCloakOver)) {
+export function fitThirdPersonCloak(arm, underSlots) {
   const isCloak = (p) => isCloakSlot(p.slot);
   // Hip-mounted one-handed sheaths need a stable, one-time clearance fit,
   // but must not be continuously rotated by followCloak as the cloth animates.
@@ -2352,20 +2337,15 @@ export function fitThirdPersonCloak(arm, underSlots, cloak = fitBodyCloak(arm, u
   // rather than asking cloth collision to squeeze the cloak into the body/shield gap.
   // The hand-held shield remains excluded by its distinct `shield` slot.
   const isGear = (p) => HOLSTER_SLOTS.includes(p.slot) || /^shield-back\b/i.test(p.slot ?? '');
-  const pressed = vanillaAnimatedCloaksEnabled() || simplyAnimatedCloaksEnabled();
-  const isFollowGear = (p) => !(pressed && backMount(arm, p)) && isGear(p) && !isHipSheath(p) && !/^shield-back\b/i.test(p.slot ?? '');   // SHIELD-SEAT: the seated shield presses the cloth, it is not held clear of it
+  const isFollowGear = (p) => isGear(p) && !isHipSheath(p) && !/^shield-back\b/i.test(p.slot ?? '');   // SHIELD-SEAT: the seated shield presses the cloth, it is not held clear of it
+  const covered = (slot) => underSlots.has(slot) && slot !== 'tail' && !/^shield\b/.test(slot);
+  const cloak = underSlots && !arm.pieces.some((p) => isWolfCloakSlot(p.slot)) ? fitCloakOver(arm, { isCloak, isUnder: (p) => covered(p.slot), poses: vanillaAnimatedCloaksEnabled() || simplyAnimatedCloaksEnabled() ? CLOAK_ANIMATED_FIT_POSES : CLOAK_STILL_POSES }) : null;   // CLOAK-BODY: the pinned collar still clears the arms' striking poses
   // Give the back-mounted shield a real air gap from the torso, not just the
   // cloak's one-unit clearance. fitStowedGear moves rigid slung pieces along -Y
   // until they clear the cloak; the larger clearance is isolated to this call
   // so ordinary holsters keep their existing fit.
   const hasBackShield = arm.pieces.some((p) => /^shield-back\b/i.test(p.slot ?? ''));
-  const covered = underSlots ?? arm.wolfPeltUnderSlots ?? arm.pieces.find(p => p.clothPhysics)?.clothPhysicsUnderSlots;
-  const gear = fitStowedGear(arm, {
-    // A rigid mount sits on the hide. The longer guard hairs compress under it.
-    isCloak: p => isCloak(p) && !(pressed && isWolfCloakSlot(p.slot) && /Locks/.test(p.batch?.name)),
-    isGear, stableHip: isHipSheath, shieldClearance: hasBackShield ? 1.5 : undefined, pressed,
-    isUnder: p => !isCloak(p) && (covered ? coversCloakSlot(covered, p.slot) : !/^(shield\b|weapon\b|tail$)/.test(p.slot ?? '')),
-  });   // SHIELD-SEAT: animated cloth is pressed under the shield, the shield stops short of the body
+  const gear = fitStowedGear(arm, { isCloak, isGear, shieldClearance: hasBackShield ? 1.5 : undefined, pressed: vanillaAnimatedCloaksEnabled() || simplyAnimatedCloaksEnabled(), isUnder: (p) => (underSlots ? covered(p.slot) : !/^(shield\b|tail$)/.test(p.slot ?? '')) });   // SHIELD-SEAT: animated cloth is pressed under the shield, the shield stops short of the body
   const follow = followCloak(arm, { isCloak, isGear: isFollowGear });
   const notes = (gear ?? []).filter((r) => r.how === 'unresolved').map((r) => (r.slung
     ? `holster @ ${r.bone}: over the cloak it would hang more than ${SLUNG_MOVE_LIMIT} units off the back - it hangs as it was`
@@ -3171,9 +3151,7 @@ async function buildTpBody({
     }
     hangHipLight(arm);   // HT-WAIST: the hook and the anchor, once, on the assembled skeleton
     const cloakUnderRows = [...skinRows, ...worn.adds, ...(betterBodiesPart ? [{ slot: 'betterBodies' }] : [])];
-    const underSlots = new Set(cloakUnderRows.map((row) => row.slot));
-    const cloth = await fitBodyCloak(arm, underSlots, fitCloakDuringBuild);
-    const cloakFit = fitThirdPersonCloak(arm, underSlots, cloth);   // MW-CLOAK1
+    const cloakFit = fitThirdPersonCloak(arm, new Set(cloakUnderRows.map((row) => row.slot)));   // MW-CLOAK1
     // The layered heavy pelt owns one shared cage, not five disconnected cloth
     // solvers. It is animated only by the Vanilla Animated setting.
     if (vanillaAnimatedCloaksEnabled()) {
@@ -5675,6 +5653,9 @@ export function createFpArm({ playerAppearance = false } = {}) {
     if (change.fur) {
       const files = [...new Set(body.arm.pieces.filter(p => p.slot === slot).map(p => p.material?.textureFile).filter(Boolean))];
       const targets = files.map(file => ({ material: { textureFile: file.replace(/wolf_pelt_(brown|white|black)_/i, 'wolf_pelt_' + change.fur + '_') } }));
+      if (!files.length || files.some(file => !/wolf_pelt_(brown|white|black)_(clumps|hide)\.dds$/i.test(file))) {
+        return api.build(lastBuildOpts);
+      }
       const { archives, texGen, gen } = built.catalog;
       if (targets.some(p => !TEXTURE_CACHE.has((texGen ?? gen) + ':' + p.material.textureFile))) {
         body.furSources ??= new Map(files.map(file => [file, body.textures.get(file)]));
@@ -5932,7 +5913,7 @@ export function createFpArm({ playerAppearance = false } = {}) {
     // mutable representation of the cloak and can desynchronise from its pose.
     const liveVanillaCloth = playerAppearance && vanillaAnimatedCloaksEnabled()
       && (t.arm.wolfPeltMotion || t.arm.pieces.some((piece) => piece.clothPhysicsFallbackMesh && piece.clothPhysics));
-    if (t.arm.wolfPeltMotion || liveVanillaCloth || (fitting && t.arm.pieces.some(p => p.clothPhysics || isWolfCloakSlot(p.slot)))) {
+    if (liveVanillaCloth || (fitting && t.arm.pieces.some(p => p.clothPhysics || isWolfCloakSlot(p.slot)))) {
       if (thirdMesh && thirdMesh.skin) releaseThirdMesh();
       thirdSkin = null;
       thirdSkinRefused = null;
@@ -8871,8 +8852,9 @@ export function createFpArm({ playerAppearance = false } = {}) {
           // Release its per-vertex pins before this frame's solve when combat
           // returns the shield to the arm, so the original cloth dynamics resume immediately.
           const shieldCombatReadyNow = weaponInHand() && !sheathed && !spellStance() && !climbHands;
-          const mounts = updateCloakGear(t.arm, dt, modGroupEnabled('bodies') && !shieldCombatReadyNow, weaponShown, arrowShown);
+
           for (const piece of t.arm.pieces) {
+            if (shieldCombatReadyNow && piece.clothPhysics && isCloakSlot(piece.slot)) releaseCloakShieldContact(piece);
             if (!piece.clothPhysics) continue;
             const stepped = stepCloakPhysics(piece, dt, {
               gait: cloakMotion,
@@ -8887,7 +8869,7 @@ export function createFpArm({ playerAppearance = false } = {}) {
               colliders: cloakColliders(t.arm, piece),   // CLOAK-CONTACT
             });
             if (stepped) {
-              poseSolvedCloth(t.arm, piece);
+
               // Keep the first sample and then one sample every 60 successful frames. A
               // one-shot first-frame measurement cannot show whether Verlet motion grows,
               // settles, or is continually reset by the pose/upload path.
@@ -8931,12 +8913,53 @@ export function createFpArm({ playerAppearance = false } = {}) {
               }
             }
           }
+          // Resolve the animated cloak against rigid gear worn over the back. Include
+          // every holster/scabbard/quiver whose attachment bone descends from Spine1,
+          // plus the back-mounted shield. Their bones remain authoritative; only the
+          // cloth vertices beneath their live posed surfaces are held clear.
+          if (t.arm.pose && t.arm.mats) {
+            const shieldBack = modGroupEnabled('bodies') && !shieldCombatReadyNow
+              ? t.arm.pieces.find((piece) => /^shield-back\b/i.test(piece.slot ?? ''))
+              : null;
+            // Hip-mounted one-handed scabbards are not back gear. Their narrow,
+            // animated footprint can overlap the cloak in projection and make the
+            // cloth contact solver repeatedly grab/release the same vertices.
+            // Keep them on their authored sheathing bone; only solve cloth contact
+            // against genuinely back-mounted holsters, scabbards and quivers.
+            const HIP_SHEATH_BONES = new Set([
+              'bip01 shortbladeonehand', 'bip01 longbladeonehand',
+              'bip01 bluntonehand',
+            ]);
+            const backSheaths = t.arm.pieces.filter((piece) => {
+              if (piece.kind !== 'rigid' || !HOLSTER_SLOTS.includes(piece.slot) || piece.attachRef == null) return false;
+              const attachName = String(t.arm.skeleton.nodes.get(piece.attachRef)?.name ?? '').toLowerCase();
+              if (HIP_SHEATH_BONES.has(attachName)) return false;
+              for (let at = t.arm.skeleton.nodes.get(piece.attachRef)?.parent; at != null && at >= 0; at = t.arm.skeleton.nodes.get(at)?.parent) {
+                if (String(t.arm.skeleton.nodes.get(at)?.name ?? '').toLowerCase() === 'bip01 spine1') return true;
+              }
+              return false;
+            });
+            const rigidGear = [...(shieldBack ? [shieldBack] : []), ...backSheaths];
+            const clothPieces = t.arm.pieces.filter((piece) => piece.clothPhysics && isCloakSlot(piece.slot));
+            if (rigidGear.length && clothPieces.length && cloakGearDue(t.arm, dt)) {
+              const requests = [
+                ...rigidGear.map((piece) => ({ piece })),
+                // SHIELD-SINK: each cloth as it stands and as fitted - the press is taken from the fit, not from the last press
+                ...clothPieces.flatMap((piece) => [piece.clothPhysics.pos, piece.clothPhysics.base].map((positions) => ({ piece, batch: { ...piece.batch, positions } }))),
+              ];
+              const posed = posePiecePositions(t.arm, t.arm.pose, requests);
+              const surfaces = rigidGear.map((piece, i) => ({ positions: posed[i], indices: piece.indices }));
+              for (let i = 0; i < clothPieces.length; i++) {
+                resolveCloakShieldContact(clothPieces[i], posed[rigidGear.length + 2 * i], surfaces, null, posed[rigidGear.length + 2 * i + 1]);
+              }
+            }
+          }
           if (t.arm.wolfPeltMotion) {
             stepWolfPeltMotion(t.arm.wolfPeltMotion, t.arm, dt, {
               gait: cloakMotion,
               gaitPhase: Number.isFinite(cloakStride.phase) ? cloakStride.phase : movementState ? clipCompletion(movementState) % 1 : 0,
               yaw: cam?.yaw, attack: cloakAttack, attackProgress: cloakAttackProgress, attackGroup: cloakAttackGroup,
-            }, t.arm.wolfPeltUnderSlots, mounts);
+            }, t.arm.wolfPeltUnderSlots);
           }
           if (thirdBlendWeight >= 1) thirdBlendFrom = null;
           uploadThirdMesh(t);

@@ -5,12 +5,7 @@ A fabric cloak starts with the blue swatch selected. Dye belongs to the item ins
 show their own fabric, and the armour under a mantle retains its own materials. DFU's ImageProcessing.ChangeDye
 remaps sprite palette indices. The 3D fabric pass uses texture brightness to retain folds across mip levels.
 
-The fitting preview keeps its own cloth history and poses the visible cloth against the standing figure.
-The game seats back mounts against the pelt's hide. The hairs under a mount compress toward the body.
-Leg contact spreads over nearby rows and columns of the hide as the wearer steps or swings.
-The hide bends over a raised heel and the hem lifts with it. Each fur lock follows the hide at its root
-and turns about the width of that root. The fur keeps its ambient motion at rest. The woven cloak uses
-edge-length constraints after the stride and contact forces, so lifting one fold also moves its neighbours.
+The fitting preview advances its own animation state.
 
 Choosing a fabric swatch or another wolf colour updates the cloak's material on the standing rig.
 The fitting keeps its pose and simulation history through a colour change. The inventory loads the
@@ -26,7 +21,7 @@ the live solve, so deep strides do not set the standing silhouette.
 
 This note documents the current implementation contract. The classic cloak path is the reference; the Simply mesh is adapted to that path rather than given an unrelated placement system.
 
-For contact with back-mounted equipment, `src/formats/morrowind/mwCloakPhysics.js` groups the posed cloak vertices into cells in the rig’s X–Z plane. Each gear triangle visits the cells its bounds touch. The exact triangle test determines coverage, and the highest intersecting surface determines clearance. The fabric footprint updates when gear visibility changes and at five samples per second while attached. Fur uses the posed gear and body depth grids each frame.
+For contact with back-mounted equipment, `src/formats/morrowind/mwCloakPhysics.js` groups the posed cloak vertices into cells in the rig’s X–Z plane. Each gear triangle visits the cells its bounds touch. The exact triangle test determines coverage, and the highest intersecting surface determines clearance. The cells are rebuilt for each pose.
 
 ## Required behavior
 

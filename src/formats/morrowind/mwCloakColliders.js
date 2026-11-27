@@ -74,8 +74,7 @@ export function cloakColliders(arm, piece, isUnder = isUnderOf(piece)) {
     const n = p.kind === 'skinned' ? p.batch?.positions?.length : p.source?.length;
     if (!n) continue;
     if (!s || s.posed.length !== n) { s = { posed: new Float32Array(n), bind: new Float32Array(n) }; SCRATCH.set(p, s); }
-    if (arm.cpuSkinned === true && p.positions?.length === n) s.posed.set(p.positions);
-    else if (p.kind === 'skinned') arm.fns.skinBatch(p.batch, arm.skeleton, arm.pose, arm.mats, s.posed, null);
+    if (p.kind === 'skinned') arm.fns.skinBatch(p.batch, arm.skeleton, arm.pose, arm.mats, s.posed, null);
     else if (arm.fns.attachmentTransform) placeAtBone(p.source, arm.fns.attachmentTransform(arm.mats, p.attachRef), p.mirrored, s.posed, p.boneOffset);
     else continue;
     const P = s.bind;
@@ -102,22 +101,14 @@ export function cloakColliders(arm, piece, isUnder = isUnderOf(piece)) {
       }
     }
   }
-  // Continue the boot surface into its neighbourhood. A bounded slope lets adjacent
-  // folds share the lift; the two sweeps make either leg produce the same shape.
-  for (let j = 0; j < h; j++) {
-    const slope = oz + j < state.minZ + (state.maxZ - state.minZ) * .58 ? .48 : 1;
-    for (let i = 0; i < w; i++) {
-      const k = j * w + i;
-      if (i) back[k] = Math.min(back[k], back[k-1] + slope);
-      if (j) back[k] = Math.min(back[k], back[k-w] + slope);
-    }
-  }
-  for (let j = h-1; j >= 0; j--) {
-    const slope = oz + j < state.minZ + (state.maxZ - state.minZ) * .58 ? .48 : 1;
-    for (let i = w-1; i >= 0; i--) {
-      const k = j * w + i;
-      if (i+1 < w) back[k] = Math.min(back[k], back[k+1] + slope);
-      if (j+1 < h) back[k] = Math.min(back[k], back[k+w] + slope);
+  // rounded: a point beside a piece stays behind it by its own distance - a hem row just under a heel kicked back
+  // would otherwise pass under the boot between its points
+  for (let k = 0; k < CLOAK_CONTACT.round; k++) {
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+      let y = back[j * w + i];
+      if (i > 0) y = Math.min(y, back[j * w + i - 1] + 1); if (i + 1 < w) y = Math.min(y, back[j * w + i + 1] + 1);
+      if (j > 0) y = Math.min(y, back[(j - 1) * w + i] + 1); if (j + 1 < h) y = Math.min(y, back[(j + 1) * w + i] + 1);
+      back[j * w + i] = y;
     }
   }
   return { field: f };
@@ -143,12 +134,10 @@ export function meetCloakBody(state, colliders, fixed) {
   if (!field) return 0;
   const pos = state.pos, prev = state.prev; let moved = 0;
   for (let v = 0, o = 0; o < pos.length; v++, o += 3) {
-    if (fixed(v) && !state.shieldPinned?.[v]) continue;
+    if (fixed(v)) continue;
     const limit = bodyBackAt(field, pos[o], pos[o + 2]) - CLOAK_CONTACT.clearance;
     const over = pos[o + 1] - limit;
-    // Below the waist a boot can sweep farther back than the torso depth gate.
-    const lower = state.base && state.base[o + 2] < state.minZ + (state.maxZ - state.minZ) * .55;
-    if (!(over > 0) || (!lower && over > CLOAK_CONTACT.deep)) continue;
+    if (!(over > 0) || over > CLOAK_CONTACT.deep) continue;
     pos[o + 1] = limit;
     if (prev[o + 1] > limit) prev[o + 1] = limit;
     moved++;

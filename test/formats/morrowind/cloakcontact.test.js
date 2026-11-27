@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { ARMOR_MATERIAL } from '../../../src/systems/armorMaterials.js';
 import { assembleFirstPersonArm, poseAssembly } from '../../../src/formats/morrowind/mwFirstPerson.js';
 import { composeWornArmor } from '../../../src/formats/morrowind/mwItemMap.js';
-import { fitCloakOver, fitCloakDuringBuild, fitStowedGear, cloakSheet, posePiecePositions, CLOAK_FIT_POSES, CLOAK_STILL_POSES, SHIELD_PRESS, SHIELD_BODY_GAP } from '../../../src/formats/morrowind/mwCloakFit.js';
+import { fitCloakOver, fitStowedGear, cloakSheet, posePiecePositions, CLOAK_FIT_POSES, CLOAK_STILL_POSES, SHIELD_PRESS, SHIELD_BODY_GAP } from '../../../src/formats/morrowind/mwCloakFit.js';
 import { createCloakPhysics, stepCloakPhysics, resolveCloakShieldContact } from '../../../src/formats/morrowind/mwCloakPhysics.js';
 import { cloakColliders, meetCloakBody, bodyBackAt, cloakGearDue, CLOAK_CONTACT } from '../../../src/formats/morrowind/mwCloakColliders.js';
 import { retailSkeleton } from '../../fixtures/mw/retailRig.mjs';
@@ -71,24 +71,12 @@ test('CLOAK-BODY: in a walk and a stride, moving, no leg, tasset or arm comes th
   for (const [name, fn, gait] of [['walk', cycle(22, 30), 0.65], ['stride', cycle(35, 45), 1]]) {
     const { a, piece } = await fitted();
     let worst = 0;
-    const stretch = [];
     for (let f = 0; f < 80; f++) {
       const ph = (f / 40) % 1, pose = turned(a, fn(ph));
       poseAssembly(a, pose);
       stepCloakPhysics(piece, 1 / 60, { gait, gaitPhase: ph, colliders: cloakColliders(a, piece, isUnder) });
-      if (f >= 40 && f % 4 === 0) {
-        poseAssembly(a, pose); worst = Math.max(worst, crossings(a, isUnder));
-        const { edges, base, pos } = piece.clothPhysics;
-        for (const e of edges) {
-          const i=e.a*3, j=e.b*3;
-          if (e.rest>.3 && base[i+2]<60 && base[j+2]<60) {
-            stretch.push(Math.hypot(pos[i]-pos[j],pos[i+1]-pos[j+1],pos[i+2]-pos[j+2])/e.rest);
-          }
-        }
-      }
+      if (f >= 40 && f % 4 === 0) { poseAssembly(a, pose); worst = Math.max(worst, crossings(a, isUnder)); }
     }
-    stretch.sort((a,b)=>a-b);
-    assert.ok(stretch[Math.floor(stretch.length*.95)] < 1.18, 'the hem shares the lift across neighbouring folds');
     assert.equal(worst, 0, `${name}: edges through the cloak at worst`);
   }
 });
@@ -113,10 +101,7 @@ test('SHIELD-SEAT: a stowed steel shield over the animated cloak is drawn in, st
   const onDisk = (p) => new Uint8Array(readFileSync(new URL(`../../../${p}`, import.meta.url)));
   const worn = composeWornArmor({ pieces: [...set(ARMOR_MATERIAL.Steel), CLOAK], armors: [], bodyPool: [], helmStyle: 'open' });
   const parts = worn.adds.map((x) => ({ slot: x.slot, partName: x.partName, bones: x.bones, bytes: onDisk(`src/assets/mw/meshes/${x.model}`) }));
-  const shieldBytes = process.env.DFO_TEST_STEEL_SHIELD
-    ? new Uint8Array(readFileSync(process.env.DFO_TEST_STEEL_SHIELD))
-    : onDisk('src/assets/mw/meshes/shield_sky_steel.nif');
-  parts.push({ slot: 'shield (steel)', bones: ['Shield Bone'], bytes: shieldBytes });
+  parts.push({ slot: 'shield (steel)', bones: ['Shield Bone'], bytes: onDisk('src/assets/mw/meshes/shield_sky_steel.nif') });
   const seatOf = async (pressed) => {
     const a = await assembleFirstPersonArm({ skeletonBytes: retailSkeleton(), parts });
     assert.ok(a.ok, a.error);
@@ -155,23 +140,4 @@ test('SHIELD-SEAT: a stowed steel shield over the animated cloak is drawn in, st
   poseAssembly(a);
   assert.equal(crossings(a, isShieldBack), 0, 'no cloth through the shield');
   assert.equal(crossings(a, under), 0, 'no body through the cloth');
-});
-
-
-test('sliced steel cloak assembly preserves bind and posed geometry', async () => {
-  const direct = await body(ARMOR_MATERIAL.Steel);
-  const sliced = await body(ARMOR_MATERIAL.Steel);
-  const options = { isCloak, isUnder, poses: CLOAK_STILL_POSES };
-  const expected = fitCloakOver(direct, options);
-  assert.deepEqual(await fitCloakDuringBuild(sliced, options), expected);
-  const reference = direct.pieces.filter(isCloak);
-  const result = sliced.pieces.filter(isCloak);
-  assert.ok(reference.length);
-  assert.equal(result.length, reference.length);
-  for (const [index, piece] of result.entries()) {
-    for (const key of ['positions', 'normals']) {
-      assert.deepEqual(piece.batch[key], reference[index].batch[key]);
-      assert.deepEqual(piece[key], reference[index][key]);
-    }
-  }
 });

@@ -16,7 +16,7 @@ The owner retained the original five-shape rebuilt cloak and accepted the later 
 
 This is geometric layered fur with cutout textures, not individual simulated hairs. The NIF is skinned to Bip01 Spine2; secondary motion is CPU deformation after the character pose. Tuft topology matters: the motion controller expects the original 35-vertex locks. Replacing geometry requires reviewing that assumption.
 
-Three looks are available: wolf-brown, wolf-white, wolf-black. Earlier wolf-grey preferences resolve to brown. All four Casual/Formal cloak templates (154, 155, 191, 192) can select them without a material restriction. Statistics and item data are preserved. Inventory choices are stored per item. Existing template preferences supply defaults. The three fur colours share one model card.
+Three looks are available: wolf-brown, wolf-white, wolf-black. Earlier wolf-grey preferences resolve to brown. All four Casual/Formal cloak templates (154, 155, 191, 192) can select them without a material restriction. Statistics and item data are preserved. Choices are local, shared by template through mwCloakLooks, not item-instance customization.
 
 ## Source, fitting and reproduction
 
@@ -48,9 +48,9 @@ Vanilla Animated enables createWolfPeltMotion/stepWolfPeltMotion in mwWolfPeltMo
 2. Three damped spring controls add inertia; independent tuft-end springs increase flexibility toward the free ends. Supported upper roots remain anchored.
 3. Movement phase travels down/across the hide; energy ramps with movement and decays after stopping.
 4. A separate persistent wind clock adds slow gusts and broad travelling rolls even at rest. Tufts hinge about their roots with increasing bend toward tips, changing silhouette and normals visibly.
-5. A reusable grid samples the posed body and armour. Local contact spreads to adjacent fur and hide, then eases on release. A second grid measures the inward surface of visible back mounts. Normals, source generation and bounds are updated before CPU upload.
+5. A coarse shared envelope sampled from posed body/armour supplies bounded, eased rear contact correction. Normals, source generation and bounds are updated before CPU upload.
 
-Integration uses a fixed 120 Hz step and resets after tab suspension. ROOT=100 / HEM=22 are in the accepted asset's bind coordinates. This is not full cloth/self collision or a shader-only normal effect. The clearance approximation samples projected surfaces. Triangle edges between samples can still intersect in extreme poses.
+Integration uses a fixed 120 Hz step and resets after tab suspension. ROOT=100 / HEM=22 are in the accepted asset's bind coordinates. This is not full cloth/self collision or a shader-only normal effect. Extreme poses, back-mounted shields and weapons can still clip; no zero-clipping guarantee is made.
 
 ## Validation and limits
 

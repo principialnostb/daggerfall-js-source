@@ -5,9 +5,8 @@
 
 // Deliberately visible secondary motion in Morrowind's authored world units.
 // The old 1.6-unit envelope and 0.28-unit step made the hem look nearly rigid.
-import { foldPieceBounds } from './mwFirstPerson.js';
 import { meetCloakBody } from './mwCloakColliders.js';   // CLOAK-CONTACT, CLOAK-BODY
-import { SHIELD_PRESS as SHIELD_PRESS_LIMIT } from './mwCloakFit.js';
+import { SHIELD_PRESS } from './mwCloakFit.js';
 
 const MAX_OFFSET = 5.0;
 const MAX_STEP = 0.72;
@@ -23,20 +22,13 @@ const MEMORY = Object.freeze([0.1, 0.015]);
 // cloth slightly off the fitted body so a static cloak layer can sit there.
 const STOWED_SHIELD_CLOAK_CLEARANCE = 0.38;
 // SHIELD-SEAT: the most a seated shield presses the cloth under it toward the body, in units (the seat holds to it)
+const SHIELD_PRESS_LIMIT = SHIELD_PRESS;
 
 const distance3 = (p, a, b) => Math.hypot(
   p[a * 3] - p[b * 3],
   p[a * 3 + 1] - p[b * 3 + 1],
   p[a * 3 + 2] - p[b * 3 + 2],
 );
-
-// The world is posed before the solve. Refresh only this CPU-skinned piece so
-// its displayed contact is from the same frame as the leg or weapon.
-export function poseSolvedCloth(arm, piece) {
-  if (arm.cpuSkinned !== true || !arm.mats) return;
-  arm.fns.skinBatch(piece.batch, arm.skeleton, arm.pose, arm.mats, piece.positions, piece.normals ?? null);
-  foldPieceBounds([piece]);
-}
 
 /** Make a bounded cloth state from one skinned mesh, after its body-fit has been applied. */
 export function createCloakPhysics(piece) {
@@ -288,15 +280,14 @@ export function stepCloakPhysics(piece, dt, motion = 0) {
   // Let only this mesh yield more per solve; Simply Animated keeps its tuning.
   const maxStep = vanillaFallback ? MAX_STEP + 0.1 : MAX_STEP;
   const stiffness = vanillaFallback ? STIFFNESS - 0.18 : STIFFNESS;
-  const clockRatio = step / (state.lastStep || step);
-  state.lastStep = step;
+  const motionGain = 1;
   const gait = typeof motion === 'object' && motion !== null ? motion.gait : motion;
   const move = Math.max(0, Math.min(1, Number(gait) || 0));
   // Briefly absorb more inertia as the gait fades, then resume the idle tuning.
   const gaitDrop = Math.max(0, (state.previousGait ?? move) - move);
   state.previousGait = move;
   state.stopDamping = Math.min(1, (state.stopDamping ?? 0) * Math.exp(-step / 0.16) + gaitDrop);
-  const damping = clockRatio * (DAMPING - 0.045 * state.stopDamping) ** (step * 60);
+  const damping = DAMPING - 0.045 * state.stopDamping;
   const gaitPhase = typeof motion === 'object' && motion !== null
     ? Number(motion.gaitPhase) || 0
     : state.time * 0.32;
@@ -341,7 +332,7 @@ export function stepCloakPhysics(piece, dt, motion = 0) {
     let dy = (y - prev[o + 1]) * damping
       + (Math.cos(state.time * 1.8 + vertexPhase) * idleWeight * 8
         + Math.cos(stride + vertexPhase) * move * (move > 0.8 ? 28 : 14)) * dt2
-      - move * move * (18 + move * move * 34) * dt2
+      - move * move * (move > 0.8 ? 52 : 18) * dt2
       - attackPulse * overhead * (70 + 105 * hemWeight) * dt2;
     let dz = (z - prev[o + 2]) * damping - GRAVITY * dt2
       - move * (move > 0.8 ? 10 : 3) * dt2
@@ -349,60 +340,64 @@ export function stepCloakPhysics(piece, dt, motion = 0) {
     const length = Math.hypot(dx, dy, dz);
     if (length > maxStep) { const scale = maxStep / length; dx *= scale; dy *= scale; dz *= scale; }
     prev[o] = x; prev[o + 1] = y; prev[o + 2] = z;
-    const hem = hemWeight * hemWeight;
-    // The air and turn set a target drape in units. A spring follows it over time,
-    // leaving the cloth velocity and leg contact to carry folds along the hem.
-    const targetX = hem * (idleWave * .35 + walkWave * move * (2.5 + 2.5*move) + turn*3);
-    const targetY = -hem * (move * (1.8 + 3*move) + attackPulse*overhead*5);
-    const spring = 55;
-    const home = (MEMORY[0] + (MEMORY[1] - MEMORY[0]) * hemWeight) * spring * 60 * dt2;
-    pos[o] = x + dx + (base[o]+targetX-x)*home + targetX*spring*dt2;
-    pos[o+1] = y + dy + (base[o+1]+targetY-y)*home + targetY*spring*dt2;
-    pos[o+2] = z + dz + (base[o+2]-z)*home;
+    const home = Math.min(1, (MEMORY[0] + (MEMORY[1] - MEMORY[0]) * hemWeight) * step * 60);
+    pos[o] = x + dx + (base[o] - x) * home; pos[o + 1] = y + dy + (base[o + 1] - y) * home; pos[o + 2] = z + dz + (base[o + 2] - z) * home;
+  }
+
+  for (let iteration = 0; iteration < ITERATIONS; iteration++) {
+    for (const edge of edges) {
+      const a = edge.a * 3, b = edge.b * 3;
+      let dx = pos[b] - pos[a], dy = pos[b + 1] - pos[a + 1], dz = pos[b + 2] - pos[a + 2];
+      const length = Math.hypot(dx, dy, dz) || 1e-6;
+      const correction = ((length - edge.rest) / length) * 0.5 * stiffness;
+      dx *= correction; dy *= correction; dz *= correction;
+      if (!fixed(edge.a)) { pos[a] += dx; pos[a + 1] += dy; pos[a + 2] += dz; }
+      if (!fixed(edge.b)) { pos[b] -= dx; pos[b + 1] -= dy; pos[b + 2] -= dz; }
+    }
+    for (let v = 0; v < pinned.length; v++) if (pinned[v]) {
+      const o = v * 3; pos[o] = base[o]; pos[o + 1] = base[o + 1]; pos[o + 2] = base[o + 2];
+    }
+  }
+
+  // Apply a small, phase-locked pose target AFTER the structural solve. The
+  // Verlet forces above supply inertia, but by themselves can be almost
+  // invisible on a stiff, GPU-skinned NIF: constraints immediately absorb
+  // much of the per-frame acceleration. This envelope makes the four states
+  // visually distinct while remaining tied to the same live gait/attack
+  // inputs. It is always computed from the rest mesh, never accumulated.
+  for (let v = 0; v < pinned.length; v++) {
+    if (fixed(v)) continue;
+    const o = v * 3;
+    const hem = Math.max(0, Math.min(1, (state.maxZ - base[o + 2]) / Math.max(1e-4, state.maxZ - state.minZ)));
+    const hemCurve = hem * hem;
+    // Recompute per-vertex phase here: the integration-loop locals are out of scope.
+    const vertexPhase = base[o] * 0.11 + hem * 0.75;
+    const idleWave = Math.sin(state.time * 1.35 + vertexPhase);
+    const walkWave = Math.sin(stride + vertexPhase);
+    const lateral = (idleWave * idleWeight * 0.12
+      + walkWave * move * (move > 0.8 ? 0.75 : 0.38)
+      + turn * (0.35 + 0.95 * hem)) * motionGain;
+    const backward = (move * move * (move > 0.8 ? 0.85 : 0.18)
+      + attackPulse * overhead * (0.45 + 1.15 * hem)) * motionGain;
+    const hemLift = Math.sin(stride * 2 + vertexPhase) * move * (move > 0.8 ? 0.55 : 0.16) * motionGain;
+    pos[o] += lateral * hemCurve;
+    pos[o + 1] -= backward * hemCurve;
+    pos[o + 2] += hemLift * hemCurve;
     // Morrowind is Z-up and the cape hangs behind the actor on -Y. Keep it
     // from moving materially forward through the fitted back surface.
     pos[o + 1] = Math.min(pos[o + 1], base[o + 1] + 0.22);
-    dx = pos[o] - base[o]; dy = pos[o+1] - base[o+1]; dz = pos[o+2] - base[o+2];
-    // A heel can take the cloth beyond its wind envelope. Keep that contact displacement
-    // in the integration history while the leg withdraws, so the hem can fall back.
-    const allowed = maxOffset + (state.contactTravel?.[v] ?? 0);
-    const distance = Math.hypot(dx, dy, dz);
-    if (distance > allowed) {
-      const scale = allowed / distance;
+    let dx = pos[o] - base[o], dy = pos[o + 1] - base[o + 1], dz = pos[o + 2] - base[o + 2];
+    const length = Math.hypot(dx, dy, dz);
+    if (length > maxOffset) {
+      const scale = maxOffset / length;
       pos[o] = base[o] + dx * scale;
       pos[o + 1] = base[o + 1] + dy * scale;
       pos[o + 2] = base[o + 2] + dz * scale;
     }
   }
 
-  const colliders = typeof motion === 'object' ? motion?.colliders : null;
-  if (colliders) {
-    state.contactTravel ??= new Float32Array(pinned.length);
-    meetCloakBody(state, colliders, fixed);
-    const release = Math.exp(-step * 9);
-    for (let v = 0; v < pinned.length; v++) {
-      const y = v * 3 + 1;
-      state.contactTravel[v] = Math.max(state.contactTravel[v] * release, base[y] - pos[y] - maxOffset);
-    }
-  }
-  for (let iteration = 0; iteration < ITERATIONS; iteration++) {
-    for (const edge of edges) {
-      const a = edge.a * 3, b = edge.b * 3;
-      let dx = pos[b] - pos[a], dy = pos[b + 1] - pos[a + 1], dz = pos[b + 2] - pos[a + 2];
-      const length = Math.sqrt(dx*dx + dy*dy + dz*dz) || 1e-6;
-      const pinnedA = fixed(edge.a), pinnedB = fixed(edge.b);
-      const stretch = length > edge.rest * 1.035;
-      const correction = (1 - edge.rest / length) * (pinnedA || pinnedB ? 1 : .5) * (stretch ? .98 : stiffness);
-      dx *= correction; dy *= correction; dz *= correction;
-      if (!pinnedA) { pos[a] += dx; pos[a + 1] += dy; pos[a + 2] += dz; }
-      if (!pinnedB) { pos[b] -= dx; pos[b + 1] -= dy; pos[b + 2] -= dz; }
-    }
-  }
-
-  for (let v=0; v<pinned.length; v++) {
-    if (!fixed(v)) pos[v*3+1] = Math.min(pos[v*3+1], base[v*3+1]+.22);
-  }
-  if (colliders) meetCloakBody(state, colliders, fixed);
+  // CLOAK-BODY: last, past the envelope's clamp - a leg stepping back takes the hem as far as it goes
+  if (typeof motion === 'object' && motion !== null) meetCloakBody(state, motion.colliders, fixed);
 
   positions.set(pos);
   if (state.normals && piece.batch.normals === state.normals) rebuildNormals(positions, indices, state.normals, state.baseNormals);

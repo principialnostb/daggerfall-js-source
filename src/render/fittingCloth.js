@@ -1,7 +1,6 @@
+import { foldPieceBounds } from '../formats/morrowind/mwFirstPerson.js';
 import { animatedCloaksEnabled } from '../systems/extraAppearance.js';
-import { createCloakPhysics, stepCloakPhysics, poseSolvedCloth } from '../formats/morrowind/mwCloakPhysics.js';
-import { cloakColliders } from '../formats/morrowind/mwCloakColliders.js';
-import { updateCloakGear } from '../formats/morrowind/mwCloakGear.js';
+import { createCloakPhysics, stepCloakPhysics } from '../formats/morrowind/mwCloakPhysics.js';
 import { createWolfPeltMotion, stepWolfPeltMotion } from '../formats/morrowind/mwWolfPeltMotion.js';
 
 const sessions = new WeakMap();
@@ -20,7 +19,7 @@ function fittingSession(arm) {
     return copy;
   });
   return { source: arm.pieces, arm: { ...arm, pieces }, cloth,
-    wolf: arm.wolfPeltMotion ? createWolfPeltMotion(pieces, arm.wolfPeltMotion) : null, last: null };
+    wolf: arm.wolfPeltMotion ? createWolfPeltMotion(pieces) : null, last: null };
 }
 
 export function stepFittingCloth(rig, fitting, now = performance.now()) {
@@ -35,11 +34,13 @@ export function stepFittingCloth(rig, fitting, now = performance.now()) {
   session.last = now;
   const preview = session.arm;
   preview.pose = arm.pose; preview.mats = arm.mats; preview.cpuSkinned = arm.cpuSkinned;
-  const mounts = updateCloakGear(preview, dt, false, true);
   for (const piece of session.cloth) {
-    stepCloakPhysics(piece, dt, { gait: 0, colliders: cloakColliders(preview, piece) });
-    poseSolvedCloth(preview, piece);
+    stepCloakPhysics(piece, dt, { gait: 0 });
+    if (arm.cpuSkinned && arm.mats) {
+      arm.fns.skinBatch(piece.batch, arm.skeleton, arm.pose, arm.mats, piece.positions, piece.normals);
+      foldPieceBounds([piece]);
+    }
   }
-  if (session.wolf) stepWolfPeltMotion(session.wolf, preview, dt, {}, arm.wolfPeltUnderSlots, mounts);
+  if (session.wolf) stepWolfPeltMotion(session.wolf, preview, dt, {}, arm.wolfPeltUnderSlots);
   return rig;
 }
