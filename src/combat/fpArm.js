@@ -6190,8 +6190,8 @@ export function createFpArm({ playerAppearance = false } = {}) {
       && t.arm.pieces.some((piece) => piece.clothPhysicsFallbackMesh && piece.clothPhysics);
     t.arm.classicClothGpu = false;
     const inspecting = globalThis.__mwPoseAssemblyProbe || globalThis.__mwPoseAssemblyEdit;
-    // Animated classic cloth updates its posed vertices and contacts together.
-    if (classicCloth || (morphActive && (portrait || inspecting))) {
+    // Keep the player on one pose and upload path across all equipment changes.
+    if (playerAppearance || (morphActive && (portrait || inspecting))) {
       if (thirdMesh && thirdMesh.skin) releaseThirdMesh();
       thirdSkin = null;
       thirdSkinRefused = null;
