@@ -6190,7 +6190,8 @@ export function createFpArm({ playerAppearance = false } = {}) {
       && t.arm.pieces.some((piece) => piece.clothPhysicsFallbackMesh && piece.clothPhysics);
     t.arm.classicClothGpu = false;
     const inspecting = globalThis.__mwPoseAssemblyProbe || globalThis.__mwPoseAssemblyEdit;
-    if ((morphActive && (portrait || inspecting)) || (classicCloth && (t.arm.wolfPeltMotion || inspecting))) {
+    // Animated classic cloth updates its posed vertices and contacts together.
+    if (classicCloth || (morphActive && (portrait || inspecting))) {
       if (thirdMesh && thirdMesh.skin) releaseThirdMesh();
       thirdSkin = null;
       thirdSkinRefused = null;
