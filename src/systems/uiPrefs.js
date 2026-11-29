@@ -45,6 +45,7 @@ export const PREF_DEFAULTS = Object.freeze({
   mwItemDyes: null,
   mwRecordDyes: null,
   mwCloakLooks: null,
+  mwAppearanceSet: null,
   mwWeaponLooks: null,
   // PX30c: the enhanced HUD's scale. It lives HERE and not in DFU's
   // settings, and two pins said so before I listened: the settings

@@ -85,6 +85,8 @@ import { setHotbarDropMode, hotbarSlotNode, hotbarTakesItem, hotbarDropItem, hot
   hotbarShownSlotOf, setHotbarPick } from './enhancedHotbar.js';   // The slot among the ones shown; point and press
 import { registerQuickAct } from '../plus/plusPad.js';   // The pad's X on a row
 import { EQUIP_SLOTS } from '../../characters/paperdoll/paperdoll.js';
+import { inventoryAppearanceSets, inventorySetsButton } from './inventoryAppearanceSets.js';
+import { appearanceSetFor } from '../../characters/ownModels/barbarianSet.js';
 import { dfWornEquipment } from '../../formats/morrowind/mwItemMap.js';   // PX25
 import { lookVariantsOf, lookVariantLabel, lookChoices, setLookVariant, rebuildForLook } from '../../systems/lookVariants.js';   // LOOK-VARIANTS, LOOK-THUMBS
 import { hasDaggerfallArrows } from '../../combat/fpArm.js';   // PX26
@@ -690,6 +692,9 @@ let model = null;
 let worn = { rows: [], filled: 0, total: 0 };   // U59: the slots, as rows
 let pickedAt = null;   // PX19i: WHERE the pick happened ('worn'|'dock'|'loot') - the same item highlights in two places, and the tooltip anchors to the one the hand touched
 let tab = PAGE_IDS[0];
+let appearanceSetsExpanded = false;
+let setPixelOverride, disposeSetGallery;
+const setView = { yaw: 0, zoom: 1, pan: 0 };
 const _scrollMemo = new Map();   // PX22: scrollTop per tab across repaints
 let _renderedTab = null;          // PX22: the tab the current DOM shows
 let picked = null;      // the selected item object
@@ -814,7 +819,7 @@ const refresh = () => {
     // weapon that bumps the shield changes both, and the table's door is a whole rebuild that carried the OLD hand in
     // its opts and held the new one queued behind it for seconds. The hand's swap is the short one, so it goes first;
     // the table queues behind it (PX25) and its rebuild carries the hand the swap put in.
-    try { arm.setWorn(dfWornEquipment(drawnEquipTable(deps.entity), EQUIP_SLOTS, ARMOR_ENUM)); } catch { /* see above */ }   // CAPE-TOGGLE: the frame tick's table
+    try { arm.setWorn(dfWornEquipment(drawnEquipTable(deps.entity), EQUIP_SLOTS, ARMOR_ENUM, appearanceSetFor(deps.entity))); } catch { /* see above */ }   // CAPE-TOGGLE: the frame tick's table
     // WEAPON-FIRST: the carried weapons warmed beside the frames (once each), so the first equip finds them in hand
     arm.prewarmWeapons?.(deps.entity.items)?.catch?.(() => 0);
   }
@@ -2392,7 +2397,7 @@ function equippedList() {
       for (const half of fam.pair) pair.append(wornPanel(half, byLabel, null));
       map.append(pair);
     } else map.append(wornPanel(fam, byLabel, fam.area));
-    if (fam.id === 'cloaks') map.append(capeSwitch(fam.area));   // CAPE-TOGGLE
+    if (fam.id === 'cloaks' && !appearanceSetFor(deps.entity)) map.append(capeSwitch(fam.area));   // CAPE-TOGGLE
   }
   return wrap;
 }
@@ -2667,6 +2672,17 @@ function characterCol() {
   // the schematic beside the map, which is the same information told
   // twice. The map alone is the figure.
   const col2 = el('section', 'charcol');
+  if (appearanceSetsExpanded) {
+    const gallery = inventoryAppearanceSets({
+      entity: deps.entity, rig: deps.fpArm, view: setView, pixelOverride: setPixelOverride,
+      onClose: () => { appearanceSetsExpanded=false; render(); host?.querySelector('.inventory-sets-toggle')?.focus(); },
+      onPixels: rows => { setPixelOverride = rows; },
+      onChange: () => { refresh(); refreshFigure(); render(); },
+    });
+    disposeSetGallery = gallery.dispose;
+    col2.append(gallery.root);
+    return col2;
+  }
   col2.append(equippedList());
   // PLUS11: the accessory shelf stands where the Mount / Cart strip stood (they are a cell of the grid; PLUS-DEAD took
   // the strip itself, which plain Enhanced alone drew)
@@ -4472,6 +4488,8 @@ function detailCol() {
 }
 
 function render() {
+  disposeSetGallery?.();
+  disposeSetGallery = undefined;
   if (appearanceCard?.item !== picked) appearanceCard = null;
   const retainedCard = appearanceCard?.node;
   const retainedFocus = retainedCard?.contains(document.activeElement) ? document.activeElement : null;
@@ -4598,6 +4616,12 @@ function render() {
       };
       head.append(appearanceButton);
     }
+    const setsButton = inventorySetsButton(deps.entity, appearanceSetsExpanded, () => {
+      appearanceSetsExpanded = !appearanceSetsExpanded;
+      render();
+      host?.querySelector('.inventory-sets-toggle')?.focus();
+    });
+    if (setsButton) head.append(setsButton);
     // PACK-PHONE (FIELD BUGS 2026-09-30, "we dont really need paperdoll on phone or at least if it could be hidden"):
     // THE BODY IS A CHOICE ON A PHONE. The sheet hides the figure on a touch phone unless the shell carries `showdoll`,
     // and draws this button there alone; the choice is the player's own shelf, so the pack opens as it was left.
@@ -4964,6 +4988,9 @@ export function mountEnhancedInventory(hostEl, d = {}) {
   tab = PAGE_IDS[0];
   picked = null;
   salvageSel = null;   // BATCH-SALVAGE: a fresh pack chooses nothing
+  appearanceSetsExpanded = false;
+  setPixelOverride = undefined;
+  Object.assign(setView,{yaw:0,zoom:1,pan:0});
   wellOpen = null; wellAsk = null; gemTargets = null; wellPick = null;   // GEM3: no well open, no Shatter waiting, from a fresh mount
   walletAsked = false;   // WALLET1
   storeFilter = freshStoreFilter();   // WAGON-FILTER
@@ -5083,6 +5110,8 @@ export function mountEnhancedInventory(hostEl, d = {}) {
       _tiles.clear();
       noticeRelease(noticeOwner);
       hostEl.innerHTML = '';
+      disposeSetGallery?.();
+      disposeSetGallery = undefined;
       host = null;
       deps = {};
       onExit = () => {};

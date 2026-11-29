@@ -137,8 +137,8 @@
   {
     "name": "CAPE-the-frame-tick-on-the-raw-table",
     "file": "src/combat/weapon/weaponRig.js",
-    "old": "fpArm.setWorn(dfWornEquipment(drawnEquipTable(entity), EQUIP_SLOTS, ARMOR_ENUM));",
-    "new": "fpArm.setWorn(dfWornEquipment(equipTableOf(entity), EQUIP_SLOTS, ARMOR_ENUM));",
+    "old": "fpArm.setWorn(dfWornEquipment(drawnEquipTable(entity),",
+    "new": "fpArm.setWorn(dfWornEquipment(equipTableOf(entity),",
     "tests": [
       "test/ui/capetoggle.test.js"
     ]
@@ -146,8 +146,8 @@
   {
     "name": "CAPE-the-arm-built-on-the-raw-table",
     "file": "src/combat/weapon/weaponRig.js",
-    "old": "armor: dfWornEquipment(drawnEquipTable(entity), EQUIP_SLOTS, ARMOR_ENUM),",
-    "new": "armor: dfWornEquipment(equipTableOf(entity), EQUIP_SLOTS, ARMOR_ENUM),",
+    "old": "armor: dfWornEquipment(drawnEquipTable(entity),",
+    "new": "armor: dfWornEquipment(equipTableOf(entity),",
     "tests": [
       "test/ui/capetoggle.test.js"
     ]
@@ -155,8 +155,8 @@
   {
     "name": "CAPE-the-pack-on-the-raw-table",
     "file": "src/ui/enhanced/enhancedInventory.js",
-    "old": "arm.setWorn(dfWornEquipment(drawnEquipTable(deps.entity), EQUIP_SLOTS, ARMOR_ENUM));",
-    "new": "arm.setWorn(dfWornEquipment(equipTableOf(deps.entity), EQUIP_SLOTS, ARMOR_ENUM));",
+    "old": "arm.setWorn(dfWornEquipment(drawnEquipTable(deps.entity),",
+    "new": "arm.setWorn(dfWornEquipment(equipTableOf(deps.entity),",
     "tests": [
       "test/ui/capetoggle.test.js"
     ]
@@ -173,7 +173,7 @@
   {
     "name": "CAPE-the-switch-never-drawn",
     "file": "src/ui/enhanced/enhancedInventory.js",
-    "old": "if (fam.id === 'cloaks') map.append(capeSwitch(fam.area));",
+    "old": "if (fam.id === 'cloaks' && !appearanceSetFor(deps.entity)) map.append(capeSwitch(fam.area));",
     "new": "",
     "tests": [
       "test/ui/capetoggle.test.js"

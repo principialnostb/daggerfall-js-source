@@ -1,4 +1,5 @@
 import { activeAppearanceIdentity, appearanceEditorEnabled } from '../../characters/activeAppearance.js';
+import { appearanceSetFor } from '../../characters/ownModels/barbarianSet.js';
 import { getBodyHairEnabled, getBodyMorphs, getUnderwearEnabled } from '../../characters/bodyMorphs.js';
 import { modGroupEnabled } from '../../systems/enhancedModResources.js';
 import { CLOAK_LOOKS_PREF, CLOAK_TEMPLATES } from '../../characters/ownModels/wolfCloak.js';
@@ -10,7 +11,7 @@ import { modelDyeOf } from '../../systems/modelDye.js';
 import { paperdollLookOf } from '../../systems/paperdollLooks.js';
 
 /** Read the local render choices by slot. Item instance identifiers stay local. */
-export function captureCosmeticProfile(entity) {
+export function captureCosmeticProfile(entity, appearanceSet = appearanceSetFor(entity)) {
   const bodyEnabled = appearanceEditorEnabled() && modGroupEnabled('bodies');
   const slots = [];
   for (const [slot, item] of (entity?.equip ? drawnEquipTable(entity) : []).entries()) {
@@ -34,6 +35,7 @@ export function captureCosmeticProfile(entity) {
   }
   return {
     version: 1,
+    appearanceSet,
     body: bodyEnabled ? {
       identity: activeAppearanceIdentity(),
       proportions: getBodyMorphs(),

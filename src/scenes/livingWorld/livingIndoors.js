@@ -380,12 +380,38 @@ export function stirPlace(room, standing, id, spot, stirs, walkable) {
   return first;
 }
 
+// The layout depends on the order and the exact values of the input positions,
+// including a visit's fallback landing. The cache holds only the most recent room.
+function layoutPositions(origin, statics, doors, beds) {
+  const count = 1 + statics.length + doors.length + beds.length;
+  if (count > 4096) return null;
+  const values = new Float64Array(3 + 3 * count);
+  values.set([statics.length, doors.length, beds.length]);
+  let at = 3;
+  for (const group of [[origin], statics, doors, beds]) {
+    for (const p of group) {
+      if (!p || !Number.isFinite(p[0]) || !Number.isFinite(p[1]) || !Number.isFinite(p[2])) return null;
+      values[at++] = p[0];
+      values[at++] = p[1];
+      values[at++] = p[2];
+    }
+  }
+  return values;
+}
+
+function sameValues(a, b) {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (!Object.is(a[i], b[i])) return false;
+  return true;
+}
+
 /**
  * @param {{
  *   sprites: ReturnType<typeof import('../../world/travellerSprites.js').createTravellerSprites>,
  *   building: () => ({ key: number, town: any, only?: (res: any) => boolean } | null),
  *   collider: () => any,
  *   floorAt: (x: number, y: number, z: number) => (number|null),
+ *   roomGeometry?: () => ({ keys: string[], values: Float64Array } | null),
  *   origin: () => (number[] | null),
  *   staticFeet: () => number[][],
  *   waysIn?: () => number[][],
@@ -401,13 +427,15 @@ export function stirPlace(room, standing, id, spot, stirs, walkable) {
  *   `staticFeet()` the building's static people (AUDIT LW-ROOMS: every one, standing at the hour or not); `waysIn()`
  *   every door's landing (AUDIT-E4); `ready()` whether the room is whole (nothing loading); LW-LODGE `beds()` its beds
  *   (the Rest markers, feet), `rented()` the index among them of the bed of the room the player rents here (-1 none);
- *   AUDIT LW-ROOMS `doorsShut(fn)` fn's answer with every door of the room shut as its build hung them (the room is
- *   measured the same whichever this visit, a load or a peer left open), `questFeet()` the reader's own quest's people
- *   (kept clear when one is placed, in no reader's measure of the room)
+ *   AUDIT LW-ROOMS `doorsShut(fn)` measures the room with every door shut. `questFeet()` supplies the player's
+ *   quest actors for seat placement after the shared room layout has been measured.
  */
 export function createLivingIndoors(deps) {
   /** @type {{ key: number, spots: number[][], face: number[][], order: number[], tableOf: number[], beds: { feet: number[], yaw: number }[], holds: number } | null} */
   let room = null;
+  // The host opts in only when floorAt is the current collider's downward ray.
+  // Live rooms hand out their spots and feet by reference. Keep a separate template.
+  let lastLayout = null;
   /** @type {Map<string, { res: any, spot: number, bed: number, next: number, stirs: number, walk: { from: number[], to: number[], t: number, dur: number } | null, flat?: { archive: number, record: number } | null }>}
    *  who stands where - LW8c: when each next stirs (real seconds), how often they have, and a walk under way; LW-LODGE: a
    *  lodger up in their room at their bed (-1: in the common room, at `spot`); LW-LOOKS: the still picture one stands as */
@@ -508,8 +536,18 @@ export function createLivingIndoors(deps) {
           // LW-LODGE: where a lodger stands by each of the room's beds - AUDIT LW-ROOMS: kept clear of the floor's places as
           // the building's own people are (every one, at their post at the hour or not: the hour, a shop shut or a
           // guild's door laid out another room)
-          const beds = collider ? (deps.beds?.() ?? []).map((m) => bedStand(m, collider, deps.floorAt)) : [];
-          const spots = collider ? soundRoom(origin, collider, deps.floorAt, [...deps.staticFeet(), ...beds.map((x) => x.feet)], deps.waysIn?.() ?? []) : [];
+          const markers = collider ? deps.beds?.() ?? [] : [];
+          const statics = collider ? deps.staticFeet() : [];
+          const doors = collider ? deps.waysIn?.() ?? [] : [];
+          const geometry = collider ? deps.roomGeometry?.() : null;
+          const positions = geometry && layoutPositions(origin, statics, doors, markers);
+          if (positions && lastLayout?.key === b.key &&
+              sameValues(positions, lastLayout.positions) && sameValues(geometry.keys, lastLayout.geometry.keys) &&
+              sameValues(geometry.values, lastLayout.geometry.values)) {
+            return structuredClone(lastLayout.layout);
+          }
+          const beds = markers.map((m) => bedStand(m, collider, deps.floorAt));
+          const spots = collider ? soundRoom(origin, collider, deps.floorAt, [...statics, ...beds.map((x) => x.feet)], doors) : [];
           // LW8b: the room fills table by table - the tables in the building's deal, each its spots in turn (LW-ROOMS: a
           // table's people in sight of one another, and the deal's tables apart first)
           const groups = spreadTables(spots, tablesOf(spots, dealOf(b.key, spots.length), (i, j) => inSight(collider, spots[i], spots[j])));
@@ -517,7 +555,9 @@ export function createLivingIndoors(deps) {
           groups.forEach((tb, ti) => { for (const i of tb) tableOf[i] = ti; });
           // AUDIT LW-ROOMS: where one alone at each faces - their table, or the room's open side there
           const face = spots.map((_, i) => faceOf(spots, groups[tableOf[i]], i, collider));
-          return { spots, groups, tableOf, face, beds };
+          const layout = { spots, groups, tableOf, face, beds };
+          if (positions) lastLayout = { key: b.key, positions, geometry, layout: structuredClone(layout) };
+          return layout;
         };
         const { spots, groups, tableOf, face, beds } = collider && deps.doorsShut ? deps.doorsShut(lay) : lay();
         // LW-ROOMS: what its floor holds - one to every INDOOR_FLOOR_M2 of it (its places, a lattice cell each); AUDIT

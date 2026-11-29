@@ -48,8 +48,8 @@
   {
     "name": "AUDIT-LWR-quest-measured",
     "file": "src/scenes/livingWorld/livingIndoors.js",
-    "old": "[...deps.staticFeet(), ...beds.map((x) => x.feet)], deps.waysIn?.() ?? [])",
-    "new": "[...deps.staticFeet(), ...beds.map((x) => x.feet), ...(deps.questFeet?.() ?? [])], deps.waysIn?.() ?? [])",
+    "old": "[...statics, ...beds.map((x) => x.feet)], doors)",
+    "new": "[...statics, ...beds.map((x) => x.feet), ...(deps.questFeet?.() ?? [])], doors)",
     "tests": [
       "test/systems/livingWorld/auditlwrooms.test.js",
       "test/systems/livingWorld/lwfix6_rooms.test.js"
@@ -86,8 +86,8 @@
   {
     "name": "AUDIT-LWR-beds",
     "file": "src/scenes/livingWorld/livingIndoors.js",
-    "old": "[...deps.staticFeet(), ...beds.map((x) => x.feet)], deps.waysIn?.() ?? [])",
-    "new": "deps.staticFeet(), deps.waysIn?.() ?? [])",
+    "old": "[...statics, ...beds.map((x) => x.feet)], doors)",
+    "new": "statics, doors)",
     "tests": [
       "test/systems/livingWorld/auditlwrooms.test.js",
       "test/systems/livingWorld/lwlodge_tavern.test.js"

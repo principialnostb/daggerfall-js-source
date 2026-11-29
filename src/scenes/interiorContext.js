@@ -353,7 +353,7 @@ export async function buildInteriorContext(deps, dfBlock, blockIndex, recordInde
   // happens to carry - the floor records themselves are the same.
   const floorMaterials = [];
   const seenFloorMaterials = new Set();
-  const collider = new Collider(() => -Infinity);
+  const collider = new Collider();
   collider.cover = createCoverIndex();   // TACT1: the room's solid flats are cover, with the switch on
   // BASE-HIDE (2026-09-26, Mac: "Remove bought houses decor"): A ROOM ITS OWNER MAY FURNISH (`opts.baseEditable` - an
   // online home, anyone's, or the player's own house or ship) STANDS ITS OWN FURNITURE PIECE BY PIECE - each prop model

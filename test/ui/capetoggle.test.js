@@ -114,8 +114,9 @@ test('CAPE-TOGGLE the auras (AURA-STAYS, 2026-10-30): the switch never hides an 
 test('CAPE-TOGGLE one door: every drawer of the player\'s body reads the table as drawn - the Morrowind body\'s worn set (the frame tick and the pack), the sprite\'s outfit and the look - never the table itself (mutants: the frame tick on the raw table; the pack on it; the sprite on it)', () => {
   const src = ['src/combat/weapon/weaponRig.js', 'src/ui/enhanced/enhancedInventory.js', 'src/player/eyeOfTheBeholder/eotbBody.js', 'src/net/remotePlayers.js'].map((p) => [p, read(p)]);
   for (const [p, s] of src) assert.ok(!/dfWornEquipment\(equipTableOf\(/.test(s), `${p}: no worn set off the raw table`);
-  assert.match(src[0][1], /fpArm\.setWorn\(dfWornEquipment\(drawnEquipTable\(entity\), EQUIP_SLOTS, ARMOR_ENUM\)\);/);
-  assert.match(src[1][1], /arm\.setWorn\(dfWornEquipment\(drawnEquipTable\(deps\.entity\), EQUIP_SLOTS, ARMOR_ENUM\)\);/);
+  assert.match(src[0][1], /armor: dfWornEquipment\(drawnEquipTable\(entity\),/);
+  assert.match(src[0][1], /fpArm\.setWorn\(dfWornEquipment\(drawnEquipTable\(entity\),/);
+  assert.match(src[1][1], /arm\.setWorn\(dfWornEquipment\(drawnEquipTable\(deps\.entity\),/);
   assert.match(src[2][1], /slots = drawnEquipTable\(playerEntity\);/);
   assert.match(src[3][1], /const table = entity \? drawnEquipTable\(entity\) : \[\];/);
 });

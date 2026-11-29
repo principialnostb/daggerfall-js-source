@@ -695,6 +695,9 @@ const TURNED_BOX = [0, 0, 0, 0, 0, 0];
  *  than the one over the ridge. */
 const GROUND_NORMAL_STEP = 0.5;
 
+const NO_GROUND = () => -Infinity;
+const MAX_ROOM_GEOMETRY_BYTES = 4 * 1024 * 1024;
+
 export class Collider {
   /** @param {(x:number,z:number)=>number} heightAt floor beneath everything
    *  @param {((x:number,z:number)=>number)|null} [surfaceAt] BLOOD1 AUDIT 3:
@@ -704,7 +707,7 @@ export class Collider {
    *  same two triangles a quad at the near grid's stride (terrainSurface.js
    *  walkGroundAt, the ground's one law) - it was a bilinear read of the
    *  heightmap, up to 46 cm off the drawn ground on the landforms. */
-  constructor(heightAt = () => -Infinity, surfaceAt = null) {
+  constructor(heightAt = NO_GROUND, surfaceAt = null) {
     /** @type {((feet: number[]) => number | undefined) | null} A sheet supporting this particular water walker. */
     this.waterWalkFloor = null;
     /** @type {((feet: ArrayLike<number>) => number) | null} Metres of water above grounded feet. */
@@ -727,6 +730,42 @@ export class Collider {
     this._holding = new Set();
     /** @type {Map<string, any>} */
     this._held = new Map();
+  }
+
+  /**
+   * The exact input to the living room's ordinary capsule moves and rays. Keep only
+   * numeric values and bucket keys so revisiting a rebuilt room retains no collider.
+   * Read inside withDoorsShut, after decorators have installed their solids.
+   */
+  staticRoomGeometry() {
+    if (this.heightAt !== NO_GROUND || this.surfaceAt || this.waterWalkFloor || this.wadingDepth) return null;
+    let words = 0, keyBytes = 0;
+    for (const [key, bucket] of this._buckets) {
+      if (bucket.moves || typeof key !== 'string') return null;
+      keyBytes += 2 * key.length;
+      words += 8 + 11 * bucket.tris.length;
+      if (words * Float64Array.BYTES_PER_ELEMENT + keyBytes > MAX_ROOM_GEOMETRY_BYTES) return null;
+    }
+
+    const keys = [], values = new Float64Array(words);
+    let at = 0;
+    for (const [key, bucket] of this._buckets) {
+      keys.push(key);
+      values[at++] = bucket.tris.length;
+      values[at++] = bucket.parts;
+      values.set(bucket.min, at); at += 3;
+      values.set(bucket.max, at); at += 3;
+      for (let i = 0; i < bucket.tris.length; i++) {
+        const tri = bucket.tris[i];
+        for (let corner = 0; corner < 3; corner++) {
+          values.set(tri[corner], at);
+          at += 3;
+        }
+        values[at++] = bucket.part[i];
+        values[at++] = bucket.sight?.[i] ?? 0;
+      }
+    }
+    return { keys, values };
   }
 
   /** IC-SWAP-BEHIND: every bucket laid under `key` - or under a key of its (`key:...`, a gate's) - from now is HELD - in no

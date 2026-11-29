@@ -1,5 +1,6 @@
 import { captureCosmeticProfile } from './captureProfile.js';
 
+import { appearanceSetFor } from '../../characters/ownModels/barbarianSet.js';
 import { getPref } from '../../systems/uiPrefs.js';
 import { normalizeCosmeticsUrl } from './endpoint.js';
 
@@ -44,8 +45,9 @@ export function createCosmeticPeers(configuredUrl) {
     const current = state;
     if (now >= current.next && !current.pending) {
       current.next = now + (session.visualPose && peers.length ? 100 : 5000);
-      if (!current.profile || now >= current.profileAt + 5000) {
-        current.profile = captureCosmeticProfile(entity);
+      const appearanceSet = appearanceSetFor(entity);
+      if (!current.profile || current.profile.appearanceSet !== appearanceSet || now >= current.profileAt + 5000) {
+        current.profile = captureCosmeticProfile(entity, appearanceSet);
         current.profileAt = now;
       }
       const localPose = session.visualPose?.();

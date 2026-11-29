@@ -1,3 +1,4 @@
+import { BARBARIAN_PELT, setColours, colourModel } from './barbarianSet.js';
 import { wolfCloakModel } from './wolfCloak.js';
 // THE CLOTHING MORROWIND DOES NOT HAVE.
 //
@@ -75,6 +76,7 @@ export const isSimplyCloakModel = (model) =>
  *  OpenMW mod meshes; classic remains the default so existing saves and the tested rigid-cloak fit do not change. */
 export function ownCloakFor(piece, { style = 'classic', look = 'classic' } = {}) {
   if (!piece || piece.kind !== 'clothing' || !CLOAK_NAMES.includes(piece.name)) return null;
+  if (setColours.includes(piece.ownStyle)) return { id: 'wolf_pelt_cloak', model: colourModel(BARBARIAN_PELT, piece.ownStyle), painting: 'wolf-brown' };
   look = piece.ownStyle ?? look;
   const wolf = wolfCloakModel(look);
   if (wolf) return Object.freeze({ id: 'wolf_pelt_cloak', model: wolf, painting: look });

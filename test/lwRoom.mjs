@@ -27,10 +27,9 @@ export const TABLE_TOP = 0.8;
 /**
  * The hall: its collider, the floor under a point (the host's own: a ray down, world.js livingIndoorsStep), and its way
  * in - `landing` as the host hands it (the door's middle, ~1 m up: interiorLanding's door centre), `door` on the floor.
- * @param {{ w?: number, d?: number, tables?: boolean, stair?: boolean, partition?: number | null, doorway?: number[], door?: boolean, lip?: number | null, lipH?: number, dais?: number[] | null }} [o]
+ * @param {{ w?: number, d?: number, tables?: boolean, stair?: boolean, partition?: number | null, doorway?: number[], door?: boolean, lip?: number | null, lipH?: number, dais?: number[] | null, collider?: Collider }} [o]
  */
-export function tavernHall({ w = 24, d = 18, tables = true, stair = true, partition = null, doorway = [d / 2 - 3, d / 2], door = false, lip = null, lipH = 0.45, dais = null } = {}) {
-  const collider = new Collider(() => -100);
+export function tavernHall({ w = 24, d = 18, tables = true, stair = true, partition = null, doorway = [d / 2 - 3, d / 2], door = false, lip = null, lipH = 0.45, dais = null, collider = new Collider(() => -100) } = {}) {
   const pos = [], idx = [];
   boxInto(pos, idx, -w / 2 - 1, -0.5, -d / 2 - 1, w / 2 + 1, 0, d / 2 + 1);   // the floor
   boxInto(pos, idx, -w / 2 - 0.3, 0, -d / 2 - 0.3, -w / 2, 4, d / 2 + 0.3);   // the walls

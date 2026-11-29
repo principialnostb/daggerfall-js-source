@@ -9,6 +9,7 @@ import { packSkinStream, restreamMovedRows, skinLayout, skinnedVertex, writeSkin
 import { FEMALE_SKELETON } from '../../../tools/skyrim/mwBody.mjs';
 import { SHEATHED } from '../../fixtures/mw/cloakRig.mjs';
 import { retailSkeleton } from '../../fixtures/mw/retailRig.mjs';
+import { meshToNif } from '../../../tools/nifWrite.mjs';
 
 const asset = 'src/assets/mw/meshes/wolf_pelt_brown.nif';
 const local = { skip: !existsSync(asset) || !existsSync(FEMALE_SKELETON) };
@@ -185,11 +186,31 @@ test('a heel below the solver hide still pushes the free guard coat out of its p
   }
 });
 
+// The public checkout excludes the optional steel shield model. Exercise the same
+// rigid NIF mount and curved contact surface with a small domed shield in that build.
+function steelShieldBytes() {
+  const supplied = process.env.DFO_TEST_STEEL_SHIELD;
+  const localShield = 'src/assets/mw/meshes/shield_sky_steel.nif';
+  if (supplied || existsSync(localShield)) return new Uint8Array(readFileSync(supplied || localShield));
+  const segments = 24;
+  const positions = [0, 0, 7, 0, 0, 4];
+  const indices = [];
+  for (let i = 0; i < segments; i++) {
+    const angle = i * 2 * Math.PI / segments;
+    const x = 22 * Math.cos(angle), y = 22 * Math.sin(angle);
+    positions.push(x, y, 0, x, y, -2);
+    const rim = 2 + i * 2, next = 2 + (i + 1) % segments * 2;
+    indices.push(0, rim, next, 1, next + 1, rim + 1,
+      rim, rim + 1, next, next, rim + 1, next + 1);
+  }
+  return new Uint8Array(meshToNif({ name: 'steel test shield', positions, indices }));
+}
+
 test('the dense pelt compresses under stowed gear without changing its bone mounts', { skip: !existsSync(denseAsset) }, async () => {
   const bytes = name => new Uint8Array(readFileSync(`src/assets/mw/meshes/${name}.nif`));
   const arm = await assembleFirstPersonArm({ skeletonBytes: retailSkeleton(), parts: [
     { slot: 'cloak (wolf_pelt_cloak)', bones: [], bytes: bytes('pixal_wolf_cloak') },
-    { slot: 'shield (steel)', bones: ['Shield Bone'], bytes: bytes('shield_sky_steel'), model: 'shield_sky_steel.nif' },
+    { slot: 'shield (steel)', bones: ['Shield Bone'], bytes: steelShieldBytes(), model: 'shield_sky_steel.nif' },
     { slot: 'cuirass', bones: [], bytes: bytes('pixal_barbarian_cuirass') },
     { slot: 'sheath', bones: ['Bip01 LongBladeTwoClose'], bytes: SHEATHED('w_claymore_daedric_sh.nif'), bare: true },
     { slot: 'holster', bones: ['Bip01 MarksmanBow'], bytes: SHEATHED('w_longbow_steel_sh.nif'), bare: true },
@@ -229,4 +250,12 @@ test('the dense pelt compresses under stowed gear without changing its bone moun
       assert.ok(Math.abs(rendered[1] - before[1]) < 0.001);
     }
   }
+  // Verify pressure from the shield itself: the scabbard and bow can also
+  // compress the hide, so the combined contact count alone cannot tell us this.
+  poseAssembly(arm);
+  arm.pieces.push(heel);
+  stepWolfPeltMotion(state, arm, 1 / 60, { gait: 1 }, new Set(['heel', 'cuirass']),
+    piece => /^shield-back/.test(piece.slot));
+  arm.pieces.pop();
+  assert.ok(state.pressedVertices > 0, 'the mounted shield presses the dense pelt');
 });

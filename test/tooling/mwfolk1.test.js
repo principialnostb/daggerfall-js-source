@@ -646,11 +646,16 @@ test('MW-FOLK1: the look to the body - an outfit is a worn piece of its own kind
   const two = composeWornArmor({ pieces: [{ kind: 'outfit', id: 'townsfolk_385' }, { kind: 'outfit', id: 'townsfolk_386' }, { kind: 'outfit', id: 'nobody' }], armors: [], bodyPool: [] });
   assert.deepEqual(two.adds.map((a) => a.slot), ['outfit (townsfolk_385)']);
   assert.deepEqual(two.notes, ['outfit townsfolk_386: a second outfit - the first (townsfolk_385) is the one drawn', 'outfit nobody: no outfit the port carries']);
-  // the paperdoll card's rows and the rebuild key
+  // the paperdoll card's rows
   assert.deepEqual(wornVerdicts(opts.armor, worn), [{ label: 'outfit townsfolk_385', dressed: ['outfit (townsfolk_385)'], reason: null }]);
   assert.deepEqual(wornVerdicts([{ kind: 'outfit', id: 'nobody' }], two), [{ label: 'outfit nobody', dressed: [], reason: 'outfit nobody: no outfit the port carries' }]);
-  assert.equal(wornEquipKeyOf(opts.armor), 'outfit:townsfolk_385::');
-  assert.notEqual(wornEquipKeyOf(opts.armor), wornEquipKeyOf([{ kind: 'outfit', id: 'townsfolk_386' }]));
+});
+
+test('MW-FOLK1: the worn equipment key distinguishes animated townsfolk outfits', () => {
+  const look = folkLookOf({ archive: 385, gender: GENDERS.Male, personFaceRecordId: 3 }, 'Breton', 9);
+  const key = wornEquipKeyOf(peerBuildOpts(look).armor);
+  assert.equal(key, 'outfit:townsfolk_385::');
+  assert.notEqual(key, wornEquipKeyOf(peerBuildOpts({ ...look, outfit: 'townsfolk_386' }).armor));
 });
 
 test('MW-FOLK1: the hooded woman wears no modesty shirt - her bodice covers her chest; a hood hides the hair as a helm does, and one that bound nothing gives it back (HEAD-HELD)', async () => {

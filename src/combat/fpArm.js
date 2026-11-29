@@ -2024,7 +2024,7 @@ export function wornVerdicts(pieces, worn) {
 export function wornEquipKeyOf(pieces) {
   // The dye is part of a garment's identity now - a re-dyed
   // shirt resolves to a different MW shirt, so it is a change.
-  return (pieces ?? []).map((p) => `${p.kind || 'armor'}:${p.templateIndex ?? p.id}:${p.material ?? ''}:${p.dye ?? ''}`).join('|');   // An outfit by its id
+  return (pieces ?? []).map((p) => `${p.kind || 'armor'}:${p.templateIndex ?? p.id}:${p.material ?? ''}:${p.dye ?? ''}${p.ownStyle ? ':' + p.ownStyle : ''}`).join('|');   // An outfit by its id
 }
 
 /** APPEARANCES: a build's hands as they are drawn - its opts themselves where neither hand wears a look. */
@@ -3235,6 +3235,21 @@ async function buildTpBody({
     // knowable now that the NIFs are parsed.
     await preloadArmTextures([...arm.pieces, ...(arm.effects ?? [])], archives, texGen, urgent);   // MAC-Q: and the flame's
     const textures = collectArmTextures([...arm.pieces, ...(arm.effects ?? [])], archives, texGen);
+    const pendingSet = arm.pieces.filter(p => {
+      const file = p.material?.textureFile;
+      return file && /(?:^|[\\/])pixal_(?:barbarian|wolf_)/i.test(file) && !textures.get(file)?.ok;
+    });
+    if (pendingSet.length) {
+      for (const p of pendingSet) {
+        const key = texGen + ':' + p.material.textureFile;
+        TEXTURE_CACHE.delete(key);
+      }
+      await preloadArmTextures(pendingSet, archives, texGen, true);
+      for (const [file,entry] of collectArmTextures(pendingSet, archives, texGen)) {
+        if (!entry.ok) throw new Error('Outfit texture unavailable: '+file+' / '+entry.error);
+        textures.set(file,entry);
+      }
+    }
     if (werewolf) await preskinTextures(arm.pieces, textures, skin);   // SHADOW-FANG (AUDIT D2): the skin, here and not in the frame
     const chosenHairColor = werewolf ? null : (npcHair?.color ?? hairColor);
     const hairTints = await prepareHairTints(arm.pieces, textures, chosenHairColor);
@@ -3927,6 +3942,14 @@ export async function buildFpArm({
     const archives = await d.loadMorrowindArchives();
     stage('archives');
     if (!archives.length) return { ok: false, stage: 'data', error: 'no Morrowind .bsa attached' };
+    // The outfit's four shared maps can start loading before its skeleton and NIFs.
+    const outfit = armor?.find(piece => /^pixal-barbarian(?:-brown|-black)?$/.test(piece?.ownStyle))?.ownStyle;
+    if (outfit && !werewolf) {
+      const suffix = outfit.slice('pixal-barbarian'.length).replace('-', '_');
+      void loadFromArchives(archives, ['pixal_barbarian'+suffix,'pixal_barbarian_helmet',
+        'pixal_wolf_hide'+suffix,'pixal_wolf_clumps'+suffix].map(name=>'textures/'+name+'.dds'), urgent);
+    }
+
 
     // EVERY .esm, not the first one.
     //

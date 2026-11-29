@@ -10,6 +10,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { tavernHall } from '../../lwRoom.mjs';
+import { Collider } from '../../../src/player/collider.js';
 import { hallAstir } from '../../../tools/livingRoomProbe.mjs';
 import {
   createLivingIndoors, soundRoom, stirPlace, faceOf, inView, inSight, spreadTables,
@@ -75,6 +76,79 @@ test('AUDIT LW-ROOMS A1/B1 the room measured as its build hung it - every door s
   const doorsShut = new Function('modes', `return ${lift(w, /\n\s*doorsShut: (\(fn\) => \(\(actions\) => \(actions\?\.withDoorsShut \? actions\.withDoorsShut\(fn\) : fn\(\)\)\)\(modes\?\.interiorCtx\?\.actions\)),/, 'the host\'s doors shut')}`);
   assert.ok(doorsShut({ interiorCtx: { actions: h.actions } })(across) < 3, 'the host\'s: shut within');
   assert.equal(doorsShut({})(() => 7), 7, 'no room: as it is');
+});
+
+test('a rebuilt room reuses only its closed-door layout; residents and all writable live coordinates are independent', () => {
+  const build = () => tavernHall({ w: 12, d: 10, partition: 3, doorway: [1, 2], door: true, stair: false, tables: false, collider: new Collider() });
+  let h = build(), queries = 0;
+  let markers = [[-2, 0, 2]], statics = [[1, 0, 1]], doors = [h.landing], origin = h.landing;
+  const r = hallLayer(h, { inside: [RES(1)], extra: {
+    collider: () => h.collider, roomGeometry: () => h.collider.staticRoomGeometry(),
+    floorAt: (...args) => { queries++; return h.floorAt(...args); },
+    origin: () => origin, waysIn: () => doors, staticFeet: () => statics, beds: () => markers,
+    doorsShut: (measure) => h.actions.withDoorsShut(measure),
+  } });
+  const visit = () => {
+    r.layer.clear();
+    const before = queries;
+    r.layer.frame(0.016, h.door, Math.PI, [0, 1.6, 0]);
+    return queries - before;
+  };
+  const layout = () => ({ spots: r.layer.spots(), tables: r.layer.tableOf(), beds: r.layer.beds() });
+  assert.ok(visit() > 20);
+  const first = structuredClone(layout()), firstYaw = r.synced[0].yaw;
+  r.layer.spots()[0][0] += 30;
+  r.layer.beds()[0].feet[0] += 30;
+  r.layer.tableOf()[0] += 3;
+  h = build();
+  h.actions.restoreSaveData([{ key: [...h.actions.objects.keys()][0], state: 'end', t: 1 }]);
+  const across = () => h.collider.raycast([2, 1, 1.5], [1, 0, 0], 3);
+  assert.equal(across(), Infinity);
+  r.st.inside = [RES(2)];
+  assert.equal(visit(), 0);
+  assert.deepEqual(layout(), first);
+  assert.equal(r.synced[0].yaw, firstYaw);
+  assert.deepEqual(r.layer.stood().map(p => p.id), [RES(2).id]);
+  assert.equal(across(), Infinity, 'the live door is open again');
+  for (const change of [
+    () => { origin = [...origin]; origin[0] += 0.25; },
+    () => { statics = [[2, 0, 1]]; },
+    () => { doors = [h.landing, [2, 0, 1]]; },
+    () => { markers = [[-1, 0, 2]]; },
+    () => { h = tavernHall({ w: 11, d: 10, collider: new Collider() }); },
+  ]) {
+    change();
+    assert.ok(visit() > 20, 'changed room input triggers full placement');
+    assert.equal(visit(), 0);
+  }
+  h = tavernHall({ w: 11, d: 10 }); // a custom floor remains ineligible even when its sampled value is constant
+  assert.ok(visit() > 20);
+  assert.ok(visit() > 20);
+});
+
+test('static layout geometry distinguishes exact transformed corners, ordering, bucket keys, mesh parts and sight-only faces', () => {
+  const ID = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  const pos = [0, 1, 0, 1, 0, 1, 1, 3, 0, 0, 1, 2];
+  function shape({ keys = ['a','b'], idx = [0,1,2, 2,1,3], sight = [0,1], offset = 0, split = false, mover = null } = {}) {
+    const col = new Collider(), m = [...ID];
+    m[12] = offset;
+    for (const key of keys) {
+      if (split) {
+        col.addMesh(key, pos, idx.slice(0,3), m, mover, null, false, sight.slice(0,1));
+        col.addMesh(key, pos, idx.slice(3), m, mover, null, false, sight.slice(1));
+      } else col.addMesh(key, pos, idx, m, mover, null, false, sight);
+    }
+    return col;
+  }
+  const first = shape().staticRoomGeometry();
+  assert.deepEqual(shape().staticRoomGeometry(), first);
+  for (const changed of [{keys:['b','a']}, {keys:['a','c']}, {idx:[0,2,1,2,1,3]}, {sight:[1,0]}, {offset:2**-42}, {split:true}])
+    assert.notDeepEqual(shape(changed).staticRoomGeometry(), first);
+  assert.equal(shape({mover:() => [0,0,0]}).staticRoomGeometry(), null);
+  const water = shape();
+  water.waterWalkFloor = () => 1;
+  assert.equal(water.staticRoomGeometry(), null);
+  assert.equal(new Collider(() => 0).staticRoomGeometry(), null);
 });
 
 test('AUDIT LW-ROOMS B2/B1 the room\'s measure every reader\'s alike: the building\'s own people every one, at their post at the hour or not, and every bed\'s stand kept clear of its places; the reader\'s own quest\'s people in none of it - only never stood on, nor walked to (one reader\'s quest person anywhere on the floor stood all twelve elsewhere; a drinker stood within 0.7 m of a lodger\'s stand in 38 taverns) (mutants: the hour, the quest measured, the quest stood on, the quest walked to, the beds)', () => {

@@ -16,6 +16,7 @@ import { t } from '../../systems/textManager.js'; // MW-FOLK1's notes in the pla
 import { ARMOR_MATERIAL } from '../../systems/armorMaterials.js';
 import { ARMOR_ENUM } from '../../combat/enemyEquipment.js';
 import { selectedShieldLook } from '../../characters/ownModels/shieldLooks.js';
+import { applyAppearanceSet, setArmorFor } from '../../characters/ownModels/barbarianSet.js';
 import { wolfArmorPalette, wolfArmorModel } from '../../characters/ownModels/wolfArmorPalette.js';
 import templates from '../../characters/itemTemplates.json' with { type: 'json' };
 
@@ -825,7 +826,7 @@ export const ARMO_PART = Object.freeze([
  *  from the hands (a weapon there is the weapon door's business), and
  *  GARMENTS from the clothing slots - chest, legs, feet, and the two
  *  cloak slots the robes-and-cloaks judgement dresses as robes. */
-export function dfWornEquipment(slots, EQUIP_SLOTS, ARMOR_ENUM_) {
+export function dfWornEquipment(slots, EQUIP_SLOTS, ARMOR_ENUM_, appearanceSet = null) {
   const worn = dfWornArmor(slots, EQUIP_SLOTS, ARMOR_ENUM_).map((p) => ({ ...p, kind: 'armor' }));
   const S = EQUIP_SLOTS;
   for (const k of ['ChestClothes', 'LegsClothes', 'Feet', 'Cloak1', 'Cloak2']) {
@@ -843,7 +844,7 @@ export function dfWornEquipment(slots, EQUIP_SLOTS, ARMOR_ENUM_) {
       });
     }
   }
-  return worn;
+  return applyAppearanceSet(worn, appearanceSet);
 }
 
 /** DF's own worn-armor readout: which equip slots carry pieces this
@@ -1006,7 +1007,8 @@ export function composeWornArmor({
       for (const part of RESERVES[piece.reserve] ?? []) claim(part, prio, null);
       continue;
     }
-    if (piece.kind === 'clothing') {
+    const setArmor = setArmorFor(piece);
+    if (piece.kind === 'clothing' && !setArmor) {
       const name = piece.name ?? CLOTHING_NAME[piece.templateIndex];
       // MW-CLOAK1: A CLOAK IS THE PORT'S OWN (characters/ownModels/ownClothingModels.js) - one skinned mesh hung down the back,
       // claiming NO slot and reserving none: the armour and the clothes under it stay drawn. Daggerfall wears two
@@ -1076,7 +1078,7 @@ export function composeWornArmor({
       for (const part of RESERVES[res.row.reserve] ?? []) claimClothing(part, prio, null);
       continue;
     }
-    const prio = ((0 + 1) << 1) + 1;
+    const prio = piece.kind === 'clothing' ? 2 : 3;
     // BEAST-BOOTS: helmets hidden - any helm-shaped piece (a mod's helmet too), an own model's or a record's, before
     // either is resolved, so it hides no hair either
     if (wear?.helm === 'hidden' && armorRowOf(piece.templateIndex) === DF_ARMOR_ROWS[HELM_TEMPLATE]) {
@@ -1086,7 +1088,7 @@ export function composeWornArmor({
     // MW-BRIG1: THE PORT'S OWN WORN MODEL stands where the ARMO and its
     // BODY records would (characters/ownModels/ownArmorModels.js) - claimed at an
     // armour's priority, part by part, as composeRefs claims a record's.
-    const own = piece.mwRecord ? null : ownArmorModelFor(piece); // MODEL-LOOKS: a chosen Morrowind record stands over the port's own model
+    const own = setArmor ?? (piece.mwRecord ? null : ownArmorModelFor(piece)); // MODEL-LOOKS: a chosen Morrowind record stands over the port's own model
     if (own) {
       const ownParts = ownArmorParts(own, { helmStyle, looks, pieceStyle: piece.ownStyle }); // MW-STEEL1: the style the Steel Helm switch asks for
       // BEAST-BOOTS: an own part is a head part when it hangs on the head or covers it (the closed helm's `hides`)
@@ -1113,8 +1115,9 @@ export function composeWornArmor({
           recordId: own.id,
           piece,
           ...(p.showsSkin ? { showsSkin: true } : {}),
-          ...equipmentFit(row.name, p.fitMode ?? armorFitMode(piece, own.id),
-            p.fitMode === 'rigid' ? ['upperleg'] : undefined),
+          // The set pieces already share a fitted bind pose.
+          ...(!setArmor && equipmentFit(row.name, p.fitMode ?? armorFitMode(piece, own.id),
+            p.fitMode === 'rigid' ? ['upperleg'] : undefined)),
           ...(own.skinFrom ? { skinFrom: own.skinFrom, fitTo: own.fitTo ?? null } : {}),
         }; // MW-BRIG2: skinned from the body under it; MW-BRIG3: fitted onto the part it hides. MW-STEEL4: a model shipped skinned (the steel plate) carries neither - its mesh is bound as a retail part's is
         if (piece.templateIndex === ARMOR_ENUM.Boots) add.legWear = 'footwear';

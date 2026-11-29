@@ -152,8 +152,8 @@
   {
     "name": "MWFOLK1-every-outfit-one-key",
     "file": "src/combat/fpArm.js",
-    "old": "`${p.kind || 'armor'}:${p.templateIndex ?? p.id}:${p.material ?? ''}:${p.dye ?? ''}`",
-    "new": "`${p.kind || 'armor'}:${p.templateIndex}:${p.material ?? ''}:${p.dye ?? ''}`",
+    "old": "${p.templateIndex ?? p.id}",
+    "new": "${p.templateIndex}",
     "tests": [
       "test/tooling/mwfolk1.test.js"
     ],

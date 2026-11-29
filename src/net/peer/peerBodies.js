@@ -429,7 +429,10 @@ export function peerBuildOpts(look, shown = null, glyphs = null) {
   const wolf = peerIsWolf(shown);
   const skin = wolf ? werewolfSkinOf(glyphs) : null; // SHADOW-FANG: the glyphs the relay read off the peer's own token
   const npc = wolf ? null : npcHintOf(look); // MWNPC17: a dressed NPC's seed and rung (characters/wardrobe.js) - a player's look carries none
-  const worn = dfWornEquipment(stubSlotsOf(look), EQUIP_SLOTS, ARMOR_ENUM);
+  // A profile can explicitly clear a previously advertised outfit. Older profiles lack this field.
+  const profile = look?.cosmetic;
+  const appearanceSet = profile?.version === 1 && Object.hasOwn(profile, 'appearanceSet') ? profile.appearanceSet : look?.outfit;
+  const worn = dfWornEquipment(stubSlotsOf(look), EQUIP_SLOTS, ARMOR_ENUM, wolf || npc ? null : appearanceSet);
   return {
     race: mwRaceId(stub.race),
     female: stub.gender === 'female',

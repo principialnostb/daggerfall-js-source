@@ -3522,6 +3522,7 @@ export async function bootWorld(canvas, renderer, params, status) { handHeroGend
         return modes?.interiorCtx?.ownedRoom ? null : { key: b.buildingKey, town };   // AUDIT-E1: never a player's own room
       },
       collider: () => modes?.interiorCollider ?? null,
+      roomGeometry: () => modes?.interiorCollider?.staticRoomGeometry() ?? null,
       floorAt: (x, y, z) => { const d = modes?.interiorCollider?.raycast([x, y, z], [0, -1, 0], 3); return Number.isFinite(d) ? y - d : null; },
       origin: () => modes?.interiorCtx?.landing ?? null,   // AUDIT-E4: the landing of the building's first door - a load made inside, another door, a peer: the room laid out the same
       waysIn: () => modes?.interiorCtx?.waysIn ?? [],   // ...and every door's landing kept clear

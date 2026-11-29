@@ -3690,6 +3690,9 @@ inventory.batch.sweep,"{label} ({n})"
 inventory.batch.worn,"{name} сейчас на вас — снимите, чтобы разобрать."
 inventory.batch.yes,"Разобрать"
 inventory.cape.label,"Показывать накидку"
+inventory.appearanceSets.title,Наборы
+inventory.appearanceSets.none,Без комплекта
+inventory.appearanceSets.barbarian,Варварский комплект
 inventory.cape.title,"Показывает или скрывает вашу накидку. Аура остаётся видна. Другие игроки видят то же самое."
 inventory.destroy.act,"Уничтожить"
 inventory.destroy.ask,"Уничтожить {name}?"

@@ -92,8 +92,8 @@
   {
     "name": "LW-LODGE-beds-unsounded",
     "file": "src/scenes/livingWorld/livingIndoors.js",
-    "old": "        const beds = collider ? (deps.beds?.() ?? []).map((m) => bedStand(m, collider, deps.floorAt)) : [];",
-    "new": "        const beds = [];",
+    "old": "const beds = markers.map((m) => bedStand(m, collider, deps.floorAt));",
+    "new": "const beds = [];",
     "tests": [
       "test/systems/livingWorld/lwlodge_tavern.test.js"
     ]

@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
+import { normalizeAppearanceSet } from './appearanceSets.mjs';
 
 export function createCosmeticsServer({ origin = '*', panel = null } = {}) {
   const instance = randomBytes(12).toString('hex');
@@ -37,6 +38,7 @@ export function createCosmeticsServer({ origin = '*', panel = null } = {}) {
       }
       const profile = JSON.parse(body);
       if (profile?.version !== 1 || !Array.isArray(profile.slots) || profile.slots.length > 27) return reply(400, null);
+      if (Object.hasOwn(profile, 'appearanceSet')) profile.appearanceSet = normalizeAppearanceSet(profile.appearanceSet);
       if (profiles.get(key) !== existing) return reply(409, null);
       const token = existing?.token ?? randomBytes(24).toString('hex');
       profiles.set(key, { token, profile, expires: Date.now() + ttl });
