@@ -73,5 +73,9 @@
     "hash": "253bd3ee4d61077f6cea1b159340116104085cd97ea3ff4771e923935ee6c150",
     "label": "KRblCA",
     "revoked": true
+  },
+  {
+    "hash": "1be467ca61eca52f4ad931eae6a41fa2e447af973dc924e0020f6870585a0d23",
+    "label": "Xarorani"
   }
 ]
