@@ -140,8 +140,8 @@
   {
     "name": "DW1-16-the-widget-door-is-asked-first",
     "file": "src/combat/diverseWeapons/diverseWeaponsAssets.js",
-    "old": "  return (await diverseWeaponsImage(name)) ?? (await weaponWidgetImage(name)) ?? null;",
-    "new": "  return (await weaponWidgetImage(name)) ?? (await diverseWeaponsImage(name)) ?? null;",
+    "old": "  return (await diverseWeaponsImage(name, { batch })) ?? (await weaponWidgetImage(name)) ?? null;",
+    "new": "  return (await weaponWidgetImage(name)) ?? (await diverseWeaponsImage(name, { batch })) ?? null;",
     "tests": [
       "test/combat/weapon/dw1_diverseweapons.test.js"
     ]

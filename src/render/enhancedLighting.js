@@ -820,6 +820,7 @@ ${LPT_FS_TEXEL}  if (tex.a < ((uSpectral == 1 || uConceal.x > 0.0) ? 0.1 : 0.5))
  *  ("Precisions of uniform 'uCasterOf' differ"). So the head takes the fragment stage's int precision - the one int
  *  the vertex stage computes with is the sun's cascade index, 0 to 2. */
 export const EL_BB_VS_EXT = Object.freeze({
+  preservesBillboardPosition: true, // This extension samples the sun at the existing corners.
   head: `
 precision mediump int;   // LA-COST3: the fragment stage's default, so the uniforms both stages declare agree
 uniform vec3 uCamPos;

@@ -1321,9 +1321,9 @@
   },
   {
     "name": "AUDIT-art-speck-kept",
-    "file": "src/player/eyeOfTheBeholder/layeredArmor.js",
-    "old": "  if (held) dropLoneArt(res); // AUDIT: the art's own specks (female 9-2, male 8-4) - not the loose's dotted string",
-    "new": "  if (false) dropLoneArt(res); // AUDIT: the art's own specks (female 9-2, male 8-4) - not the loose's dotted string",
+    "file": "src/player/eyeOfTheBeholder/layeredArmorBase.js",
+    "old": "  if (recipe.clean) dropLoneArt(res);",
+    "new": "  if (false) dropLoneArt(res);",
     "tests": [
       "test/player/eyeOfTheBeholder/layered_weapons.test.js"
     ],

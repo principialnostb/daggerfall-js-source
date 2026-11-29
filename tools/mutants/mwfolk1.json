@@ -322,8 +322,8 @@
   {
     "name": "MWFOLK1-AUDIT-card-reads-first-composition",
     "file": "src/combat/fpArm.js",
-    "old": "      worn: wornVerdicts(armor ?? [], wornBuilt),",
-    "new": "      worn: wornVerdicts(armor ?? [], worn),",
+    "old": "return { third, wornCard: wornVerdicts(armor ?? [], wornBuilt) };",
+    "new": "return { third, wornCard: wornVerdicts(armor ?? [], worn) };",
     "tests": [
       "test/tooling/mwfolk1.test.js",
       "test/formats/morrowind/fparm.test.js"

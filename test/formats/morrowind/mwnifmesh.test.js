@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parseNif } from '../../../src/formats/morrowind/mwNifFile.js';
-import { flattenNif } from '../../../src/formats/morrowind/mwNifMesh.js';
+import { flattenNif, markSharedPartNif } from '../../../src/formats/morrowind/mwNifMesh.js';
 
 const MESH = new Uint8Array(readFileSync(new URL('../../fixtures/mw/mesh.nif', import.meta.url)));
 const SKINNED = new Uint8Array(
@@ -278,4 +278,24 @@ test('MWT2 the rigid mesh\'s own channels, driven: createCharacterMesh points at
   assert.deepEqual(channels({ uv: true }, 14), [[0, 3, 56, 0], [1, 3, 56, 12], [2, 3, 56, 24], [3, 2, 56, 36], [4, 3, 56, 44]], 'position, colour, normal, UV - and the emission after them');
   assert.deepEqual(channels({ uv: true, emissive: false }, 11), [[0, 3, 44, 0], [1, 3, 44, 12], [2, 3, 44, 24], [3, 2, 44, 36]], 'no emission in the stream: no channel');
   assert.deepEqual(channels({}, 9), [[0, 3, 36, 0], [1, 3, 36, 12], [2, 3, 36, 24]], 'a voxel rig: the VAO it always got');
+});
+
+test('shared character assets retain their draw graph but each actor owns its editable buffers', () => {
+  for (const bytes of [MESH, SKINNED]) {
+    const model = parseNif(bytes);
+    const expected = flattenNif(model);
+    markSharedPartNif(model);
+    const first = flattenNif(model, { partBinding: true, effects: [] });
+    assert.deepEqual(first, expected);
+    for (const part of first) {
+      part.positions.fill(99);
+      part.uvs?.fill(1);
+      part.indices.fill(0);
+      part.material.diffuse[0] = -1;
+      part.chain.length = 0;
+      if (part.skin?.bones.length) part.skin.bones[0].invBind.a.fill(0);
+    }
+    assert.deepEqual(flattenNif(model, { partBinding: true, effects: [] }), expected);
+    assert.deepEqual(flattenNif(model, { partBinding: true, effects: [], underNode: 'absent' }), []);
+  }
 });

@@ -181,7 +181,7 @@
   },
   {
     "name": "MWSPELLFX1-the-file-sets-every-flag",
-    "file": "src/formats/morrowind/mwFirstPerson.js",
+    "file": "src/formats/morrowind/mwArmRecords.js",
     "old": "      e.flags = d.getInt32(8, true) & (0x200 | 0x400 | 0x800);   // AllowSpellmaking | AllowEnchanting | NegativeLight",
     "new": "      e.flags = d.getInt32(8, true);   // AllowSpellmaking | AllowEnchanting | NegativeLight",
     "tests": [
@@ -190,7 +190,7 @@
   },
   {
     "name": "MWSPELLFX1-a-named-static-left-behind",
-    "file": "src/formats/morrowind/mwFirstPerson.js",
+    "file": "src/formats/morrowind/mwArmRecords.js",
     "old": "  return [...byId.values()].filter((e) => e.id.startsWith(VFX_STATIC_PREFIX) || named.has(e.id));",
     "new": "  return [...byId.values()].filter((e) => e.id.startsWith(VFX_STATIC_PREFIX));",
     "tests": [
@@ -335,7 +335,7 @@
   },
   {
     "name": "MWSPELLFX1-the-records-version-left",
-    "file": "src/formats/morrowind/mwFirstPerson.js",
+    "file": "src/formats/morrowind/mwArmRecords.js",
     "old": "export const ARM_RECORDS_VERSION = 6;",
     "new": "export const ARM_RECORDS_VERSION = 3;",
     "tests": [

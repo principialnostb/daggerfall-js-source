@@ -222,3 +222,22 @@ test('MW-SMOOTH: a zero normal is lit by its face - the shader cannot normalise 
   };
   assert.equal(await frame(false), await frame(true), 'the normals add no typed array to a warm frame');
 });
+
+test('raw and shown poses survive later edits to the live body or a supplied pose map', async () => {
+  const assembly = await assembleFirstPersonArm({ skeletonBytes: retailSkeleton(), parts: [] });
+  const ownFns = assembly.fns;
+  const borrowed = poseSkeleton(assembly.skeleton, null, null, 0);
+  const ref = assembly.skeleton.byName.get('bip01 head');
+  for (const sampler of [poseSkeleton, () => borrowed]) {
+    assembly.fns = { ...ownFns, poseSkeleton: sampler };
+    poseAssembly(assembly, { motion: (_sk, pose) => pose.set(ref, { ...pose.get(ref), scale: 3 }) });
+    assert.equal(assembly.pose.get(ref).scale, 3);
+    const snapshot = assembly.rawPose;
+    assert.equal(snapshot, assembly.shownPose);
+    assert.equal(snapshot.get(ref), assembly.skeleton.nodes.get(ref).rest);
+    borrowed.delete(ref);
+    poseAssembly(assembly);
+    assert.ok(snapshot.has(ref));
+    borrowed.set(ref, assembly.skeleton.nodes.get(ref).rest);
+  }
+});

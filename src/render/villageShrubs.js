@@ -1,6 +1,6 @@
 import assets from '../assets/grass/helbenar/shrubs.json' with { type: 'json' };
 
-const bytes = (base64) => Uint8Array.from(globalThis.atob(base64), (c) => c.charCodeAt(0));
+import { packedArtBytes } from '../world/packedArtBytes.js';
 
 export function shrubSurfaces() {
   return botanicalSurfaces(assets.tiles, 16);
@@ -8,10 +8,12 @@ export function shrubSurfaces() {
 
 export function botanicalSurfaces(tiles, size) {
   return tiles.map((tile, index) => {
-    const rgb = bytes(tile),
+    const rgb = packedArtBytes(tile),
       rgba = new Uint8Array(size * size * 4);
     for (let i = 0; i < size * size; i++) {
-      rgba.set(rgb.subarray(i * 3, i * 3 + 3), i * 4);
+      rgba[i * 4] = rgb[i * 3];
+      rgba[i * 4 + 1] = rgb[i * 3 + 1];
+      rgba[i * 4 + 2] = rgb[i * 3 + 2];
       rgba[i * 4 + 3] = 255;
     }
     return { name: 'Botanical pigment ' + index, width: size, height: size, rgba };
@@ -25,8 +27,8 @@ export function shrubGeometry(form, lod) {
 }
 
 export function botanicalGeometry(mesh, firstPart) {
-  const vertices = new DataView(bytes(mesh.vertices).buffer);
-  const indices = new DataView(bytes(mesh.indices).buffer),
+  const vertices = new DataView(packedArtBytes(mesh.vertices).buffer);
+  const indices = new DataView(packedArtBytes(mesh.indices).buffer),
     corners = new Float32Array(mesh.triangles * 27);
   for (let i = 0; i < indices.byteLength / 2; i++) {
     const v = indices.getUint16(i * 2, true) * 9,

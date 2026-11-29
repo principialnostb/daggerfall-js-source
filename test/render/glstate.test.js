@@ -12,7 +12,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { identity } from '../../src/world/mat4.js';
-import { Renderer, CLOUD_SHADOW_UNIT, SKY_CLEAR } from '../../src/render/renderer.js';
+import { FOUNTAIN_WATER_GLSL } from '../../src/render/fountainWaterGlsl.js';
+import { Renderer, CLOUD_SHADOW_UNIT, SKY_CLEAR, skinFaceFs } from '../../src/render/renderer.js';
 import { PrecipitationRenderer } from '../../src/render/precipitation.js';
 import { warmPrograms } from '../../src/render/warmPrograms.js';
 import { TEXTURE_SLOTS } from '../../src/systems/dynamicSkies/dynamicSkies.js';   // AUDIT 65 RS-3: the nine slots the reserved unit has to clear
@@ -202,6 +203,53 @@ function loggingRenderer(log, size = { w: 640, h: 400 }) {
 }
 const LIGHT = () => new Float32Array([0, 1, 0]);
 
+test('character material changes reach every draw with one command per changed value', () => {
+  const log = [], r = loggingRenderer(log), I = identity();
+  const a = {}, b = {};
+  const pieces = [
+    { tex: a }, { tex: b },
+    { tex: b, slot: 'hair', alphaCut: .5, piece: { mirrored: true } },
+    { tex: a, hidden: true },
+    { tex: b, piece: { mirrored: true } }, { tex: null }, { tex: null, slot: 'hair' }, { tex: a },
+  ];
+  const ranges = pieces.map((piece, index) => ({ ...piece, first: index * 6, count: 3 }));
+  r.beginFrame(I, I, LIGHT());
+  for (const indexed of [false, true]) for (const studio of [0, 1]) {
+    const skin = indexed ? { pairs: 1, tex: {} } : null;
+    const mesh = { vao: {}, count: ranges.length * 6, skinIndexed: indexed, skin, ranges };
+    r._studioDepth = studio;
+    log.length = 0;
+    r.drawCharacter(mesh, I);
+    const names = ['useTex', 'alphaCut', 'hairLight'];
+    if (skin) names.push('skinFlip');
+    const keys = new Map(names.map(name => [r._char[name], name]));
+    const state = {}, draws = [];
+    let binds = 0, uniforms = 0, unit = GL_ENUMS.TEXTURE0;
+    const from = log.findIndex(([key, arg]) => key === 'uniform1f' && keys.has(arg));
+    assert.ok(from >= 0);
+    const lastDraw = log.findLastIndex(([key]) => key === 'drawElements' || key === 'drawArrays');
+    for (const [key, arg, value, type, offset] of log.slice(from, lastDraw + 1)) {
+      if (key === 'activeTexture') unit = arg;
+      if (key === 'bindTexture' && unit === GL_ENUMS.TEXTURE0) { binds++; state.texture = value; }
+      if (key === 'uniform1f' && keys.has(arg)) { uniforms++; state[keys.get(arg)] = value; }
+      if (key === 'drawElements' || key === 'drawArrays') {
+        assert.equal(key, indexed ? 'drawElements' : 'drawArrays');
+        draws.push({ ...state, first: indexed ? offset / 4 : value, count: indexed ? value : type });
+      }
+    }
+    const expected = ranges.filter(part => !part.hidden).map(part => ({
+      first: part.first, count: part.count, texture: part.tex || r._blackTex,
+      useTex: part.tex ? 1 : 0, alphaCut: part.alphaCut || 0,
+      hairLight: !studio && part.slot === 'hair' ? 1 : 0,
+      ...(skin ? { skinFlip: part.piece?.mirrored ? -1 : 1 } : {}),
+    }));
+    assert.deepEqual(draws, expected);
+    const changes = field => expected.filter((item, i) => !i || item[field] !== expected[i - 1][field]).length;
+    assert.equal(uniforms, names.reduce((total, field) => total + changes(field), 0));
+    assert.equal(binds, changes('texture'));
+  }
+});
+
 test('AUDIT 65 RS-2: the sprite pass hands back the FBO, the world rect AND the clear colour on a THROW', () => {
   // drawCharacter dereferences the mesh, so it CAN throw, and the icon
   // path swallows it (fpArm.js's `catch { img = null; }`) - so the
@@ -317,12 +365,9 @@ test('AUDIT 65 RS-3: the reserved cloud-shadow unit stands clear of every slot a
 // ═══ AUDIT 47: every shader declares what it uses, statically ═══════
 test('AUDIT 47: no shader in the tree uses a uniform it did not declare in its own compilation unit', () => {
   // The fault class that black-screened the first Enhanced Environments
-  // attempt: a use with no declaration, invisible to eslint, node and
-  // vite, fatal at link. Checked here on every template in the three
-  // shader files, with the shared block expanded the way the template
-  // expands it. An injected declaration - a string replace after the
-  // template - does not count, because it hides from this reader as it
-  // hid from the last one (AUDIT 47 F1).
+  // attempt was an undeclared uniform.
+  // A uniform must be declared in the fragment that WebGL receives. Compose the same shared
+  // blocks and character material wrapper before checking each shader.
   const files = ['src/render/renderer.js', 'src/render/waterSurface.js', 'src/render/precipitation.js', 'src/render/enhancedSky.js', 'src/render/cloudNoise.js', 'src/render/volumetricClouds.js', 'src/render/enhancedLighting.js', 'src/render/farRing.js', 'src/render/shadowPass.js', 'src/render/airPass.js', 'src/render/deepWatersRender.js'];   // VC2/VC3: the noise generators, the slice viewer, the march and the composite; EL1: the lighting lane's five, and the far ring; EL2: the depth programs; DW-C: Iliac Puddle No More's floor, surfaces and sky fog
   const shadowGlsl = (readFileSync('src/render/shadowPass.js', 'utf8').match(/export const SHADOW_GLSL = `([\s\S]*?)`;/) || [, ''])[1];   // EL2: the receiver block another file composes in
   const cloudShadowGlsl = (readFileSync('src/render/cloudShadow.js', 'utf8').match(/export const CLOUD_SHADOW_GLSL = `([\s\S]*?)`;/) || [, ''])[1];   // VC6c: and the cloud shadow's, once TWO passes needed it
@@ -380,7 +425,8 @@ test('AUDIT 47: no shader in the tree uses a uniform it did not declare in its o
       seen++;
       // EL1: a file's OTHER interpolated blocks (`const NAME = \`...\`` with no #version) expand the same way - the
       // lighting lane composes EL_GLSL + EL_FOG_GLSL + EL_POINT_LIT_GLSL into each of its shaders
-      const body = m[2].replace(/\$\{CLOUD_SHADOW_GLSL\}/g, shared).replace(/\$\{CLOUD_FIELD_GLSL\}/g, field).replace(/\$\{SHADOW_GLSL\}/g, shadowGlsl).replace(/\$\{AIR_AO_GLSL\}/g, aoGlsl).replace(/\$\{AIR_ADAPT_GLSL\}/g, adaptGlsl).replace(/\$\{(?:EL_)?FOG_GLSL\}/g, fogGlsl)
+      const fragment = m[1] === 'CHAR_FS' || m[1] === 'EL_CHAR_FS' ? skinFaceFs(m[2]) : m[2];
+      const body = fragment.replace(/\$\{FOUNTAIN_WATER_GLSL\}/g, FOUNTAIN_WATER_GLSL).replace(/\$\{CLOUD_SHADOW_GLSL\}/g, shared).replace(/\$\{CLOUD_FIELD_GLSL\}/g, field).replace(/\$\{SHADOW_GLSL\}/g, shadowGlsl).replace(/\$\{AIR_AO_GLSL\}/g, aoGlsl).replace(/\$\{AIR_ADAPT_GLSL\}/g, adaptGlsl).replace(/\$\{(?:EL_)?FOG_GLSL\}/g, fogGlsl)
         .replace(/\$\{RING_SEA_GLSL\}/g, ringSeaGlsl).replace(/\$\{HORIZON_HAZE_GLSL\}/g, horizonHazeGlsl)   // FAR-SEA1
         .replace(/\$\{RING_HAZE_GLSL\}/g, ringHazeGlsl).replace(/\$\{HAZE_SKY_GLSL\}/g, hazeSkyGlsl).replace(/\$\{HAZE_LAW_GLSL\}/g, hazeLawGlsl)   // BANTHA1
         .replace(/\$\{([A-Z_]+)\}/g, (all, name) => { const b = s.match(new RegExp(`const ${name} = \`([^\`]*)\``)); return b ? b[1] : all; });

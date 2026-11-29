@@ -125,6 +125,7 @@ export const folkLook = (person, race) => spawnOf(person, person.folk ?? race).l
 export function folkActor(person, feet, race, watchTown = null) {
   const s = spawnOf(person, person.folk ?? race, person.guard ? watchTown : null); // PROVINCE-FOLK: the walker's own people, past the Bay the province's
   const a = (person._mwActor ??= {
+    passivePopulation: true,
     id: '',
     look: null,
     feet: null,

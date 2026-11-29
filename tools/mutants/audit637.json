@@ -312,8 +312,8 @@
   {
     "name": "AUDIT637-B2e-the-dynamic-faces-ask-no-quads",
     "file": "src/render/shadowPass.js",
-    "old": "          if (cand) this._candidateQuads(rank);   // PERF-SHADOW1 (a no-op when the static faces asked it above)",
-    "new": "          // the quads not asked",
+    "old": "        if (cand) this._candidateQuads(rank, true);",
+    "new": "        if (cand && dynNear === DYN_MOVER && SHADOW_TUNING.moverHold !== false) this._candidateQuads(rank, true);",
     "tests": [
       "test/render/audit637_shadow.test.js",
       "test/render/perfshadow1.test.js"

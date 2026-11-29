@@ -103,3 +103,97 @@ export function staticBuildingsHasHit(buildings, point) {
   }
   return null;
 }
+
+const NO_BUILDINGS = Object.freeze([]);
+
+// Each eye cell gets, in source order, every building whose centre could fall
+// within reach of an eye in that cell. The caller still applies the exact
+// distance and tie-breaking rules. Build only for a reused streamed snapshot.
+export function createBuildingCenterLookup() {
+  const snapshots = new WeakMap();
+  return (buildings, eye, reach) => {
+    if (buildings.length < 64 || !(reach > 0) || !Number.isFinite(reach) ||
+        !Number.isFinite(eye[0]) || !Number.isFinite(eye[2])) return buildings;
+    const entry = snapshots.get(buildings);
+    if (!entry || entry.reach !== reach || entry.count !== buildings.length) {
+      snapshots.set(buildings, { reach, count: buildings.length, grid: undefined });
+      return buildings;
+    }
+    const width = reach * 2;
+    if (entry.grid === undefined) entry.grid = indexBuildingCenters(buildings, reach, width);
+    if (!entry.grid) return buildings;
+    return entry.grid.get(Math.floor(eye[0] / width))?.get(Math.floor(eye[2] / width)) ?? NO_BUILDINGS;
+  };
+}
+
+function indexBuildingCenters(buildings, reach, width) {
+  const grid = new Map();
+  for (const b of buildings) {
+    const box = b?.aabb;
+    if (!box?.min || !box.max) return null;
+    const { min, max } = box;
+    const x = (min[0] + max[0]) * 0.5, z = (min[2] + max[2]) * 0.5;
+    // Round the broad phase outwards at exact cell edges. For malformed
+    // geometry or extreme coordinates retain the original full-list query.
+    const pad = Math.max(Math.abs(x), Math.abs(z), reach) * Number.EPSILON * 8;
+    if (!(pad < reach / 2) || !Number.isFinite(width)) return null;
+    const r = reach + pad;
+    const x0 = Math.floor((x - r) / width), x1 = Math.floor((x + r) / width);
+    const z0 = Math.floor((z - r) / width), z1 = Math.floor((z + r) / width);
+    if (!Number.isSafeInteger(x0) || !Number.isSafeInteger(x1) ||
+        !Number.isSafeInteger(z0) || !Number.isSafeInteger(z1)) return null;
+    for (let cx = x0; cx <= x1; cx++) {
+      let column = grid.get(cx);
+      if (!column) grid.set(cx, column = new Map());
+      for (let cz = z0; cz <= z1; cz++) {
+        let rows = column.get(cz);
+        if (!rows) column.set(cz, rows = []);
+        rows.push(b);
+      }
+    }
+  }
+  return grid;
+}
+
+// Static geometry is published with a streamed pixel. Keep translated boxes
+// until its building list is replaced or the floating origin moves.
+export function createStreamedBuildingTargets(pixels, state) {
+  const cache = new WeakMap();
+  const translation = [0, 0, 0];
+  let chunks = [];
+  let targets = [];
+  const nearby = createBuildingCenterLookup();
+  return (eye, reach) => {
+    let index = 0;
+    let changed = false;
+    for (const pixel of pixels.values()) {
+      const buildings = pixel.buildings;
+      if (!buildings?.length) continue;
+      const [x, y, z] = state.pixelTranslation(pixel.px, pixel.py, translation);
+      let chunk = cache.get(pixel);
+      if (!chunk || chunk.buildings !== buildings || chunk.count !== buildings.length ||
+          chunk.x !== x || chunk.y !== y || chunk.z !== z) {
+        const pixelKey = `${pixel.px},${pixel.py}`;
+        const boxes = buildings.map(b => {
+          const { min, max } = b.aabb;
+          return {
+            ...b, pixelKey,
+            aabb: { min: [min[0] + x, min[1] + y, min[2] + z], max: [max[0] + x, max[1] + y, max[2] + z] },
+          };
+        });
+        chunk = { buildings, count: buildings.length, x, y, z, boxes };
+        cache.set(pixel, chunk);
+      }
+      if (chunks[index] !== chunk) {
+        changed = true;
+        chunks[index] = chunk;
+      }
+      index++;
+    }
+    if (changed || index !== chunks.length) {
+      chunks.length = index;
+      targets = chunks.flatMap(chunk => chunk.boxes);
+    }
+    return eye ? nearby(targets, eye, reach) : targets;
+  };
+}

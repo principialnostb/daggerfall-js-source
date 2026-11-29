@@ -132,12 +132,15 @@ export function quatToMat4([x, y, z, w]) {
 }
 
 /** Transform point (x,y,z,1) by m; returns [x,y,z]. */
-export function transformPoint(m, x, y, z) {
-  return [
-    m[0] * x + m[4] * y + m[8] * z + m[12],
-    m[1] * x + m[5] * y + m[9] * z + m[13],
-    m[2] * x + m[6] * y + m[10] * z + m[14],
-  ];
+export function transformPoint(m, x, y, z, out = null) {
+  const px = m[0] * x + m[4] * y + m[8] * z + m[12];
+  const py = m[1] * x + m[5] * y + m[9] * z + m[13];
+  const pz = m[2] * x + m[6] * y + m[10] * z + m[14];
+  if (!out) return [px, py, pz];
+  out[0] = px;
+  out[1] = py;
+  out[2] = pz;
+  return out;
 }
 
 /** Right-handed perspective projection (GL clip space). */

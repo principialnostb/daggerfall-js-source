@@ -441,8 +441,8 @@
   {
     "name": "TESA15-the-world-holds-nothing",
     "file": "src/scenes/tamrielPlacesHost.js",
-    "old": "standing: { pixels: arenaPixels, towns: tamrielRoadTowns, spec: tamrielRoadsSpec, capitals: () => !!_capitalBase, held: tamrielRoadHeld } }) : null;",
-    "new": "standing: { pixels: arenaPixels, towns: tamrielRoadTowns, spec: tamrielRoadsSpec, capitals: () => !!_capitalBase } }) : null;",
+    "old": "standing: { heightMap: () => host.woods.heightMapBuffer, pixels: arenaPixels, towns: tamrielRoadTowns, spec: tamrielRoadsSpec, capitals: () => !!_capitalBase, held: tamrielRoadHeld } }) : null;",
+    "new": "standing: { heightMap: () => host.woods.heightMapBuffer, pixels: arenaPixels, towns: tamrielRoadTowns, spec: tamrielRoadsSpec, capitals: () => !!_capitalBase } }) : null;",
     "tests": [
       "test/tesa15_mapfidelity.test.js",
       "test/tesa14_roads.test.js"

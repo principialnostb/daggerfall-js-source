@@ -79,7 +79,7 @@ export async function loadGroundLootModel(item, cat, renderer, {
       const root = trs(x, y, z, 0, yaw, 0, width, height, width);
       const model = multiply(root, local);
       const draw = () => renderer.drawCharacter(mesh, model);
-      if (!pixelWorldDraw(renderer, 'objects', tabletopPixels ? tabletopPixelMesh : pixelMesh, root, draw)) draw();
+      if (!pixelWorldDraw(renderer, 'objects', tabletopPixels ? tabletopPixelMesh : pixelMesh, root, draw, 1, null, null, false, true)) draw();
     },
     release: () => releaseGpu(mesh),
   };

@@ -9,13 +9,14 @@
 //     test reads it - and verify.yml runs this script in each job, whose dependencies a cache hit restores without
 //     `npm ci`;
 //   - every Vite build and dev server (firstVisitPinsPlugin, a vite.config.js plugin): the build writes it at its start
-//     and the bundle takes the pins computed then, never what install left; the dev server computes them again for each
-//     page load (each page's HTML drops the module it served), so a dev edit is a new key at the next load, as an update is.
-import { writeFileSync } from 'node:fs';
+//     and the bundle takes the pins computed then, never what install left; the dev server validates their inputs on each
+//     page load and recomputes affected keys when their source or shipped data changes.
+import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMain } from '../tools/lib/isMain.mjs';
-import { firstVisitPins } from '../tools/computationPin.mjs';
+import { FIRST_VISIT_COMPUTATIONS, firstVisitPins } from '../tools/computationPin.mjs';
 
 /** The generated module's whole text. */
 export const pinsSource = (
@@ -34,11 +35,75 @@ export function writeFirstVisitPins(root) {
   return pins;
 }
 
+// Only file identities and six short pins survive a request. Directory identities cover new/removed
+// shipped data, including changes under directories that previously contained no matching files.
+function fileIdentity(path) {
+  let s;
+  try {
+    s = statSync(path, { bigint: true, throwIfNoEntry: false });
+  }
+  catch { return undefined; } // No reliable stamp for this input; the normal reader decides availability.
+  if (!s) return null;
+  if (!s.ino || !s.ctimeNs) return undefined;
+  return [s.dev, s.ino, s.mode, s.size, s.mtimeNs, s.ctimeNs].join('/');
+}
+
+function current(inputs) {
+  return inputs?.length > 0 && inputs.every(([file, old]) => old !== undefined && fileIdentity(file) === old);
+}
+
+function devPins(root, cacheDir) {
+  const stamp = cacheDir && join(cacheDir, 'first-visit-pins-v1.json');
+  // The recipe loaded by this server owns the result it writes, even if its source changes before restart.
+  const recipeFiles = ['tools/computationPin.mjs', 'tools/hostScope.mjs', 'scripts/firstVisitPins.mjs', 'package-lock.json']
+    .map(file => join(root, file));
+  recipeFiles.push(fileURLToPath(import.meta.resolve('acorn')));
+  const recipeIds = stamp ? recipeFiles.map(fileIdentity) : null;
+  const recipe = recipeIds?.every(Boolean) && JSON.stringify([root, process.version, process.platform, process.arch, recipeIds]);
+  let cached;
+  if (recipe) {
+    try {
+      const entry = JSON.parse(readFileSync(stamp, 'utf8'));
+      const names = Object.keys(FIRST_VISIT_COMPUTATIONS);
+      if (entry.recipe === recipe && entry.pins && Object.keys(entry.pins).length === names.length &&
+          names.every(name => /^[a-f0-9]{8}$/.test(entry.pins[name])) && Array.isArray(entry.inputs) &&
+          entry.inputs.every(x => Array.isArray(x) && typeof x[0] === 'string' && (typeof x[1] === 'string' || x[1] === null))) cached = entry;
+    } catch { /* The on-disk cache is optional. */ }
+  }
+  return () => {
+    if (cached && current(cached.inputs)) return cached.pins;
+    cached = null;
+    const observed = new Map();
+    const pins = firstVisitPins(root, file => {
+      if (!observed.has(file)) observed.set(file, fileIdentity(file));
+    });
+    const inputs = [...observed];
+    if (current(inputs)) {
+      cached = { recipe, inputs, pins };
+      if (recipe) {
+        const temp = stamp + '.' + randomUUID() + '.tmp';
+        try {
+          mkdirSync(cacheDir, { recursive: true });
+          writeFileSync(temp, JSON.stringify(cached));
+          renameSync(temp, stamp);
+        } catch { /* The dev server also works with a read-only cache. */ }
+        finally {
+          try {
+            rmSync(temp, { force: true });
+          } catch { /* A restricted cache may also refuse cleanup. */ }
+        }
+      }
+    }
+    return pins;
+  };
+}
+
 /** The Vite plugin: the pins computed by the build or the dev server itself (see the head of this file). */
 export function firstVisitPinsPlugin() {
   let root = process.cwd(),
     building = false,
-    server = null;
+    server = null,
+    readDevPins = null;
   const norm = (p) => resolve(p).split('\\').join('/').toLowerCase();
   const isPins = (id) => norm(id.split('?')[0]) === norm(join(root, PINS_PATH));
   return {
@@ -46,6 +111,7 @@ export function firstVisitPinsPlugin() {
     configResolved(config) {
       root = config.root;
       building = config.command === 'build';
+      readDevPins = building ? null : devPins(resolve(root), config.cacheDir);
     },
     configureServer(s) {
       server = s;
@@ -62,7 +128,7 @@ export function firstVisitPinsPlugin() {
     },
     load(id) {
       if (!isPins(id)) return null;
-      return pinsSource(firstVisitPins(root));
+      return pinsSource(readDevPins ? readDevPins() : firstVisitPins(root));
     },
   };
 }

@@ -16,8 +16,8 @@ import { parseNif } from '../../../src/formats/morrowind/mwNifFile.js';
 import { extractTracks, sampleTrack } from '../../../src/formats/morrowind/mwAnim.js';
 import { accumRootRef } from '../../../src/formats/morrowind/mwSkin.js';
 import { assembleFirstPersonArm, poseAssembly } from '../../../src/formats/morrowind/mwFirstPerson.js';
-import { skinLayout, skinSamePieces, packSkinStream, writeSkinPalette, skinnedVertex, skinnedNormal, skinStreamCorner, skinStreamFloats,
-  SKIN_MAX_INFLUENCES, SKIN_PAL_ROW, SKIN_STATIC_FLOATS } from '../../../src/formats/morrowind/mwGpuSkin.js';
+import { skinLayout, morphSkinLayout, skinSamePieces, packSkinStream, restreamMovedRows, writeSkinPalette, skinnedVertex, skinnedNormal, skinStreamCorner, skinStreamFloats,
+  SKIN_PAL_ROW, SKIN_STATIC_FLOATS } from '../../../src/formats/morrowind/mwGpuSkin.js';
 import { SKIN_PAL_ROW as ROW_HOME, SKIN_PALETTE_UNIT } from '../../../src/render/skinPalette.js';
 import { packFpArm, pieceLanes, createFpArm, FP_FLOATS, gpuSkinOn } from '../../../src/combat/fpArm.js';
 import { skinNormalMatrix, skinFaceFs } from '../../../src/render/renderer.js';
@@ -140,7 +140,14 @@ test('MWNPC1a the layout: entry 0 the identity, a post and a live bone each a sk
   const cases = L.byPiece.get(arm.pieces.find((p) => p.slot === 'cases'));
   const bones = arm.pieces.find((p) => p.slot === 'cases').batch.skin.bones;
   assert.deepEqual([...cases.boneEntry].map((e) => e >= 0), bones.map((b) => b.ref != null), 'a missing bone takes no entry');
-  const slots = (v) => Array.from({ length: SKIN_MAX_INFLUENCES }, (_, s) => [cases.infE[v * SKIN_MAX_INFLUENCES + s], cases.infW[v * SKIN_MAX_INFLUENCES + s]]).filter(([e, w]) => e !== 0 || w !== 0);   // every slot written - a zero weight carried would show
+  const stride = cases.influenceStride;
+  assert.equal(stride, 6);
+  assert.equal(cases.infE.length, cases.n * stride);
+  assert.equal(cases.infW.length, cases.n * stride);
+  const rigid = L.rows.find(row => row.kind === 'rigid' && row.n > 1);
+  assert.equal(rigid.influenceStride, 0);
+  assert.deepEqual([rigid.infE.length, rigid.infW.length, rigid.postE.length], [1, 1, 1]);
+  const slots = (v) => Array.from({ length: stride }, (_, s) => [cases.infE[v * stride + s], cases.infW[v * stride + s]]).filter(([e, w]) => e !== 0 || w !== 0);
   assert.deepEqual(slots(0).map(([e]) => e), [cases.boneEntry[0], cases.boneEntry[1]], 'vertex 0: its two bones, in bone order');
   assert.deepEqual(slots(1).map(([e]) => e), [0, 1, 2, 4, 5, 6].map((j) => cases.boneEntry[j]), 'vertex 1: six live bones in bone order; the zero weight dropped');
   assert.deepEqual(slots(2).map(([e]) => e), [cases.boneEntry[0]], 'vertex 2: the missing bone skipped (rule 40)');
@@ -370,7 +377,6 @@ test('MWNPC1h drawCharacter: the palette sampler always reads a complete texture
   assert.ok(once.includes("gl.uniform1i(gl.getUniformLocation(program, 'uSkinPalette'), SKIN_PALETTE_UNIT);"), 'the palette unit, set at link');
   assert.ok(once.includes("gl.uniform1f(gl.getUniformLocation(program, 'uFrontCW'), 1);") && src.includes('    gl.frontFace(gl.CW);'), 'and the front face, CW as the constructor sets it');
   assert.ok(once.includes('this._skinIdentityTex();'), 'and the identity on the unit');
-  assert.ok(draw.includes("if (skin) gl.uniform1f(c.skinFlip, r.piece && r.piece.mirrored ? -1 : 1);"), 'the flip, per piece');
   const after = draw.slice(draw.indexOf("if (skin) {\n      // MWNPC1: the identity back on the unit"));
   assert.ok(after.includes('gl.bindTexture(gl.TEXTURE_2D, this._skinIdentityTex());') && after.includes('gl.uniform1f(c.skin, 0);'), 'the identity back, and the skin off, after a skinned draw');
 });
@@ -432,4 +438,204 @@ test('MWNPC1i the rig: a third-person body on a renderer with the skinned path i
   // the third-person muzzle asks the palette for its one point (skinnedVertex - MWNPC1b holds it to the CPU skin)
   const src = rd('src/combat/fpArm.js');
   assert.ok(src.includes('const at = thirdMesh && thirdMesh.skin && thirdSkin ? skinnedVertex(thirdSkin, piece, muzzleIndexOf(piece)) : posedVertex(piece.positions, muzzleIndexOf(piece));'));
+});
+
+test('indexed skin packets expand bit-for-bit after posing, source updates and repacking', async () => {
+  const { arm } = await fixtureArm();
+  const pieces = arm.pieces.filter(p => p.positions && p.indices);
+  const posed = pieces.find(p => p.kind !== 'skinned');
+  const movingSkin = pieces.find(p => p.kind === 'skinned');
+  const rigid = pieces.find(p => p !== posed && p.kind !== 'skinned');
+  const flat = skinLayout(pieces, new Set([posed]));
+  const compact = skinLayout(pieces, new Set([posed]));
+  assert.ok(flat.ok && compact.ok && rigid && movingSkin);
+  const original = packSkinStream(flat, pieceLanes);
+  const packed = packSkinStream(compact, pieceLanes, { indexed: true });
+  assert.ok(packed.indices instanceof Uint32Array);
+  assert.deepEqual(packed.ranges, original.ranges);
+  const compare = () => {
+    const words = new Uint32Array(packed.stream.buffer);
+    const expanded = new Uint32Array(original.stream.length);
+    for (const [c, v] of packed.indices.entries()) {
+      expanded.set(words.subarray(v * packed.floats, (v + 1) * packed.floats), c * packed.floats);
+    }
+    assert.deepEqual(expanded, new Uint32Array(original.stream.buffer));
+  };
+  compare();
+  const apply = (p, rows) => {
+    for (const row of rows) {
+      if (!row.positionsOnly) p.stream.set(row.data, row.offset);
+      else for (let v = 0; v * 6 < row.data.length; v++) {
+        const offset = (row.offset + v) * p.floats, k = v * 6;
+        p.stream.set(row.data.subarray(k, k + 3), offset);
+        p.stream.set(row.data.subarray(k + 3, k + 6), offset + 6);
+      }
+    }
+  };
+  posed.positions = Float32Array.from(posed.positions, x => x + 1);
+  movingSkin.batch.positions = Float32Array.from(movingSkin.batch.positions, x => x + 2);
+  rigid.source = Float32Array.from(rigid.source, x => x + 3);
+  for (const p of [posed, movingSkin, rigid]) p.sourceGen = (p.sourceGen | 0) + 1;
+  const changes = restreamMovedRows(compact, pieceLanes);
+  assert.equal(changes.length, 3);
+  assert.equal(changes.filter(row => row.positionsOnly).length, 1);
+  apply(packed, changes);
+  apply(original, restreamMovedRows(flat, pieceLanes));
+  compare();
+  assert.deepEqual(restreamMovedRows(compact, pieceLanes), []);
+  const restored = packSkinStream(compact, pieceLanes);
+  assert.equal(restored.indices, undefined);
+  assert.deepEqual(restored.stream, original.stream);
+  const again = packSkinStream(compact, pieceLanes, { indexed: true });
+  assert.deepEqual(again.indices, packed.indices);
+  assert.deepEqual(again.stream, packed.stream);
+});
+
+test('a skin without reusable vertices keeps its original stream and detects a new topology', async () => {
+  const { arm } = await fixtureArm();
+  const p = { ...arm.pieces.find(p => p.kind !== 'skinned' && p.indices?.length >= 3), indices: Uint32Array.of(0, 1, 2) };
+  const layout = skinLayout([p]);
+  const before = packSkinStream(layout, pieceLanes), after = packSkinStream(layout, pieceLanes, { indexed: true });
+  assert.deepEqual(after, before);
+  assert.equal(layout.rows[0].firstCorners, null);
+  assert.equal(skinSamePieces(layout, [p]), true);
+  p.indices = Uint32Array.of(2, 1, 0);
+  assert.equal(skinSamePieces(layout, [p]), false);
+});
+
+test('indexed skin resolves only referenced material vertices and shares its cache across CPU use and source changes', async () => {
+  const { arm } = await fixtureArm();
+  const base = arm.pieces.find(p => p.kind !== 'skinned' && p.indices?.length >= 3);
+  let reads = 0;
+  function material(diffuse) {
+    return { get vertexColorMode() { reads++; return 0; }, diffuse, emissive: [0.1, 0.2, 0.3] };
+  }
+  const p = { ...base, indices: Uint32Array.of(2, 0, 1, 0, 2, 1), material: material([0.25, 0.5, 0.75]), _packLanes: null };
+  const L = skinLayout([p]);
+  const packed = packSkinStream(L, pieceLanes, { indexed: true });
+  assert.deepEqual([...packed.indices], [0, 1, 2, 1, 0, 2]);
+  assert.equal(reads, 6);
+  const compactLanes = p._packLanes.lanes;
+  assert.equal(compactLanes.length, 3 * 8);
+  assert.deepEqual(packSkinStream(L, pieceLanes, { indexed: true }).stream, packed.stream);
+  p.sourceGen = (p.sourceGen | 0) + 1;
+  assert.deepEqual(restreamMovedRows(L, pieceLanes)[0].data, packed.stream);
+  assert.equal(p._packLanes.lanes, compactLanes);
+  assert.equal(reads, 6, 'repacking and moving rigid rows reuse static material values');
+  const expanded = pieceLanes(p);
+  assert.equal(reads, 6);
+  assert.equal(expanded.length, 6 * 8);
+  for (let c = 0; c < packed.indices.length; c++) {
+    const v = packed.indices[c];
+    assert.deepEqual(expanded.subarray(c * 8, c * 8 + 8), compactLanes.subarray(v * 8, v * 8 + 8));
+  }
+  assert.deepEqual(packSkinStream(L, pieceLanes, { indexed: true }).stream, packed.stream);
+  assert.equal(p._packLanes.lanes, expanded, 'the indexed GPU can also use the expanded CPU cache');
+
+  p.material = material([1, 0.75, 0.5]);
+  p.sourceGen++;
+  const changed = restreamMovedRows(L, pieceLanes)[0].data;
+  assert.equal(reads, 12);
+  assert.equal(p._packLanes.lanes.length, 3 * 8);
+  assert.deepEqual([...changed.subarray(3, 6)], [1, 0.75, 0.5]);
+  const expected = packSkinStream(L, row => pieceLanes(row), { indexed: true });
+  assert.deepEqual(changed, expected.stream);
+  assert.equal(reads, 12);
+});
+
+
+test('GPU palette entries stay independent during live bind edits, lab fits and external writes', async () => {
+  const { arm, tracks, accumRoot } = await fixtureArm();
+  poseAssembly(arm, { tracks, sampleTrack, time: 0.37, accumRoot });
+  const first = arm.pieces.find(piece => piece.slot === 'casesScale');
+  const second = structuredClone(first);
+  const skinA = first.batch.skin, skinB = second.batch.skin;
+  skinA.transform.translation.fill(0);
+  skinB.transform.translation.fill(0);
+  const layout = skinLayout([first, second]);
+  const assembly = { ...arm, cpuSkinned: true };
+  const write = (target = layout.palette) => writeSkinPalette(layout, assembly, target);
+  const row = (data, entry) => data.slice(entry * 12, entry * 12 + 12);
+  const [left, right] = layout.rows;
+  assert.notEqual(left.post, right.post);
+  assert.notEqual(left.boneEntry[0], right.boneEntry[0]);
+  const base = write().slice();
+  assert.deepEqual(row(base, left.boneEntry[0]), row(base, right.boneEntry[0]));
+  assert.deepEqual(row(base, left.post), row(base, 0));
+
+  const bone = skinB.bones[0];
+  bone.invBind.t[0] = 7;
+  skinB.transform.translation[0] = 5;
+  const external = new Float32Array(base.length).fill(NaN);
+  assert.equal(write(external), external);
+  assert.deepEqual(row(external, left.boneEntry[0]), row(base, left.boneEntry[0]));
+  assert.notDeepEqual(row(external, right.boneEntry[0]), row(base, left.boneEntry[0]));
+  assert.equal(row(external, right.post)[3], 5);
+  assert.deepEqual(layout.palette, base);
+
+  bone.invBind.t[0] = 0;
+  skinB.transform.translation[0] = 0;
+  const oldTool = globalThis.__mwPoseAssemblyEdit;
+  try {
+    globalThis.__mwPoseAssemblyEdit = () => {};
+    second.labFit = { a: [1,0,0,0,1,0,0,0,1], t: [0,6,0] };
+    const fitted = write();
+    assert.equal(row(fitted, right.post)[7], 6);
+    assert.deepEqual(row(fitted, left.post), row(base, left.post));
+    second.labFit = null;
+    assert.deepEqual(write(), base);
+  } finally {
+    if (oldTool === undefined) delete globalThis.__mwPoseAssemblyEdit;
+    else globalThis.__mwPoseAssemblyEdit = oldTool;
+  }
+  const oldRef = bone.ref;
+  bone.ref = [...arm.mats.keys()].find(ref => ref !== oldRef && ref >= 0);
+  const separate = skinLayout([second]);
+  const single = writeSkinPalette(separate, assembly);
+  assert.deepEqual(row(write(), right.boneEntry[0]), row(single, separate.rows[0].boneEntry[0]));
+  second.batch = { ...second.batch };
+  assert.equal(skinSamePieces(layout, [first, second]), false);
+});
+
+test('active morph packets preserve the final fitted plate placement and stream only nonlinear rows', async () => {
+  const { arm, tracks, accumRoot } = await fixtureArm();
+  const piece = slot => arm.pieces.find(p => p.slot === slot);
+  const plate = { ...piece('casesNeg'), rigidBodySources: [] };
+  const leg = { ...piece('casesRigid'), slot: 'thigh', rigidBodySources: [] };
+  const cloth = { ...piece('casesHang'), bodyClearance: {} };
+  const ordinary = piece('casesScale');
+  const missing = { ...piece('casesBox'), rigidBodySources: [] };
+  const mixedNormals = piece('cases');
+  arm.pieces = [plate, leg, cloth, ordinary, missing];
+  arm.legWear = [{ slot: leg.slot, legWear: 'thighPlate' }];
+
+  const layout = morphSkinLayout(arm);
+  assert.equal(layout.ok, true, layout.reason);
+  assert.deepEqual([...layout.morph.fits.keys()], [plate]);
+  assert.deepEqual(layout.morph.posed, new Set([leg, cloth, missing]));
+  assert.equal(layout.byPiece.get(ordinary).kind, 'skinned');
+  assert.equal(morphSkinLayout({ pieces: [mixedNormals] }).ok, false);
+
+  packSkinStream(layout, pieceLanes, { indexed: true });
+  for (const time of [0, 0.37]) {
+    poseAssembly(arm, { tracks, sampleTrack, time, accumRoot });
+    const fit = layout.morph.fits.get(plate);
+    fit.scale = 1.15 + time;
+    fit.shift = [2.5 - time, -1.3, 0.81];
+    writeSkinPalette(layout, arm);
+    const updates = restreamMovedRows(layout, pieceLanes);
+    assert.deepEqual(updates.map(u => u.offset), [leg, cloth, missing].map(p => layout.byPiece.get(p).vertex0));
+    assert.ok(updates.every(u => u.positionsOnly));
+    for (let v = 0; v < plate.positions.length / 3; v++) {
+      const position = skinnedVertex(layout, plate, v);
+      const normal = skinnedNormal(layout, plate, v);
+      for (let k = 0; k < 3; k++) {
+        assert.ok(close(position[k], plate.positions[3 * v + k] * fit.scale + fit.shift[k]));
+        assert.ok(close(normal[k], plate.normals[3 * v + k]));
+      }
+    }
+  }
+  assert.ok(skinSamePieces(layout, arm.pieces));
+  ordinary.colors = new Float32Array(ordinary.positions.length);
+  assert.equal(skinSamePieces(layout, arm.pieces), false);
 });

@@ -28,11 +28,14 @@
 // Refs are int32 indices into the record list, -1 for null. Matrices are
 // row-major 3x3 (Float32Array(9)). Sized strings are uint32 length + bytes.
 
+import { PackedClipKeys, exposeClipKeys } from './mwPackedClipKeys.js';
+
 export const MW_NIF_VERSION = 0x04000002;
 
 class NifStream {
   /** @param {Uint8Array} bytes */
-  constructor(bytes) {
+  constructor(bytes, packedClips) {
+    this.packedClips = packedClips;
     this.bytes = bytes;
     this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     this.pos = 0;
@@ -157,11 +160,15 @@ function readTimeController(s, rec) {
  * fields swapped both ways. TCB keys carry tension/continuity/bias
  * (readTCBKey, nifkey.hpp:159-163).
  */
-function readKeyGroupOf(s, val) {
+function readKeyGroupOf(s, val, dim = 0) {
   const count = s.u32();
   const group = { type: 0, keys: [] };
   if (count === 0) return group;
   group.type = s.u32();
+  if (dim && s.packedClips && count >= 16 && group.type === KEY_TYPE.linear) {
+    exposeClipKeys(group, 'keys', readPackedClip(s, count, dim));
+    return group;
+  }
   for (let i = 0; i < count; i++) {
     const key = { time: s.f32(), value: val() };
     if (group.type === KEY_TYPE.quadratic) {
@@ -175,8 +182,14 @@ function readKeyGroupOf(s, val) {
   return group;
 }
 
-function readKeyGroup(s, dim) {
-  return readKeyGroupOf(s, dim === 1 ? () => s.f32() : () => s.f32Array(dim));
+function readPackedClip(s, count, dim) {
+  const floats = count * (dim + 1);
+  if (floats * 4 > s.bytes.length - s.pos) throw new Error('NIF: truncated keyframe channel');
+  return new PackedClipKeys(s.f32Array(floats), dim);
+}
+
+function readKeyGroup(s, dim, clip = false) {
+  return readKeyGroupOf(s, dim === 1 ? () => s.f32() : () => s.f32Array(dim), clip ? dim : 0);
 }
 
 /** NiObjectNET: name, extra-data chain head, controller chain head. */
@@ -653,6 +666,8 @@ const READERS = {
         // MW-era XYZ: axis order, then one float key group per axis.
         rec.axisOrder = s.u32();
         rec.xyzRotations = [readKeyGroup(s, 1), readKeyGroup(s, 1), readKeyGroup(s, 1)];
+      } else if (s.packedClips && numRot >= 16 && rec.rotationType === KEY_TYPE.linear) {
+        exposeClipKeys(rec, 'rotationKeys', readPackedClip(s, numRot, 4));
       } else {
         for (let i = 0; i < numRot; i++) {
           const key = { time: s.f32(), value: [s.f32(), s.f32(), s.f32(), s.f32()] }; // w,x,y,z
@@ -661,8 +676,8 @@ const READERS = {
         }
       }
     }
-    rec.translations = readKeyGroup(s, 3);
-    rec.scales = readKeyGroup(s, 1);
+    rec.translations = readKeyGroup(s, 3, true);
+    rec.scales = readKeyGroup(s, 1, true);
   },
 
   // --- MW-D9e: the rest of the Morrowind-era registry ---
@@ -1075,11 +1090,12 @@ export const TEX_SLOT = Object.freeze({
 /**
  * Parse a Morrowind-era NIF file.
  * @param {Uint8Array} bytes
+ * @param {{packedClips?:boolean}} [options]
  * @returns {{version:number, records:object[], roots:number[]}}
  */
-export function parseNif(bytes) {
+export function parseNif(bytes, { packedClips = false } = {}) {
   if (!(bytes instanceof Uint8Array)) throw new TypeError('parseNif expects a Uint8Array');
-  const s = new NifStream(bytes);
+  const s = new NifStream(bytes, packedClips);
 
   // Header line up to 0x0A. Cap the scan so binary junk fails fast.
   let nl = -1;

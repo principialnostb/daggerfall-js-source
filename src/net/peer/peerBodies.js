@@ -64,7 +64,7 @@
 //   THE SPARES - a body given up in a swap keeps its built rig SPARE_MS
 //     (at most SPARE_MAX of them): the next peer who wears the same body -
 //     its look and its form - stands in it at once, with no build.
-import { createFpArm } from '../../combat/fpArm.js';
+import { createFpArm, fpWeaponKey } from '../../combat/fpArm.js';
 import { playerBuilding, PLAYER_HOLD_RETRY_MS } from '../../characters/playerBuildHold.js'; // LOAD-STALL 3
 import { fistWrapsOf } from '../../characters/handWrapsIds.js'; // HAND-WRAPS: a peer's fists glow with their wraps
 import { dfWornEquipment } from '../../formats/morrowind/mwItemMap.js';
@@ -94,7 +94,7 @@ import { peerBodyYaw, peerClimbing, peerMoving, PeerClimbTrack } from './peerCli
 import { gatherActOf, peerGatherTool, peerGatherSwing, peerKneeling, GATHER_POSE_STRIKES } from './peerGather.js'; // PEER-ACTS: a gathering act's tool, blow and kneel
 import { weaponGlowOn, glowFromWord, fistGlow } from '../../systems/weaponGlow.js'; // WEAPON-GLOW1: a peer's weapon, glowing as its look says
 import { fieldOfView } from '../../ui/viewSettings.js'; // HORSE-VIEW (AUDIT): the frame's own lens, the cadence's base (lensOf)
-import { appearanceSig } from '../appearanceLaw.js'; // AUDIT HORIZONTAL E1: a held weapon's look is part of what the hand holds
+import { appearanceSig, drawnPiece } from '../appearanceLaw.js'; // AUDIT HORIZONTAL E1: a held weapon's look is part of what the hand holds
 import { peerMountLook } from '../../systems/horse/mountLook.js'; // STOREFRONT: a rider's 3D horse in its mount look
 
 /** The most peers in a Morrowind body at once; the rest keep the paperdoll. */
@@ -279,6 +279,7 @@ const _stubSlots = new WeakMap(); // MW-CROWD: a look's stand-in's slots, once a
  *  metal) is a new weapon to the body; the template and the hand alone kept the old one, and its glow went out. */
 export const heldWeaponKey = (/** @type {any} */ it) =>
   it ? `${it.templateIndex}|${it.material ?? ''}|${it.equipSlot}|${appearanceSig(it)}|${it.__mwLook ?? ''}|${it.ownStyle ?? ''}` : '';
+const drawnWeaponKey = (item, ammo) => fpWeaponKey(drawnPiece(item), !!ammo);
 const npcBow = Object.freeze({ group: 'Weapons', templateIndex: WEAPONS_ENUM['Short Bow'], material: 0, equipSlot: EQUIP_SLOTS.RightHand });
 const npcSidearm = Object.freeze({ group: 'Weapons', templateIndex: WEAPONS_ENUM.Shortsword, material: 0, equipSlot: EQUIP_SLOTS.RightHand });
 const isNpcBow = (item) => item?.group === 'Weapons' &&
@@ -384,6 +385,7 @@ function wolfLookKey(look) {
 export function peerBodyKey(look, shown = null, glyphs = null) {
   if (look?.creature) return `crea|${look.creature}${look.flies ? '|flies' : ''}${look.swims ? '|swims' : ''}${look.glides ? '|glides' : ''}`;
   if (look?.vampire && !peerIsWolf(shown)) return `vamp|${bodyLookKey(look)}`; // MWNPC14: a vampire's face is its own body - never a living look's spare
+  if (shown?.passivePopulation && !peerIsWolf(shown)) return `passive|${bodyLookKey(look)}`;
   return peerIsWolf(shown) ? `wolf|${wolfLookKey(look)}|${werewolfSkinOf(glyphs) ?? ''}` : bodyLookKey(look); // SHADOW-FANG: and the wolf's skin; MWNPC17: and an NPC's own picks (bodyLookKey) - two people in one outfit are two bodies
 }
 
@@ -1217,27 +1219,26 @@ export class PeerBodies {
     if (look && !look.creature) {
       // MWNPC9: a creature's claws are its body
       const want = b.wolf ? null : (tool ?? (hands?.dual ? hands.right : peerWeaponOf(look, shown))); // WEREWOLF1: the wolf's hands are its claws; PEER-ACTS: the act's tool before the look's weapon; AUDIT MIXED-PAIR L4-3: a pair's right hand holds the right's
-      if (
-        want !== b.weapon &&
-        heldWeaponKey(want) !== heldWeaponKey(b.weapon) && // AUDIT HORIZONTAL E1: and its metal and its look
-        (b.rig.upperBodyReady?.() ?? true) &&
-        b.rig.setWeapon?.(want, { hasAmmo: !!shown.am }) !== false
-      ) {
-        b.weapon = want;
-        b.ammo = shown.am ? 1 : 0;
+      if (want !== b.weapon) {
+        if (heldWeaponKey(want) === heldWeaponKey(b.weapon)) {
+          b.weapon = want;
+        } else if (b.rig.upperBodyReady?.() ?? true) {
+          const accepted = b.rig.setWeapon?.(want, { hasAmmo: !!shown.am }) !== false;
+          if (accepted || (b.rig.handSettled?.() && drawnWeaponKey(want, shown.am) === drawnWeaponKey(b.weapon, b.ammo))) {
+            b.weapon = want;
+            b.ammo = shown.am ? 1 : 0;
+          }
+        }
       }
     }
     // AUDIT WORLD C5/C6: the arrow lands only when the arm is quiet (setWeapon clears the action in flight, so the
     // last arrow's loose - am 1 to 0 in the same pose as the count - was cut every time) and is committed only
     // when the rig took it (a swap refused mid-swap was never retried, and the wrong nock stood until a rebuild)
     const am = shown.am ? 1 : 0;
-    if (
-      b.weapon &&
-      b.ammo !== am &&
-      (b.rig.upperBodyReady?.() ?? true) &&
-      b.rig.setWeapon?.(b.weapon, { hasAmmo: !!am }) !== false
-    )
-      b.ammo = am;
+    if (b.weapon && b.ammo !== am) {
+      const sameModel = drawnWeaponKey(b.weapon, b.ammo) === drawnWeaponKey(b.weapon, am);
+      if (sameModel || ((b.rig.upperBodyReady?.() ?? true) && b.rig.setWeapon?.(b.weapon, { hasAmmo: !!am }) !== false)) b.ammo = am;
+    }
     // WEAPON-GLOW1 (bible/05-Combat/Weapon-Glow.md): the weapon in their hand glows as its owner's card says (the look's
     // `glow`, net/wire.js LOOK_GLOW_RE) - off the look NOW (a weapon identified or socketed is a new look, the same
     // template in the same hand), when MY switch shows glows; a gatherer's tool, a wolf's claws and a creature carry none
@@ -1428,7 +1429,7 @@ export class PeerBodies {
       body.rig = next.rig;
       body.key = key;
       body.weapon = next.weapon;
-      body.ammo = null;
+      body.ammo = next.ammo;
       body.builtAt = next.builtAt;
       body.pending = null;
       body.held = false;
@@ -1459,7 +1460,10 @@ export class PeerBodies {
     try {
       const opts = this._buildOpts(look, b.wolf ? { ...shown, wb: 1 } : null, glyphs);
       b.weapon = opts.weapon ?? null;
-      res = await b.rig.build({ ...opts, firstPersonLens: false });
+      const currentPose = this._live.get(b.id)?.shown ?? shown;
+      b.ammo = currentPose?.am ? 1 : 0;
+      const worldModelOnly = !!(b.wolf || look?.creature || currentPose?.passivePopulation);
+      res = await b.rig.build({ ...opts, worldModelOnly, measureWorldHands: !worldModelOnly, firstPersonLens: false, hasAmmo: !!b.ammo });
     } catch (e) {
       res = null;
       reason = `threw: ${e?.message ?? e}`;

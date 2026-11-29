@@ -24,7 +24,7 @@ import { skyMinutes } from '../systems/worldTick.js';   // AUDIT 23 (C12); TIME1
 import { nearestLights } from '../world/city/cityLights.js';
 import { syncLightingLane, interiorLightColor, interiorGrade } from '../render/enhancedLighting.js';   // EL1; INTERIOR-DIM: a room's lamps and its grade
 import { INTERIOR_MARKER } from '../world/interior/interiorLayout.js';
-import { lookAt, perspective, mirrorProjectionX, UP_Y } from '../world/mat4.js';   // HANDEDNESS: the one mirror (mat4's law)
+import { identity, lookAt, perspective, mirrorProjectionX, UP_Y } from '../world/mat4.js';   // HANDEDNESS: the one mirror (mat4's law)
 import { fetchBytes, seasonOverride, ensureAudio } from './shared.js';
 import { INTERIOR_SEASON } from '../world/climateSwaps.js';   // A1: DaggerfallInterior.cs:51 - an interior is summer-skinned, always
 import { createDataPipeline } from './dataPipeline.js';
@@ -46,6 +46,8 @@ import { worldViewportRect, largeHudWorldAspect } from '../ui/hud/hudLarge.js'; 
 import { hudShortcutKey } from '../ui/hud/hudShortcuts.js';   // AUDIT RETRO1 C4: DaggerfallHUD's shortcuts, Shift-F11 among them, as in the other hosts
 import { frameCapSkip } from '../systems/frameCap.js';   // FPS-CAP1: DFU's TargetFrameRate, the fourth host's
 import { deliverOwedShots } from '../ui/screenshot.js';   // SHOT1: every drawn foot pays the shots owed (this host routes no PrintScreen of its own)
+
+const BATCH_IDENTITY = identity();
 
 // Milestone 4 scene: one building interior, standalone at block-local origin.
 export async function bootInterior(canvas, renderer, params, status) {
@@ -374,7 +376,8 @@ export async function bootInterior(canvas, renderer, params, status) {
     renderer.everyLightCasts();   // DISC15: the dev route draws the building whole too
     renderer.setSceneGrade?.(interiorGrade(!!renderer.lightingLane));   // INTERIOR-DIM: the room's grade (worldModes.js's interior arm)
     renderer.beginFrame(proj, view, INTERIOR_LIGHT_DIR, WORLD_FRAME);   // AUDIT-EL F5: a WORLD frame - the lane replays its records for this one
-    for (const d of ctx.drawList) renderer.drawMesh(d.mesh, d.matrix, ctx.texRemap);
+    if (ctx.staticBatch) renderer.drawMesh(ctx.staticBatch, BATCH_IDENTITY, null);
+    for (const d of ctx.individualDraws) renderer.drawMesh(d.mesh, d.matrix, ctx.texRemap);
     // WM4b: the mill's machinery turns at Kamer's rate, in here too.
     for (const r of ctx.rotors) {
       advanceMachinery(r.state, dt, r.child);

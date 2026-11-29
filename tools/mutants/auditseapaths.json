@@ -212,8 +212,8 @@
   {
     "name": "AUDIT-SEA-PATHS-LN-2-the-host-asks-no-cap",
     "file": "src/scenes/naval/worldLanes.js",
-    "old": "      beyondList = longLanes(\n        loneLanes(laneNetwork(ports.list(), worldOpen, BEYOND_LANE_MAX_PX, true, BEYOND_LANE_PATH_PX)),\n      );",
-    "new": "      beyondList = longLanes(loneLanes(laneNetwork(ports.list(), worldOpen, BEYOND_LANE_MAX_PX, true)));",
+    "old": "loneLanes(laneNetwork(ports.list(), worldOpen, BEYOND_LANE_MAX_PX, true, BEYOND_LANE_PATH_PX))",
+    "new": "loneLanes(laneNetwork(ports.list(), worldOpen, BEYOND_LANE_MAX_PX, true))",
     "tests": [
       "test/systems/naval/auditseapaths.test.js"
     ]
@@ -464,8 +464,8 @@
   {
     "name": "AUDIT-SEA-PATHS-O3-the-kernel-sea-bound-alone",
     "file": "src/world/water/kernelSea.js",
-    "old": "      k =\n        groundTopOf(woods, px, py, null) <= SCALED_OCEAN_ELEVATION\n          ? true\n          : sampleKernel(woods, px, py, HEIGHTMAP_DIMENSION, true, landform);",
-    "new": "      k = true;",
+    "old": "(EXTRA_NOISE_SCALE <= SCALED_OCEAN_ELEVATION && zeroWindow?.(px, py)) || groundTopOf(woods, px, py, null) <= SCALED_OCEAN_ELEVATION\n          ? true\n          : sampleKernel(woods, px, py, HEIGHTMAP_DIMENSION, true, landform)",
+    "new": "true",
     "tests": [
       "test/systems/naval/auditseapaths.test.js"
     ]
@@ -600,8 +600,8 @@
   {
     "name": "AUDIT-SEA-PATHS-C1-near-by-the-ellipse",
     "file": "src/scenes/naval/worldLanes.js",
-    "old": "      if (/** @type {any} */ (lane).long) {\n        const way = beyondWay(lane);\n        return !!way && nearWay(way.pts, here, pad);\n      } // its ellipse the land's whole",
-    "new": "      if (!lane) return false; // AUDIT SEA PATHS C1: its ellipse the land's whole",
+    "old": "if (/** @type {any} */ (lane).long) {\n        const trace = tamrielTrace(), fit = tamrielFit();",
+    "new": "if (false && /** @type {any} */ (lane).long) {\n        const trace = tamrielTrace(), fit = tamrielFit();",
     "tests": [
       "test/systems/naval/auditseapaths.test.js"
     ]
@@ -609,8 +609,8 @@
   {
     "name": "AUDIT-SEA-PATHS-C1-a-leg-end-alone-asked",
     "file": "src/scenes/naval/worldLanes.js",
-    "old": "    const t = L2 ? Math.max(0, Math.min(1, ((here.x - a.x) * dx + (here.y - a.y) * dy) / L2)) : 0;",
-    "new": "    const t = 0;",
+    "old": "const t = L2 ? Math.max(0, Math.min(1, ((here.x - ax) * dx + (here.y - ay) * dy) / L2)) : 0;",
+    "new": "const t = 0;",
     "tests": [
       "test/systems/naval/auditseapaths.test.js"
     ]

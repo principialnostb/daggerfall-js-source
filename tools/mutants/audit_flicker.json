@@ -168,8 +168,8 @@
   {
     "name": "AUDIT-FLICKER-P3-exact-change-test",
     "file": "src/render/shadowPass.js",
-    "old": "const changed = !(samePlace(sl, o, pos, 0) && sl[o + 3] === far);",
-    "new": "const changed = !(sl[o] === pos[0] && sl[o + 1] === pos[1] && sl[o + 2] === pos[2] && sl[o + 3] === far);",
+    "old": "if (!same || sl[o + 3] !== farOf[rank]) changedRanks |= 1 << rank;",
+    "new": "if (sl[o] !== L[i * 4] || sl[o + 1] !== L[i * 4 + 1] || sl[o + 2] !== L[i * 4 + 2] || sl[o + 3] !== farOf[rank]) changedRanks |= 1 << rank;",
     "tests": [
       "test/render/audit_flicker.test.js"
     ]

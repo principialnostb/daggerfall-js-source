@@ -100,7 +100,7 @@
   },
   {
     "name": "MWNPC9a-flag-blood-kept",
-    "file": "src/formats/morrowind/mwFirstPerson.js",
+    "file": "src/formats/morrowind/mwArmRecords.js",
     "old": ".getInt32(0, true) & 0xff;",
     "new": ".getInt32(0, true);",
     "tests": [
@@ -109,7 +109,7 @@
   },
   {
     "name": "MWNPC9a-scale-unread",
-    "file": "src/formats/morrowind/mwFirstPerson.js",
+    "file": "src/formats/morrowind/mwArmRecords.js",
     "old": "else if (sub.name === 'XSCL' && sub.len >= 4) e.scale",
     "new": "else if (sub.name === 'XSCLx' && sub.len >= 4) e.scale",
     "tests": [
@@ -118,7 +118,7 @@
   },
   {
     "name": "MWNPC9a-creatures-unextracted",
-    "file": "src/formats/morrowind/mwFirstPerson.js",
+    "file": "src/formats/morrowind/mwArmRecords.js",
     "old": "      case 'CREA': { const e = readCreature(bytes, rec); if (e) out.creatures.push(e); break; }   // MWNPC9\n",
     "new": "",
     "tests": [
@@ -127,7 +127,7 @@
   },
   {
     "name": "MWNPC9a-shape-without-creatures",
-    "file": "src/formats/morrowind/mwFirstPerson.js",
+    "file": "src/formats/morrowind/mwArmRecords.js",
     "old": "'magicEffects', 'statics', 'creatures'].every((k) => Array.isArray(r[k]))",
     "new": "'magicEffects', 'statics'].every((k) => Array.isArray(r[k]))",
     "tests": [
@@ -136,7 +136,7 @@
   },
   {
     "name": "MWNPC9a-version-unbumped",
-    "file": "src/formats/morrowind/mwFirstPerson.js",
+    "file": "src/formats/morrowind/mwArmRecords.js",
     "old": "export const ARM_RECORDS_VERSION = 6;",
     "new": "export const ARM_RECORDS_VERSION = 4;",
     "tests": [

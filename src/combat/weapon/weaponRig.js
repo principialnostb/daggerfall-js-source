@@ -42,6 +42,8 @@ import { spriteGlow, meshGlow, fistGlow } from '../../systems/weaponGlow.js';   
 import { loadThunderlockArt } from '../thunderlockArt.js';
 import { THUNDERLOCK_NUM_FRAMES } from '../../characters/weaponStates.js';   // THUNDERLOCK-ART2's audit: the cycle's length, never a literal six
 import { loadPistoletArt } from '../gun/pistoletArt.js';   // PISTOLET: the second gun's strip
+import { backgroundWeaponAtlas } from '../diverseWeapons/diverseWeaponsAssets.js';
+import { weaponFrameImage } from '../../systems/replacements/weaponFrames.js';
 import { createPistolLane } from '../gun/pistolLane.js';   // One Pistolet or a pair on the pistol lab's own frame, the module the rig wires (HOST-SPLIT)
 import { createRecoil, GUN_FEEL, PISTOLET_FEEL, gunPitch, muzzleGlow, MUZZLE_CURVE, THUNDERLOCK_MUZZLE_CURVE, GUN_TICK_SECONDS, armGunPose, RELOAD_CLOSE_LEAD } from '../gun/gunFeel.js';   // The flash's own clock under the arm; MW-GUN-FEEL: the arm's kick and reload
 import { createGunRig, gunRigStep, gunWidgetSettings, gunMotion, gunFrameRect } from '../gun/gunViewmodel.js';   // FIELD-GUN12: the PROTOTYPE's frame, run rather than resembled
@@ -656,7 +658,7 @@ export function createWeaponRig({ renderer, canvas, fetchBytes, palette, audio, 
   function cloneFrame(item, hand, f) {
     const c = f.c;
     return {
-      renderer, canvas: c, entity, art: c ? artFor(item) : null, weapon: drawnPiece(item),   // APPEARANCES: the clone's atlas is the look's (one copy a look - the clone compares its weapon by identity)
+      renderer, canvas: c, entity, art: c ? artFor(item, false) : null, weapon: drawnPiece(item),   // APPEARANCES: the clone's atlas is the look's (one copy a look - the clone compares its weapon by identity)
       weaponType: heldType(item), material: drawnPiece(item)?.material ?? -1, glow: item ? glowOf(item) : handGlowOf(hand),   // WEAPON-GLOW1: the set the art is - the plain one while an element shows - and its outline: each hand's own item's (HAND-WRAPS: a bare fist its wraps')
       equipCountdown: entity?.equipCountdown ?? 0, castPlaying: fpsSpellCasting.isPlayingAnim, spellArmed: spellArmed(),
       thirdPerson: fpArm.thirdActive() || eotbHidesWeapon(), reach: WEAPON_REACH,   // AUDIT-EOTB2: the widget's third-person gate asked the Morrowind arm alone
@@ -919,7 +921,7 @@ export function createWeaponRig({ renderer, canvas, fetchBytes, palette, audio, 
     hasAmmo: hasAmmoFor(entity?.items, playerWeapon.handItem(playerWeapon.leadHand)),   // QUIVER: arrows in the quiver on the sprite's back (WS1's)
     layeredTool: layeredTool(),   // AUDIT: a gathering act's tool, for the layered body's hands
   });
-  const bindBody = () => eotbBody.attach(renderer, eotbState);
+  const bindBody = () => eotbBody.attach(renderer, eotbState, fpArm.canThirdPerson());
   bindBody();
   // AUDIT 68 S09-rig-globals-last-built: the pose probe, PCAAO's hook and
   // the popup sink are module singletons too - re-claimed each frame
@@ -1006,7 +1008,9 @@ export function createWeaponRig({ renderer, canvas, fetchBytes, palette, audio, 
   let _dx = 0, _dy = 0, _held = false;
   let wolfForm = false, wolfSkin = null;   // WEREWOLF1 / SHADOW-FANG (AUDIT D5): the form handed to the rig last, and the skin read at its change
 
-  function artFor(held) {
+  const backgroundArt = new Map();
+  const canDisplaySprite = () => !fpArm.thirdActive() && !eotbHidesWeapon();
+  function artFor(held, drawing = true) {
     const plain = !!glowOf(held);   // WEAPON-GLOW1: an element shown swings the plain sheet
     const type = heldType(held);
     if (type === WEAPON_TYPES.None) return null;
@@ -1036,13 +1040,20 @@ export function createWeaponRig({ renderer, canvas, fetchBytes, palette, audio, 
     const key = `${type}:${item?.material ?? 0}:${thunderlock ? (gilded ? 'gilded' : '') : atlasFileName(item, WEAPON_FILE[type] ?? '', undefined, plain ? false : undefined)}:${playerPicturesGeneration()}`;
     if (!cache.has(key)) {
       cache.set(key, null);
+      const batch = !thunderlock && (!drawing || !canDisplaySprite()) ? backgroundWeaponAtlas() : null;
+      if (batch) backgroundArt.set(key, batch);
+      const customImage = batch ? (name) => weaponFrameImage(name, batch) : undefined;
       (isPistoletType(type)
         ? loadPistoletArt(renderer, { magic: type === WEAPON_TYPES.Pistolet_Magic, gilded })   // PISTOLET: its own strip
         : thunderlock
         ? loadThunderlockArt(renderer, { magic: type === WEAPON_TYPES.Thunderlock_Magic, gilded })
-        : loadFpsWeaponArt(fetchBytes, palette, renderer, type, item?.material ?? 0, item, { plain }))
+        : loadFpsWeaponArt(fetchBytes, palette, renderer, type, item?.material ?? 0, item, { plain, customImage }))
         .then((art) => cache.set(key, art))
-        .catch((e) => console.warn('[weaponRig] art load failed', key, e));
+        .catch((e) => console.warn('[weaponRig] art load failed', key, e))
+        .finally(() => { if (batch) backgroundArt.delete(key); });
+    } else if (drawing && backgroundArt.has(key) && canDisplaySprite()) {
+      backgroundArt.get(key).promote();
+      backgroundArt.delete(key);
     }
     return cache.get(key);
   }

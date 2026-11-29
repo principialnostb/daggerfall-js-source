@@ -32,6 +32,13 @@ test('model shape: switching same-class, same-metal weapons invalidates the rig'
   }
   assert.equal(fpWeaponKey({ werecreatureClaws: true }, false), fpWeaponKey(null, false));
 });
+test('only weapons that draw ammunition change their appearance when the pack gains arrows', () => {
+  for (const item of [null, weaponOfMaterial(WEAPONS.Longsword, 9), { werecreatureClaws: true }]) {
+    assert.equal(fpWeaponKey(item, true), fpWeaponKey(item, false));
+  }
+  const bow = weaponOfMaterial(WEAPONS.Long_Bow, 9);
+  assert.notEqual(fpWeaponKey(bow, true), fpWeaponKey(bow, false));
+});
 test('model shape: missing mesh, absent equivalent, material, type and enchantment fallbacks remain safe', () => {
   const shape = 'longsword';
   const pool = [

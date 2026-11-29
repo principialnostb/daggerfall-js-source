@@ -597,6 +597,13 @@ export function fireDisabled(search = globalThis.location?.search) {
   catch { return false; }
 }
 
+function obsoleteGround(ask, x, y, radius, source) {
+  // Keep a partially useful request on ordinary crossings; replace a disjoint
+  // footprint or changed data immediately, retaining the last drawn mesh.
+  return ask && (ask.epoch !== (source?.groundEpoch ?? 0)
+    || Math.abs(x - ask.x) > 2 * radius || Math.abs(y - ask.y) > 2 * radius);
+}
+
 export class FarRingRenderer {
   /** EL1: `opts.lane` (render/enhancedLighting.js's EL_LANE, or null) picks
    *  the lane's fragment shader over the classic one - two programs, never
@@ -610,7 +617,7 @@ export class FarRingRenderer {
     this.renderer = opts.renderer ?? null;
     this._midSource = opts.mid && !midRingDisabled() ? opts.mid : null;
     this._mid = null;           // MID-RING: its mesh, once a ring's heights have landed
-    this._midAsk = null;        // the base a request is out for ("x,y"), or null
+    this._midAsk = null;        // the outstanding footprint and ground epoch
     this._midGen = 0;           // a request's generation: one answered after a newer one is let go
     this._inputs = null;        // the grid's inputs (build's), the middle ring's tints read through them
     this._farSource = opts.mid && !farFieldDisabled() ? opts.mid : null;   // FAR-FIELD: the far field's cells, asked of the same worker
@@ -748,6 +755,14 @@ export class FarRingRenderer {
    * the stream has built. Answers the mesh while it stands, else null (the far ring's hole is then the grid's, as before).
    */
   _midFrame(curX, curY, built) {
+    if (obsoleteGround(this._midAsk, curX, curY, MID_RADIUS, this._midSource)) {
+      this._midGen++;
+      this._midAsk = null;
+    }
+    if (obsoleteGround(this._farAsk, Math.floor(curX / FAR_CELL), Math.floor(curY / FAR_CELL), FAR_RADIUS, this._farSource)) {
+      this._farGen++;
+      this._farAsk = null;
+    }
     this._workFrame();   // the grounds landed: a frame's share of their vertices laid
     this._farFrame(curX, curY);   // FAR-FIELD: the land past this ring, its own turn
     if (this._band && this._inputs && this._floraOf()) {   // FAR-TREES: the band's turn - with the woods, the knob's Land View
@@ -782,8 +797,8 @@ export class FarRingRenderer {
   /** FLORA-GROUND: whether the middle ring was laid on a ground whose inputs have moved since (the terrain client's
    *  `groundEpoch` - the band's trees are laid again on the moved ground, render/farTrees.js, so the ground under them is
    *  too). */
-  _groundStale(layer) {
-    return !!layer && (layer.groundEpoch ?? 0) !== (this._midSource?.groundEpoch ?? 0);
+  _groundStale(layer, source = this._midSource) {
+    return !!layer && (layer.groundEpoch ?? 0) !== (source?.groundEpoch ?? 0);
   }
 
   /** MID-RING / FAR-FIELD: the frame's share of the grounds' builds - steps until HORIZON_BUDGET_MS is spent, one at the
@@ -792,7 +807,9 @@ export class FarRingRenderer {
     const t0 = this._now();
     let stepped = false;
     while (this._work.length && (!stepped || this._now() - t0 < HORIZON_BUDGET_MS)) {
-      const w = this._work[0], r = w.it.next();
+      const w = this._work[0];
+      if (w.live && !w.live()) { this._work.shift(); continue; }
+      const r = w.it.next();
       stepped = true;
       if (r.done) { this._work.shift(); w.done(r.value); }
     }
@@ -803,7 +820,7 @@ export class FarRingRenderer {
   _farFrame(curX, curY) {
     if (!this._farSource || !this._inputs || !this._built) return;
     const ccx = Math.floor(curX / FAR_CELL), ccy = Math.floor(curY / FAR_CELL), far = this._far;
-    const drift = far ? Math.max(Math.abs(ccx - far.baseCX), Math.abs(ccy - far.baseCY)) : Infinity;
+    const drift = far && !this._groundStale(far, this._farSource) ? Math.max(Math.abs(ccx - far.baseCX), Math.abs(ccy - far.baseCY)) : Infinity;
     if ((drift > FAR_REBUILD_DRIFT || this._floraStale(far)) && this._farAsk === null) this._askFar(ccx, ccy);   // FAR-FLORA: and a tree's art landed since
     if (!far?.built) return;
     const R = RING_RADIUS, bx = this.baseX, by = this.baseY;
@@ -816,9 +833,11 @@ export class FarRingRenderer {
   _askFar(baseCX, baseCY) {
     const gen = ++this._farGen, inputs = this._inputs, floraOf = this._floraOf();
     const floraVersion = floraOf ? /** @type {any} */ (this._flora).version : -1;
-    this._farAsk = `${baseCX},${baseCY}`;
+    const epoch = this._farSource.groundEpoch ?? 0;
+    this._farAsk = { x: baseCX, y: baseCY, epoch };
+    const live = () => gen === this._farGen && (this._farSource.groundEpoch ?? 0) === epoch;
     const seaByte = Math.floor(OCEAN_Y / BYTE_SCALE);   // isWaterPixel's byte arm: byte x 8 at or under the ocean's floor
-    Promise.resolve(this._farSource.farField?.({ baseCX, baseCY, radius: FAR_RADIUS, cell: FAR_CELL, seaByte, relief: !!inputs.relief }) ?? null).then((answer) => {
+    Promise.resolve(this._farSource.farField?.({ baseCX, baseCY, radius: FAR_RADIUS, cell: FAR_CELL, seaByte, relief: !!inputs.relief }, live, this._far?.samples) ?? null).then((answer) => {
       if (gen !== this._farGen) return;
       if (!answer?.high || !this.gl) { this._farAsk = null; return; }   // the ask stands until its ground is laid
       const { climateOf } = ringReaders(inputs);
@@ -834,11 +853,13 @@ export class FarRingRenderer {
         snowAt: inputs.relief ? (x, y, v) => capLineOfPixel(x, y, () => climAt(x, y, v)) : null,   // PEAKS1: a range white 300 km off
         floraAt: floraOf ? (x, y, byte, v) => floraOf(climAt(x, y, v), x, y) : null,   // FAR-FLORA: the woods' expectation in the trees' art; TESA-LANDS: a zone's
       });
-      // one ask at a time and it stands until laid, so no newer ask can come while this is laid; a dispose drops the work
-      this._work.push({ it, done: (v) => {
+      // The request owns both the worker response and the main-thread mesh preparation.
+      this._work.push({ it, live, done: (v) => {
         this._farAsk = null;
         (this._far ??= new FarFieldMesh(this.gl)).build(v, { baseCX, baseCY });
         this._far.floraVersion = floraVersion;
+        this._far.groundEpoch = epoch;
+        this._far.samples = answer;
       } });
     }, (e) => { if (gen === this._farGen) this._farAsk = null; console.warn('[ring] the far field failed', e?.message ?? e); });
   }
@@ -847,10 +868,12 @@ export class FarRingRenderer {
   _askMid(baseX, baseY) {
     const gen = ++this._midGen, inputs = this._inputs, floraOf = this._floraOf();
     const floraVersion = floraOf ? /** @type {any} */ (this._flora).version : -1;
-    this._midAsk = `${baseX},${baseY}`;
+
     const job = { baseX, baseY, radius: MID_RADIUS, sub: MID_SUB, landform: !!inputs.relief, flora: !!floraOf, lands: !!floraOf && !!(/** @type {any} */ (this._flora).lands) };   // TESA-LANDS: and the field's own value   // FAR-FLORA: the near law's woods beside the heights
     const groundEpoch = this._midSource.groundEpoch ?? 0;   // FLORA-GROUND: the ground this ask is laid on
-    Promise.resolve(this._midSource.midRing?.(job) ?? null).then((answer) => {
+    this._midAsk = { x: baseX, y: baseY, epoch: groundEpoch };
+    const live = () => gen === this._midGen && (this._midSource.groundEpoch ?? 0) === groundEpoch;
+    Promise.resolve(this._midSource.midRing?.(job, live) ?? null).then((answer) => {
       if (gen !== this._midGen) return;   // a newer ask, or the renderer disposed
       if (!answer?.heights || !this.gl) { this._midAsk = null; return; }   // the ask stands until its ground is laid
       const { byteAt, climateOf } = ringReaders(inputs);
@@ -862,7 +885,7 @@ export class FarRingRenderer {
       };
       const floraAt = floraOf ? (x, y) => ({ ...floraOf(climateOf(x, y), x, y), byte: byteAt(x, y) }) : null;   // FAR-FLORA: the climate's woods and the WOODS byte; TESA-LANDS: a zone's
       const it = midRingVertexSteps({ heights: answer.heights, baseX, baseY, radius: MID_RADIUS, sub: MID_SUB, tintAt, seaY: RING_SEA_Y, ringAt, wet: answer.wet ?? null, snowAt: ringSnowAt(inputs), flora: answer.flora ?? null, cover: answer.cover ?? null, floraAt });   // PEAKS1: and its summits' snow   // MAP-WATERS: G's rivers as water
-      this._work.push({ it, done: (v) => {   // as the far field's: one ask, standing until laid; a dispose drops the work
+      this._work.push({ it, live, done: (v) => {   // as the far field's: one ask, standing until laid; a dispose drops the work
         this._midAsk = null;
         (this._mid ??= new MidRingMesh(this.gl)).build(v, { baseX, baseY, radius: MID_RADIUS, sub: MID_SUB, curX: baseX, curY: baseY });
         this._mid.floraVersion = floraVersion;

@@ -69,22 +69,21 @@ export function rotationPart(a) {
 }
 
 /** Rotation about unit `axis` by `ang` (Rodrigues). */
-export function rotAxisAngle(axis, ang) {
+export function rotAxisAngle(axis, ang, out = new Float32Array(9)) {
   const [x, y, z] = axis,
     c = Math.cos(ang),
     s = Math.sin(ang),
     k = 1 - c;
-  return Float32Array.from([
-    c + x * x * k,
-    x * y * k - z * s,
-    x * z * k + y * s,
-    y * x * k + z * s,
-    c + y * y * k,
-    y * z * k - x * s,
-    z * x * k - y * s,
-    z * y * k + x * s,
-    c + z * z * k,
-  ]);
+  out[0] = c + x * x * k;
+  out[1] = x * y * k - z * s;
+  out[2] = x * z * k + y * s;
+  out[3] = y * x * k + z * s;
+  out[4] = c + y * y * k;
+  out[5] = y * z * k - x * s;
+  out[6] = z * x * k - y * s;
+  out[7] = z * y * k + x * s;
+  out[8] = c + z * z * k;
+  return out;
 }
 /** The least rotation taking unit `a` onto unit `b`. */
 export function rotFromTo(a, b) {
@@ -522,14 +521,15 @@ function poseLeg(skeleton, pose, mats, bones, limb, f, w) {
  * the hips swung, the spine bent, the arms reached and the hands set, the legs reached and the feet set, the head
  * turned. `skelMats` is the assembly's (mwSkin skeletonSpaceMatrices), `rootRef` its space (GRAPH_ROOT). Answers
  * { fit, reach: { L, R } } - the body's fitted rise and how near each hand came to its hold (rig units) - or null when
- * nothing was posed.
+ * nothing was posed. When the caller just measured this pose to form the request, it can pass its full matrix
+ * map as initialMats. The solver updates that map together with the pose as it turns each limb.
  */
-export function applyClimbRig(skeleton, pose, rootRef, skelMats, req) {
+export function applyClimbRig(skeleton, pose, rootRef, skelMats, req, initialMats = null) {
   const w = clamp01(req?.w ?? 0);
   if (!(w > 0)) return null;
   const bones = climbBones(skeleton);
   if (!bones) return null;
-  const mats = skelMats(skeleton, pose, rootRef);
+  const mats = initialMats ?? skelMats(skeleton, pose, rootRef);
   const out = { fit: 0, reach: { L: null, R: null } };
   // (the shrug's and the fit's hold, for a hand asked by a ray: where the arm will take it)
   if (req.hands)

@@ -1,4 +1,5 @@
 import { morrowindDataGeneration, morrowindDataCount } from '../scenes/dataSource.js';
+import { withFurnishingPixelBatch, flushFurnishingPixels } from './furnishingPixelBatch.js';
 import { getPref } from '../systems/uiPrefs.js';
 import { multiply, trs } from '../world/mat4.js';
 import { sphereInPlanes, spherePlanes } from './bounds.js';
@@ -252,6 +253,10 @@ function fittedRack(renderer, p, id, floor, w, h, acquire, release) {
 
 export function drawPlacedFurnishings(renderer, batches, acquireModel, releaseModel) {
   if (getPref('enhancedGroundLoot') === false) return batches;
+  return withFurnishingPixelBatch(renderer, () => drawFurnishings(renderer, batches, acquireModel, releaseModel));
+}
+
+function drawFurnishings(renderer, batches, acquireModel, releaseModel) {
   let remaining = null, planes = null;
   for (const [i, batch] of batches.entries()) {
     const entry = placedFurnishings.get(batch);
@@ -280,6 +285,7 @@ export function drawPlacedFurnishings(renderer, batches, acquireModel, releaseMo
       if (parts) drawAssembly(parts, entry.stack, x, y, z);
       else if (placedModel) placedModel.draw(x, y, z, 0);
       else {
+        if (!entry.mesh || (entry.readPondFloor && floor !== placement.floor)) flushFurnishingPixels(renderer);
         const rack = entry.readPondFloor && fittedRack(renderer, placement, entry.lowPoly, floor, w * entry.fit, h * entry.fit, acquireModel, releaseModel);
         const mesh = rack ?? (entry.mesh ??= acquireModel(renderer, entry.lowPoly));
         renderer.drawMesh(mesh, trs(x, y, z, 0, 0, 0, w * entry.fit, h * entry.fit, w * entry.fit));

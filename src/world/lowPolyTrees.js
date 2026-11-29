@@ -445,13 +445,20 @@ export function* atlasMipSteps(pic) {
 /** The archives the mod stands trees in. */
 export const LPT_ARCHIVES = Object.freeze([500, 501, 502, 503, 504, 505, 506, 507, 508, 509, 510, 511]);
 
+
+/** Packed libraries can retain their shipped byte arrays. Mesh metadata in a
+ * source uses that pack's original offsets; prototype indices stay global. */
+export function treeMeshSource(index, bin, mesh, sources = null) {
+  return sources?.[mesh] ?? { mesh: index.meshes[mesh], bin, vertexBytes: index.vertexBytes };
+}
+
 /**
  * THE MOD, READ: Trees/trees.json with its two binaries. Each prototype (`ARCHIVE_RECORD`) as its mesh, its root's
  * scale, its submeshes' atlas and cut, and its standing size - the widest it reaches about its root (w, across) and its
  * height above the ground (h), the mesh's box under the root's scale. An atlas named `same` is the other's spec.
- * @param {any} json @param {Uint8Array} treesBin @param {Uint8Array} atlasesBin
+ * @param {any} json @param {Uint8Array|null} treesBin @param {Uint8Array} atlasesBin @param {any[]|null} [meshSources]
  */
-export function readLowPolyTrees(json, treesBin, atlasesBin) {
+export function readLowPolyTrees(json, treesBin, atlasesBin, meshSources = null) {
   const atlases = {};
   for (const [name, a] of Object.entries(json.atlases))
     atlases[name] = a.same ? { ...json.atlases[a.same], alpha: a.alpha } : a;
@@ -490,7 +497,7 @@ export function readLowPolyTrees(json, treesBin, atlasesBin) {
       size: { w: reach * 2, h: Math.max(0.5, m.max[1] * sy) },
     });
   }
-  return { json, treesBin, atlasesBin, atlases, protos, meshes: json.meshes };
+  return { json, treesBin, atlasesBin, atlases, protos, meshes: json.meshes, meshSources };
 }
 
 /** The prototype standing for (archive, record), or null - a record the mod leaves a flat. */
@@ -546,13 +553,9 @@ export function* impostorSteps(lpt, proto, atlasPic) {
   const W = Math.max(4, Math.round((H * w) / h));
   const data = new Uint8Array(W * H * 4);
   const depth = new Float32Array(W * H).fill(Infinity);
-  const m = lpt.meshes[proto.mesh];
-  const f = new Float32Array(lpt.treesBin.buffer, lpt.treesBin.byteOffset, lpt.json.vertexBytes / 4);
-  const ix = new Uint16Array(
-    lpt.treesBin.buffer,
-    lpt.treesBin.byteOffset + lpt.json.vertexBytes,
-    (lpt.treesBin.byteLength - lpt.json.vertexBytes) >> 1,
-  );
+  const { mesh: m, bin, vertexBytes } = treeMeshSource(lpt.json, lpt.treesBin, proto.mesh, lpt.meshSources);
+  const f = new Float32Array(bin.buffer, bin.byteOffset, vertexBytes / 4);
+  const ix = new Uint16Array(bin.buffer, bin.byteOffset + vertexBytes, (bin.byteLength - vertexBytes) >> 1);
   const [sx, sy, sz] = proto.scale;
   const toX = (x) => ((x * sx) / w + 0.5) * W,
     toY = (y) => (1 - (y * sy) / h) * H;

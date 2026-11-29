@@ -73,6 +73,13 @@ const mem = new Map(); // NAME -> Uint8Array
  *  memory-only session's picked set (the ingest's no-IDB arm, a quota's refusal too) is its only copy, and forgetting it
  *  turned the classic sky to the gradient at its next ask. */
 const readAgain = new Set();
+const pendingArenaReads = new Map();
+
+function clearArenaBytes() {
+  pendingArenaReads.clear();
+  readAgain.clear();
+  mem.clear();
+}
 
 // On touch devices ingest only the archive types the engine reads. The primary-pointer check leaves touchscreen
 // laptops with the desktop data set.
@@ -186,9 +193,11 @@ async function idbPutAll(db, entries, onProgress) {
 }
 
 let db = null;
+let openingDb = null;
 async function getDb() {
-  if (!db) {
-    const d = await openDb();
+  if (db) return db;
+  if (openingDb) return openingDb;
+  openingDb = openDb().then(d => {
     // BUILD-RETRY (bible/06-Systems/Travel-View.md LOAD-OWED): A CONNECTION THE BROWSER CLOSES IS NEVER ASKED AGAIN. It
     // was kept for the page, and once the browser closed it under the game (its `close`: the storage failing, or the
     // site's data cleared) every read threw on it and fell through to the server - which on the deployed site holds no
@@ -196,16 +205,21 @@ async function getDb() {
     // opens another (getBytes, idbRead)
     d.onclose = () => { if (db === d) db = null; };
     db = d;
-  }
-  return db;
+    return d;
+  }).finally(() => { openingDb = null; });
+  return openingDb;
 }
 
 /** BUILD-RETRY: one stored file's bytes - asked again once on a fresh connection when the one in hand is closing (an
  *  InvalidStateError, raised before its `close` is heard). */
 async function idbRead(key) {
-  try { return await idbGet(await getDb(), key); } catch (e) {
+  let connection;
+  try {
+    connection = await getDb();
+    return await idbGet(connection, key);
+  } catch (e) {
     if (e?.name !== 'InvalidStateError') throw e;
-    db = null;
+    if (db === connection) db = null;
     return idbGet(await getDb(), key);
   }
 }
@@ -241,6 +255,7 @@ async function finishIngest(entries, msg) {
     const d = await getDb();
     await idbPutAll(d, entries, (done, n) => { msg.textContent = `storing ${done}/${n}...`; });
     await idbPut(d, MANIFEST_KEY, new TextEncoder().encode(JSON.stringify({ v: MANIFEST_V, diet: LEAN ? 'lean' : 'full', count: entries.length })));
+    clearArenaBytes();
     return null;
   } catch (err) {
     try { await clearStoredData(); } catch { /* wipe best-effort */ }
@@ -249,7 +264,7 @@ async function finishIngest(entries, msg) {
     let kept = 0;
     for (const e of entries) if (e) { keepOnlyInMemory(e[0], new Uint8Array(e[1])); kept++; }
     if (kept === entries.length) return null;
-    mem.clear(); readAgain.clear();
+    clearArenaBytes();
     return `storage failed (${err?.name || err}). Your device may be low on space. Clear some space and pick again.`;
   }
 }
@@ -258,7 +273,7 @@ async function finishIngest(entries, msg) {
  *  PARTIAL store - idbCount > 0 skips the picker, then boot dies on
  *  the first missing file with no way back). */
 export async function clearStoredData() {
-  mem.clear(); readAgain.clear();
+  clearArenaBytes();
   const d = await getDb();
   // The ARENA2 set AND every artifact DERIVED from it. The injected
   // stores (music, textures, Morrowind) are the player's own packs and
@@ -553,6 +568,7 @@ export function makeLazyLooseArchive(names, read) {
   const inflight = new Map();
   return {
     loose: true,
+    immutableEntryOwner: {}, // loaded files stay read-only until the replacement archive is mounted
     names: [...byKey.values()],
     has: (p) => byKey.has(norm(p)),
     loaded: (p) => bytes.has(norm(p)),
@@ -642,7 +658,7 @@ export const clearStoredMorrowind = async () => {
 // carry this key or the reader's own shape, so a stale set from an
 // older build can never be read as current.
 const ARM_RECORDS_PREFIX = 'mw-arm-records';
-let _mwRecordsCache = null;   // { gen, files: Map<name, records> }
+let _mwRecordsCache = null;   // one pending or settled Promise per master and attach generation
 
 /** FNV-1a over the first and last 64 KB of a Blob - two range reads. */
 async function sampleStamp(blob) {
@@ -704,8 +720,22 @@ async function clearDerivedPrefix(prefix) {
  */
 export const loadMorrowindArmRecords = async (fileName) => {
   if (!_mwRecordsCache || _mwRecordsCache.gen !== _mwGeneration) _mwRecordsCache = { gen: _mwGeneration, files: new Map() };
-  const cache = _mwRecordsCache;   // AUDIT 68 S18-mw-cache-stale-generation: loadMorrowindFile's law
-  if (cache.files.has(fileName)) return cache.files.get(fileName);
+  const cache = _mwRecordsCache;
+  let job = cache.files.get(fileName);
+  if (!job) {
+    job = readArmRecords(fileName, cache.gen).then(records => {
+      if (!records) cache.files.delete(fileName);
+      return records;
+    }, error => {
+      cache.files.delete(fileName);
+      throw error;
+    });
+    cache.files.set(fileName, job);
+  }
+  return job;
+};
+
+async function readArmRecords(fileName, generation) {
   let blob;
   if (String(fileName).startsWith('bundled:')) {
     const bundled = await import('../systems/bundledMorrowindMods.js');
@@ -716,26 +746,24 @@ export const loadMorrowindArmRecords = async (fileName) => {
     blob = await assetBlob(MW_STORE, fileName);
   }
   if (!blob) return null;
-  const { extractArmRecords, isArmRecords, ARM_RECORDS_VERSION } = await import('../formats/morrowind/mwFirstPerson.js');
+  const { extractArmRecordBlob, isArmRecords, ARM_RECORDS_VERSION } = await import('../formats/morrowind/mwArmRecords.js');
   const key = `${ARM_RECORDS_PREFIX}:v${ARM_RECORDS_VERSION}:${fileName}:${blob.size}:${await sampleStamp(blob)}`;
   const cached = await loadDerivedJson(key);
   let records = isArmRecords(cached) ? cached : null;
   if (!records) {
     const t0 = performance.now();
-    const bytes = new Uint8Array(await blob.arrayBuffer());
-    const t1 = performance.now();
-    records = extractArmRecords(bytes);
-    const t2 = performance.now();
+    // Small override plugins finish within a frame. Retail masters can take tens of milliseconds.
+    records = blob.size < 512 * 1024 ? await extractArmRecordBlob(blob)
+      : await (await import('../characters/armRecordPreparation.js')).prepareArmRecords(blob);
     try {
-      await storeDerivedJson(key, records);
+      if (generation === _mwGeneration) await storeDerivedJson(key, records);
     } catch (e) {
       console.warn(`[mw] ${fileName}: derived records could not be stored -`, e?.message ?? e);
     }
-    console.info(`[mw] ${fileName}: arm records extracted in ${Math.round(t2 - t0)} ms (read ${Math.round(t1 - t0)}, walk ${Math.round(t2 - t1)}) and kept`);
+    console.info(`[mw] ${fileName}: arm records prepared in ${Math.round(performance.now() - t0)} ms`);
   }
-  cache.files.set(fileName, records);
   return records;
-};
+}
 
 export const hasStoredMorrowind = async () =>
   (await storedMorrowindNames()).some((n) => /\.bsa$/i.test(n));
@@ -1445,24 +1473,45 @@ export const fetchArena2Bytes = (name) => getBytes(name);
  *  each and 32 of them, held for the session as a journey crossed climates, weathers and seasons. */
 /** AUDIT MEM-AUDIT M1: bytes this session holds and nowhere else - the ingest's no-IDB arm (private mode, a quota's
  *  refusal): never forgotten, for nothing could read them again. */
-export function keepOnlyInMemory(name, u8) { mem.set(name, u8); readAgain.delete(name); }
-export function forgetBytes(name) { const key = normalizeName(name); if (readAgain.delete(key)) mem.delete(key); }
-
-/** The single data seam every reader goes through (via fetchBytes). */
-export async function getBytes(name) {
+export function keepOnlyInMemory(name, u8) {
   const key = normalizeName(name);
-  const hit = mem.get(key);
-  if (hit) return hit;
+  pendingArenaReads.delete(key);
+  mem.set(key, u8);
+  readAgain.delete(key);
+}
+export function forgetBytes(name) {
+  const key = normalizeName(name);
+  pendingArenaReads.delete(key);
+  if (readAgain.delete(key)) mem.delete(key);
+}
+
+async function readArenaBytes(name, key) {
   try {
     const stored = await idbRead(key);
-    if (stored) { const u8 = new Uint8Array(stored); mem.set(key, u8); readAgain.add(key); return u8; }
+    if (stored) return new Uint8Array(stored);
   } catch { /* no IDB (private mode etc.) - fall through to network */ }
   const res = await fetch(`./arena2/${name}`);
   if (!res.ok) throw new Error(`${name}: ${res.status} - not in the stored ARENA2 selection and no server copy; re-pick a complete ARENA2 folder`);
-  const u8 = new Uint8Array(await res.arrayBuffer());
-  mem.set(key, u8);
-  readAgain.add(key);
-  return u8;
+  return new Uint8Array(await res.arrayBuffer());
+}
+
+/** World, icons and texture loaders can request the same archive before its first read finishes. */
+export async function getBytes(name) {
+  const key = normalizeName(name);
+  const hit = mem.get(key) ?? pendingArenaReads.get(key);
+  if (hit) return hit;
+  const read = readArenaBytes(name, key);
+  pendingArenaReads.set(key, read);
+  try {
+    const bytes = await read;
+    if (pendingArenaReads.get(key) === read) {
+      mem.set(key, bytes);
+      readAgain.add(key);
+    }
+    return bytes;
+  } finally {
+    if (pendingArenaReads.get(key) === read) pendingArenaReads.delete(key);
+  }
 }
 
 /** Read a picked FileList into (NAME, ArrayBuffer) entries: uppercase

@@ -147,3 +147,40 @@ test('MWNPC3e an instance takes its own limits - the most bodies, the range, the
   for (let i = 0; i < 20; i++) { plain.sync(ten, toScene, 1 / 60, [0, 0, 0]); await settle(); }
   assert.equal(rigs2.length, BODIES_MAX);
 });
+
+
+test('the character parse cache shares standalone archive buffers while preserving its own bounded view identities', async () => {
+  const { makeVendoredArchive } = await import('../../src/systems/urlArchive.js');
+  const { makeLazyLooseArchive } = await import('../../src/scenes/dataSource.js');
+  const standalone = Uint8Array.of(1,2,3,4);
+  const key = 'meshes/test.nif';
+  const urls = Object.fromEntries(Array.from({length: NIF_COPY_CAP + 1}, (_,i) => ['meshes/' + i, String(i)]));
+  const vendored = makeVendoredArchive({ [key]: 'file', ...urls }, async () => standalone);
+  const loose = makeLazyLooseArchive([key], async () => standalone);
+  for (const arc of [vendored, loose]) {
+    await arc.load(key);
+    const view = nifBytes(arc, key);
+    assert.equal(view.buffer, standalone.buffer);
+    assert.notEqual(view, standalone, 'the live archive does not pin the parse key forever');
+    assert.equal(nifBytes(arc, key), view);
+  }
+  const first = nifBytes(vendored, key);
+  for (const extra of Object.keys(urls)) {
+    await vendored.load(extra);
+    nifBytes(vendored, extra);
+  }
+  const again = nifBytes(vendored, key);
+  assert.notEqual(again, first, 'LRU eviction still releases the old parse key');
+  assert.equal(again.buffer, first.buffer);
+
+  const slab = Uint8Array.of(0,0,1,2,3,4,0);
+  const sliced = makeVendoredArchive({[key]:'slice'}, async () => slab.subarray(2,6));
+  await sliced.load(key);
+  const detached = nifBytes(sliced,key);
+  assert.deepEqual(detached, standalone);
+  assert.notEqual(detached.buffer, slab.buffer, 'a single file must never pin a containing allocation');
+  const external = {get: () => standalone};
+  const isolated = nifBytes(external,key);
+  isolated[0] = 99;
+  assert.equal(standalone[0],1, 'third-party archive readers retain their private copy');
+});

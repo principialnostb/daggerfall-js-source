@@ -325,3 +325,83 @@ test('MW-D51/52 pins: the rig hands the lit light over per frame and at the buil
   const peers = rd('src/net/peer/peerBodies.js');
   assert.doesNotMatch(peers, /torch:/, 'a peer’s look carries no light on the wire yet - recorded, not faked');
 });
+
+test('ground item uploads and the last lease belong to the renderer that accepted the request', async () => {
+  const { files, deps, renderer } = liveRig({ torchRecord: true });
+  const file = 'steel_plate_helm_closed.nif';
+  files.set('meshes/' + file, new Uint8Array(readFileSync(join(root, 'src/assets/mw/meshes', file))));
+  for (const name of ['steel_plate_helm.dds', 'steel_plate_visor.dds']) {
+    files.set('textures/' + name, new Uint8Array(readFileSync(join(root, 'src/assets/mw/textures', name))));
+  }
+  const arm = createFpArm();
+  arm.attach(renderer, null);
+  assert.equal((await arm.build({ race: 'fprace', deps })).ok, true);
+  function context() {
+    const vaos = new Set(), buffers = new Set(), textures = new Set();
+    const mint = set => { const object = {}; set.add(object); return object; };
+    return {
+      count: () => [vaos.size, buffers.size, textures.size],
+      createCharacterTexture: () => mint(textures),
+      createCharacterMesh: () => ({ vao: mint(vaos), buffers: [mint(buffers)] }),
+      gl: {
+        deleteVertexArray: object => assert.ok(vaos.delete(object), 'foreign or released VAO'),
+        deleteBuffer: object => assert.ok(buffers.delete(object), 'foreign or released VBO'),
+        deleteTexture: object => assert.ok(textures.delete(object), 'foreign or released texture'),
+      },
+    };
+  }
+  const a = context(), b = context();
+  const ask = () => arm.groundLootModel({ group: 'Armor' }, file);
+
+  arm.attach(a, null);
+  const stale = ask();
+  arm.attach(b, null);
+  arm.attach(a, null);
+  const current = ask();
+  assert.equal(await stale, null);
+  const armA = await current;
+  assert.ok(armA);
+  assert.deepEqual(a.count(), [1, 1, 2]);
+  const armA2 = await ask();
+  assert.deepEqual(a.count(), [2, 2, 4]);
+  arm.attach(b, null);
+  const armB = await ask();
+  assert.deepEqual(b.count(), [1, 1, 2]);
+  armA2.release();
+  assert.deepEqual(a.count(), [1, 1, 2]);
+  arm.attach(null, null);
+  armA.release();
+  assert.deepEqual(a.count(), [0, 0, 0]);
+  assert.deepEqual(b.count(), [1, 1, 2]);
+  armB.release();
+  assert.deepEqual(b.count(), [0, 0, 0]);
+
+  // Invalidate after the last stamp check but before attaching the range textures.
+  arm.attach(a, null);
+  const mint = a.createCharacterMesh;
+  a.createCharacterMesh = () => { const mesh = mint(); arm.attach(b, null); return mesh; };
+  assert.equal(await ask(), null);
+  assert.deepEqual(a.count(), [0, 0, 0]);
+  assert.deepEqual(b.count(), [0, 0, 0]);
+});
+
+test('population measurement rigs remember a world torch bind across relighting', async () => {
+  const { fixtureBodyDeps } = await import('../fixtures/mw/bodyRig.mjs');
+  const base = fixtureBodyDeps();
+  let opens = 0;
+  const torch = liveRig({ torchRecord: true });
+  const deps = { ...base,
+    loadMorrowindArchives: async () => { opens++; return [...await base.loadMorrowindArchives(), ...await torch.deps.loadMorrowindArchives()]; },
+    loadMorrowindFile: async name => withTorch(await base.loadMorrowindFile(name)),
+  };
+  const rig = createFpArm();
+  const result = await rig.build({ race: 'fprace', deps, measureWorldHands: true, firstPersonLens: false, reachSweep: false });
+  assert.ok(result.ok && result.third.ok, result.error);
+  assert.equal(await rig.setTorch(true), true);
+  assert.equal(rig.built().third.torchTried, true);
+  const once = opens;
+  rig.setTorch(false);
+  assert.equal(rig.setTorch(true), true);
+  assert.equal(opens, once);
+  rig.unload();
+});

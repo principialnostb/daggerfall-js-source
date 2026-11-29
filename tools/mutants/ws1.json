@@ -155,8 +155,8 @@
   {
     "name": "rig-full-quiver-empty",
     "file": "src/combat/fpArm.js",
-    "old": "        ammoCount: ammoCount ?? (hasAmmo ? Number.MAX_SAFE_INTEGER : 0),\n        find, hasBone: boneProbe",
-    "new": "        ammoCount: ammoCount ?? 0,\n        find, hasBone: boneProbe",
+    "old": "        ammoCount: ammoCount ?? (hasAmmo ? Number.MAX_SAFE_INTEGER : 0),\n        find, hasBone: hasSheathingBone, parseNif: parseNifOnce,",
+    "new": "        ammoCount: ammoCount ?? 0,\n        find, hasBone: hasSheathingBone, parseNif: parseNifOnce,",
     "tests": [
       "test/formats/morrowind/ws1_sheathing.test.js"
     ]

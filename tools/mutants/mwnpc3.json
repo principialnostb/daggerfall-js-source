@@ -38,8 +38,8 @@
   {
     "name": "MWNPC3-assembly-parses-its-own",
     "file": "src/formats/morrowind/mwFirstPerson.js",
-    "old": "  if (parseNif) mod.parseNif = parseNif;\n",
-    "new": "\n",
+    "old": "  return { ...readers, parseNif: parseNif || readers.parseNif };",
+    "new": "  return { ...readers };",
     "tests": [
       "test/combat/mwnpc3_bodyservice.test.js"
     ]
@@ -74,7 +74,7 @@
   {
     "name": "MWNPC3-sweep-always",
     "file": "src/combat/fpArm.js",
-    "old": "    const sweep = reachSweep ? clipSweepTimes(sources, idleCheck) : null;",
+    "old": "    const sweep = reachSweep && firstPersonLens ? clipSweepTimes(sources, idleCheck) : null;",
     "new": "    const sweep = clipSweepTimes(sources, idleCheck);",
     "tests": [
       "test/combat/mwnpc3_bodyservice.test.js"

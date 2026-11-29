@@ -964,8 +964,8 @@
   {
     "name": "BAY-A12-plain-program",
     "file": "src/render/shadowPass.js",
-    "old": "            const prog = r.cut > 0 ? P.meshCut : P.mesh;",
-    "new": "            const prog = P.mesh;",
+    "old": "  const prog = r.cut > 0 ? P.meshCut : P.mesh;",
+    "new": "  const prog = P.mesh;",
     "tests": [
       "test/scenes/naval/auditbay_render.test.js"
     ]
@@ -973,8 +973,8 @@
   {
     "name": "BAY-A12-cut-for-all",
     "file": "src/render/shadowPass.js",
-    "old": "            const prog = r.cut > 0 ? P.meshCut : P.mesh;",
-    "new": "            const prog = P.meshCut;",
+    "old": "  const prog = r.cut > 0 ? P.meshCut : P.mesh;",
+    "new": "  const prog = P.meshCut;",
     "tests": [
       "test/scenes/naval/auditbay_render.test.js"
     ]
@@ -982,7 +982,7 @@
   {
     "name": "BAY-A12-cut-unsent",
     "file": "src/render/shadowPass.js",
-    "old": "            if (r.cut > 0) gl.uniform1f(prog.cut, r.cut);\n",
+    "old": "  if (r.cut > 0) gl.uniform1f(prog.cut, r.cut);\n",
     "new": "",
     "tests": [
       "test/scenes/naval/auditbay_render.test.js"
@@ -991,8 +991,8 @@
   {
     "name": "BAY-A12-cut-sent-whole",
     "file": "src/render/shadowPass.js",
-    "old": "            if (r.cut > 0) gl.uniform1f(prog.cut, r.cut);",
-    "new": "            gl.uniform1f(prog.cut, r.cut);",
+    "old": "  if (r.cut > 0) gl.uniform1f(prog.cut, r.cut);",
+    "new": "  gl.uniform1f(prog.cut, r.cut);",
     "tests": [
       "test/scenes/naval/auditbay_render.test.js"
     ]

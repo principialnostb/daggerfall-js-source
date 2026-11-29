@@ -23,7 +23,7 @@ import { FlatAnimator, armFlatAnim } from '../render/flatAnimation.js';   // FA1
 import { layoutInterior, INTERIOR_MARKER, PROP_MODEL_TYPE } from '../world/interior/interiorLayout.js';
 import { isBulletinBoard } from '../world/rmbLayout.js';   // NOTICE-PANEL: no board stands indoors either
 import { multiply, transformPoint, identity } from '../world/mat4.js';
-import { StaticBatchBuilder, keyResolver } from '../render/staticBatch.js';   // PERF6: the room's static models as one mesh
+import { individualStaticDraws, StaticBatchBuilder, keyResolver } from '../render/staticBatch.js';   // PERF6: the room's static models as one mesh
 import { collectInteriorLights } from '../world/interior/interiorLights.js';
 import { sealDoorsToNowhere, sealedDoorText } from '../world/interior/doorsToNowhere.js';   // FIELD BUGS 2026-10-25 DOOR-VOID
 import { setMidScreenText } from '../ui/midScreenText.js';   // DOOR-VOID: the sealed door's line, where a locked door's is said
@@ -934,9 +934,12 @@ export async function buildInteriorContext(deps, dfBlock, blockIndex, recordInde
     }
   } catch { automapArrow = null; }
   let automapScanT = SCAN_INTERVAL_S;   // the first tick probes at once (Automap.cs:993-1002's lazy-init scan)
+  const individualDraws = individualStaticDraws(drawList);
+  base?.trackIndividualDraws(individualDraws);
   placeHold?.settle();   // FIELD BUGS 2026-10-04d PLACE-LRU: built - the keep of this building's last visit goes
   return {
     drawList,
+    individualDraws,
     get staticBatch() {   // PERF6: merged and uploaded once, on the first frame that asks
       if (!staticBuilt) { staticBuilt = true; const m = staticBuilder.finish(); staticBatch = m ? renderer.createMesh(m) : null; }
       return staticBatch;

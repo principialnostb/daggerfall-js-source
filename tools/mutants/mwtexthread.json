@@ -20,7 +20,7 @@
   {
     "name": "MWTEX-worker-transfers-nothing",
     "file": "src/formats/morrowind/mwTextureWorker.js",
-    "old": "    post(\n      { t: 'image', id: m.id, image },\n      image.mips.map((l) => l.rgba.buffer),\n    );",
+    "old": "    post(\n      { t: 'image', id: m.id, image },\n      image.mips.map((level) => (level.rgb ?? level.rgba).buffer),\n    );",
     "new": "    post({ t: 'image', id: m.id, image });",
     "tests": [
       "test/formats/morrowind/mwtexthread.test.js"

@@ -124,7 +124,7 @@
   {
     "name": "PERF-SHADOW1-m-the-quads-never-asked",
     "file": "src/render/shadowPass.js",
-    "old": "    if (!cand || !this._candQuads[rank]) return;",
+    "old": "    if (!cand || (!dynamicOnly && !checkQuads)) return;",
     "new": "    return;",
     "tests": [
       "test/render/perfshadow1.test.js"

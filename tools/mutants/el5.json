@@ -137,8 +137,8 @@
   {
     "name": "record-never-bounded",
     "file": "src/render/shadowPass.js",
-    "old": "    r.bounded = !!mesh.bounds;\n    if (r.bounded) {\n      const sc = matrixScale(matrix);",
-    "new": "    r.bounded = false;\n    if (r.bounded) {\n      const sc = matrixScale(matrix);",
+    "old": "    r.bounded = !!mesh.bounds;\n    if (r.bounded && !sameBounds) {",
+    "new": "    r.bounded = false;\n    if (r.bounded && !sameBounds) {",
     "tests": [
       "test/render/el5_field.test.js"
     ]

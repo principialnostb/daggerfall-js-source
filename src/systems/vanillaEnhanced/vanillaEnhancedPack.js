@@ -38,6 +38,7 @@ import snowfallPack from '../../../vendor/snowfall/snowfall.index.json' with { t
 import { setShippedDfmods } from '../dfmodTextures.js';
 import { decodePng, PRELOAD_CONCURRENCY } from '../textureReplacement.js';
 import { resampleRgba, mipFitSize } from '../../formats/resample.js';
+import { prepareArmorBase } from '../../player/eyeOfTheBeholder/layeredArmorBase.js';
 import { APP_ROOT } from '../appRoot.js';
 
 /** The repository and commit the pictures were read from. */
@@ -101,7 +102,7 @@ function decodeWorkers() {
   }
   return _workers;
 }
-const askWorker = (lanes, url, maxSize) =>
+const askWorker = (lanes, url, maxSize, armorBase) =>
   new Promise((resolve, reject) => {
     const live = lanes.filter((l) => !l.dead);
     if (!live.length) {
@@ -112,7 +113,7 @@ const askWorker = (lanes, url, maxSize) =>
     const id = _nextAsk++;
     lane.pending.set(id, { resolve, reject });
     try {
-      lane.w.postMessage({ id, url, maxSize });
+      lane.w.postMessage(armorBase ? { id, url, maxSize, armorBase } : { id, url, maxSize });
     } catch (e) {
       lane.pending.delete(id);
       reject(Object.assign(e, { unsupported: true }));
@@ -126,26 +127,30 @@ async function decodeShipped(path, maxSize = Infinity, root = pack.Root) {
 /** FIRST-VISIT: any served PNG by its URL, top-down RGBA and whole, decoded as the pack's files are - in a decode worker
  *  where the page has one (the weapon rig's body sprites: 200 ms of a warm launch's boot on this thread). A relative URL
  *  is the page's, not the worker's. */
-export const decodeServedPng = (url) =>
-  decodeAt(new URL(url, APP_ROOT ?? globalThis.document?.baseURI ?? 'http://localhost/').href, Infinity);
-async function decodeAt(url, maxSize) {
+export const decodeServedPng = (url, armorBase = null) =>
+  decodeAt(new URL(url, APP_ROOT ?? globalThis.document?.baseURI ?? 'http://localhost/').href, Infinity, armorBase);
+async function decodeAt(url, maxSize, armorBase = null) {
   const lanes = decodeWorkers();
   if (lanes) {
     try {
-      return await askWorker(lanes, url, maxSize);
+      return await askWorker(lanes, url, maxSize, armorBase);
     } catch (e) {
       if (!e?.unsupported) throw e;
       for (const l of lanes) {
         try {
+          l.dead = true;
           l.w.terminate();
         } catch {
           /* gone */
         }
+        for (const p of l.pending.values()) p.reject(e);
+        l.pending.clear();
       }
       _workers = false;
     }
   }
   const img = await _decode(await _fetch(url));
+  if (armorBase) return prepareArmorBase(img, armorBase, true);
   const [w, h] = mipFitSize(img.width, img.height, maxSize);
   return w === img.width && h === img.height ? img : resampleRgba(img, w, h);
 }

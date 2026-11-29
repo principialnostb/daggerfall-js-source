@@ -1,6 +1,7 @@
 // @ts-check
 // Experimental replacement of the return only; the attack and steady carry supply endpoints.
 import { blendPoseMaps } from '../../formats/morrowind/mwSkin.js';
+import { pageParam } from '../../systems/pageQuery.js';
 import { solveReach, rotFromTo, rotationPart, orthonormal } from '../../combat/climbRig.js';
 import { bodyFrames } from './bodySolve.js';
 import { bodyOf, algebra, mul, transpose, apply } from './bodyKit.js';
@@ -26,7 +27,7 @@ export const returnProgress = (t) => {
 };
 
 export const freshReturnEnabled = () =>
-  typeof location !== 'undefined' && new URLSearchParams(location.search).get('fresh2hReturn') !== '0';
+  typeof location !== 'undefined' && pageParam('fresh2hReturn') !== '0';
 export function setReturnGoal(pose, goal, live = false) {
   goals.set(pose, { pose: goal, live });
 }

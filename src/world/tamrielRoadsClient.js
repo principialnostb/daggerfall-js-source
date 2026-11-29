@@ -273,26 +273,35 @@ export function createTamrielRoadsClient({
      * @param {{ inputs: object, print: string, regions: Array<{ i: number, j: number, core: object }>,
      *   onRegion: (region: any, layer: any, stats: { cached: boolean, ms?: number }, places: Array<{ x: number, y: number, type: number }>, land?: any, packed?: any) => void }} o
      */
-    start({ inputs, print, regions, onRegion }) {
+    async start({ inputs, print, regions, onRegion }) {
       const me = { run: ++run, inputs, print, onRegion };
       live = me;
       queue = [];
       landing = [];
-      const ask = regions.map((region) => {
-        const key = regionKey({ region, inputs: print });
-        return Promise.resolve(cache ? cache.get(key) : null)
-          .catch(() => null)
-          .then((hit) => ({ region, hit }));
-      });
-      return Promise.all(ask).then((answers) => {
+      // IndexedDB materialises typed arrays on the main thread. Limit the number
+      // of replies arriving together and publish each batch in proximity order.
+      const misses = [];
+      for (let i = 0; i < regions.length; i += 4) {
+        const batch = regions.slice(i, i + 4);
+        const hits = await Promise.all(batch.map(async region => {
+          const key = regionKey({ region, inputs: print });
+          try {
+            return await cache?.get(key);
+          } catch {
+            return null;
+          }
+        }));
         if (live !== me) return;
-        for (const { region, hit } of answers) {
+        for (const [j, region] of batch.entries()) {
+          const hit = hits[j];
           if (hit?.layer?.keys) landing.push({ region, hit });
-          else queue.push(region);
+          else misses.push(region);
         }
         askLanding();
-        pump();
-      });
+      }
+      if (live !== me) return;
+      queue.push(...misses);
+      pump();
     },
     /** The regions still to build, nearest a pixel first. */
     near(x, y) {

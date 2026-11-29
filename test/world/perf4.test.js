@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { StaticBatchBuilder, keyResolver } from '../../src/render/staticBatch.js';
+import { StaticBatchBuilder, individualStaticDraws, keyResolver } from '../../src/render/staticBatch.js';
 import { trs } from '../../src/world/mat4.js';
 import { hostText } from '../hostText.mjs';   // HOST-SPLIT 2: the world host whole
 
@@ -62,15 +62,34 @@ test('PERF4 keyResolver: the pixel\'s remap is applied exactly as drawMesh appli
   assert.deepEqual(m.subMeshes.map((s) => `${s.textureArchive}_${s.textureRecord}`), ['107_1', '7_2'], 'drawMesh will look these up with no remap and find the swapped upload');
 });
 
+test('published individual draws preserve order, entry identity, remaps and an empty or fully merged batch', () => {
+  const empty = [];
+  assert.equal(individualStaticDraws(empty), empty);
+  const gate = { gpu: 'closed' }, mill = { gpu: 'summer' }, home = { texRemap: new Map() };
+  const merged = { _batched: true };
+  const only = [gate, mill];
+  assert.equal(individualStaticDraws(only), only);
+  assert.deepEqual(individualStaticDraws([merged, merged]), []);
+  const models = [gate, merged, mill, merged, home];
+  const draws = individualStaticDraws(models);
+  assert.deepEqual(draws, [gate, mill, home]);
+  gate.gpu = 'open';
+  home.texRemap = new Map([['wall', 'winter']]);
+  assert.equal(draws[0].gpu, 'open');
+  assert.equal(draws[2].texRemap, home.texRemap);
+  assert.deepEqual(models, [gate, merged, mill, merged, home]);
+});
+
 test('PERF4 pins: the world host merges each placed model as it arrives (gates stay out), uploads the merge once, draws it with the pixel matrix before the per-model loop, skips the batched models there, and frees it with the pixel (mutant: any one dropped)', () => {
   const w = hostText('src/scenes/world.js');
   assert.match(w, /const staticBuilder = new StaticBatchBuilder\(\{ windows: windowKeys\(renderer\), shadowColumns: TOWN_SHADOW_CELL \}\);[^\n]*\n\s+const resolveTexKey = keyResolver\(texRemap\);/, 'one builder per pixel build, resolving through the pixel\'s remap');   // PIN MOVED (WL1): and measuring its windows' glass in the merge
-  assert.match(w, /models\.push\(entry\);\n\s+if \(!entry\._home && !isCityGate\(placed\.modelIdNum\) && cpu\.normals && cpu\.uvs\) \{ addStatic\(cpu, local, climateFree\); entry\._batched = true; \}/, 'added right after the entry, after the remap was awaited; gates excluded');   // PIN MOVED (AUDIT PRECIP HOST-7): through addStatic, which logs the merge's models for a re-skin and adds by the climate-free model's own table or the pixel's
+  assert.match(w, /models\.push\(entry\);\n\s+if \(!entry\._home && !isStreetFountain\(placed\.modelIdNum\) && !isCityGate\(placed\.modelIdNum\) && cpu\.normals && cpu\.uvs\) \{ addStatic\(cpu, local, climateFree\); entry\._batched = true; \}/, 'added right after the entry, after the remap was awaited; gates excluded');   // PIN MOVED (AUDIT PRECIP HOST-7): through addStatic, which logs the merge's models for a re-skin and adds by the climate-free model's own table or the pixel's
   assert.match(w, /const addStatic = \(cpu, local, own, nm = null\) => \{ statics\.push\(\[cpu, local, own, nm\]\); staticBuilder\.add\(cpu, local, own \? ownTexKey : resolveTexKey, nm\); \};/);   // ARENA1 re-aim: a climate-free model (the colosseum) merges by its own empty table   // HOME-LOOK re-aim: a player's home stays out (drawn with its own table)
   // PERF-EXT23: merged a breath at a time, the spheres handed to the upload (test/render/publishtail.test.js)
   assert.match(w, /const staticMerged = await staticBuilder\.finishSliced\(\(\) => breather\.breathe\(\)\);[^\n]*\n\s+const staticBatch = staticMerged \? renderer\.createMesh\(staticMerged, \{ bounds: staticMerged\.bounds \}\) : null;/, 'uploaded once at the end');
+  assert.ok(w.includes('individualDraws: individualStaticDraws(models)'));
   assert.match(w, /swap\.publish\(px, py, key, made, \{[^\n]*\n\s+staticBatch,/, 'kept on the pixel');   // PIN MOVED (IC-SWAP-BEHIND): published through the swap
-  assert.match(w, /if \(p\.staticBatch\) renderer\.drawMesh\(p\.staticBatch, pixelMatrix, null\);[^\n]*\n\s+for \(const m of p\.models\) \{\n\s+if \(m\._batched\) continue;/, 'drawn once, then the individual models minus the batched');
+  assert.match(w, /if \(p\.staticBatch\) renderer\.drawMesh\(p\.staticBatch, pixelMatrix, null\);[^\n]*\n\s+for \(const m of p\.individualDraws\) \{\n\s+const off = cullOn && aabbOutside/, 'drawn once, then the individual models minus the batched');
   assert.match(w, /if \(p\.staticBatch\) \{ renderer\.destroyMesh\(p\.staticBatch\); p\.staticBatch = null; \}/, 'freed in destroyPixel');
   const mills = w.indexOf("models.push({ gpu: parts.body, local, _box: box, _order: -1, _mill: true });");   // PIN MOVED (AUDIT PRECIP HOST-7): a body a re-skin dresses
   assert.ok(mills > 0 && !/staticBuilder\.add|addStatic/.test(w.slice(mills, mills + 400)), 'the mills are not batched: their rotor turns');

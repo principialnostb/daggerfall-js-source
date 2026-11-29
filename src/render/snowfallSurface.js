@@ -7,7 +7,7 @@
 // mask Point). Owned by scenes/snowfallHost.js, disposed with it.
 
 import { SNOW_ATTR } from './snowfallGlsl.js';
-import { MID, BLANKET, snowUniforms } from '../systems/snowfallRuntime.js';
+import { MID, BLANKET, gridIndices, gridUvs, snowUniforms } from '../systems/snowfallRuntime.js';
 
 /** The generic values a tier's absent channels read: the local window has no contexts of its own (Excluded), no tier
  *  but the ring has a blanket target. */
@@ -159,29 +159,40 @@ export class SnowfallSurface {
    * @param {any} rt - systems/snowfallRuntime.js SnowfallRuntime
    */
   sync(rt, now) {
-    const gl = this.gl,
-      L = rt.local,
-      M = rt.mid,
-      B = rt.blanket,
-      F = rt.far;
+    const L = rt.local, M = rt.mid;
+    const rebuildLocal = L.visible && (!this.local || rt.dirty.gridRebuilt ||
+      this.local.res !== L.res || this.local.mres !== L.mres || this.local.sres !== L.sres);
+    const local = L.visible && (rebuildLocal || rt.dirty.localMesh || rt.dirty.localStatic || rt.rects.local.any);
+    // Once the ring exists its track uploads keep their clock, even while the player is outside it.
+    const mid = (M.visible || this.mid) && (!this.mid || rt.dirty.mid || rt.rects.mid.full ||
+      (rt.rects.mid.any && now >= this.nextHistoryUpload));
+    const far = rt.far.ready && rt.settings.distantTracksEnabled && (M.visible || rt.blanket.active) &&
+      (!this.far || rt.rects.far.any);
+    if (!local && !mid && !far && !rt.dirty.blanket.size) return;
     this._seam();
-    // the local window - rebuilt whole when its resolution changes
-    if (
-      !this.local ||
-      this.local.res !== L.res ||
-      this.local.mres !== L.mres ||
-      this.local.sres !== L.sres ||
-      rt.dirty.gridRebuilt
-    ) {
+    if (local) this._syncLocal(rt, L, rebuildLocal);
+    if (mid) this._syncMid(rt, M, now);
+    if (far) {
+      const part = rt.rects.far.take();
+      if (!this.far) this.far = this._texture(641, 641, this.gl.LINEAR, rt.far.pixels);
+      else if (part) this._upload(this.far, 641, rt.far.pixels, part);
+    }
+    if (rt.dirty.blanket.size) this._syncBlanket(rt);
+  }
+
+  _syncLocal(rt, L, rebuild) {
+    const gl = this.gl;
+    if (rebuild) {
       rt.dirty.gridRebuilt = false;
       this._dropLocal();
+      const index = gridIndices(L.res);
       const mesh = this._mesh(
         [
           [SNOW_ATTR.pos, 3, L.pos],
           [SNOW_ATTR.normal, 3, L.nrm],
-          [SNOW_ATTR.uv, 2, L.uv],
+          [SNOW_ATTR.uv, 2, gridUvs(L.res)],
         ],
-        { data: L.index, count: L.index.length },
+        { data: index, count: index.length },
       );
       this.local = {
         res: L.res,
@@ -216,32 +227,37 @@ export class SnowfallSurface {
         this.localUploads++;
       }
     }
-    // the middle ring
+  }
+
+  _syncMid(rt, M, now) {
+    const gl = this.gl;
     if (!this.mid) {
+      const index = gridIndices(MID.mesh);
       const mesh = this._mesh(
         [
           [SNOW_ATTR.pos, 3, M.pos],
           [SNOW_ATTR.normal, 3, M.nrm],
-          [SNOW_ATTR.uv, 2, M.uv],
+          [SNOW_ATTR.uv, 2, gridUvs(MID.mesh)],
           [SNOW_ATTR.ctxA, 4, M.ctxA],
           [SNOW_ATTR.blanket, 4, M.heights],
           [SNOW_ATTR.ctxB, 4, M.ctxB],
           [SNOW_ATTR.ctxC, 4, M.ctxC],
           [SNOW_ATTR.blanketNormal, 3, M.bnrm],
         ],
-        { data: M.index, count: M.index.length },
+        { data: index, count: index.length },
       );
       this.mid = {
         mesh,
         history: this._texture(MID.history, MID.history, gl.LINEAR, M.history),
-        statics: this._texture(MID.staticRes, MID.staticRes, gl.LINEAR),
-        context: this._texture(MID.staticRes, MID.staticRes, gl.LINEAR),
+        statics: this._texture(MID.staticRes, MID.staticRes, gl.LINEAR, M.statics),
+        context: this._texture(MID.staticRes, MID.staticRes, gl.LINEAR, M.context),
       };
-    }
-    if (rt.dirty.mid) {
+      rt.dirty.mid = false;
+      rt.rects.mid.take();
+    } else if (rt.dirty.mid) {
       rt.dirty.mid = false;
       const b = this.mid.mesh.buffers;
-      for (const [i, data] of [M.pos, M.nrm, M.uv, M.ctxA, M.heights, M.ctxB, M.ctxC, M.bnrm].entries())
+      for (const [i, data] of [M.pos, M.nrm, null, M.ctxA, M.heights, M.ctxB, M.ctxC, M.bnrm].entries())
         if (i !== 2) this._rewrite(b[i], data);
       this._upload(this.mid.statics, MID.staticRes, M.statics);
       this._upload(this.mid.context, MID.staticRes, M.context);
@@ -255,10 +271,10 @@ export class SnowfallSurface {
         this.nextHistoryUpload = now + MID.historyUpload;
       }
     }
-    // the far track mask
-    if (!this.far) this.far = this._texture(641, 641, gl.LINEAR, F.pixels);
-    const fp = rt.rects.far.take();
-    if (fp) this._upload(this.far, 641, F.pixels, fp);
+  }
+
+  _syncBlanket(rt) {
+    const gl = this.gl, B = rt.blanket;
     // the blanket's tiles
     for (const o of rt.dirty.blanket) {
       let g = this.tiles.get(o);
@@ -322,15 +338,16 @@ export class SnowfallSurface {
    */
   draw(rt, outside = null) {
     this.drawn = 0;
-    if (!this.albedo || !this.local) return false;
+    if (!this.albedo) return false;
     const R = this.renderer,
       tiers = rt.visibleTiers(),
       U = this._u,
       T = this._tex;
+    if (!tiers.local && !tiers.mid && !tiers.blanket) return false;
     const distant = tiers.far;
     R.drawSnowBegin?.(); // AUDIT ENVIRONS P1: one pass - the state its draws share set once (render/renderer.js)
     try {
-      if (tiers.local) {
+      if (tiers.local && this.local) {
         textures(T.local, this.local.dynamic, this.local.statics, this.local.context, this.white, this.albedo);
         R.drawSnow(this.local.mesh, rt.depthUniforms(rt.localUniforms(U.local)), T.local);
         this.drawn++;

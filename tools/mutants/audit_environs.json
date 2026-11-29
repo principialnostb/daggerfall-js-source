@@ -101,8 +101,8 @@
   {
     "name": "AUDIT-ENVIRONS-G1-no-seam-before-the-uploads",
     "file": "src/render/snowfallSurface.js",
-    "old": "    this._seam();\n    // the local window - rebuilt whole when its resolution changes",
-    "new": "    // the local window - rebuilt whole when its resolution changes",
+    "old": "    this._seam();\n    if (local) this._syncLocal(rt, L, rebuildLocal);",
+    "new": "    if (local) this._syncLocal(rt, L, rebuildLocal);",
     "tests": [
       "test/systems/audit_environs.test.js"
     ]

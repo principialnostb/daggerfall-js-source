@@ -13,6 +13,7 @@ import { newestSaveOf } from '../systems/legacy/store.js';
 import { ownMinutes, sharedClockOn } from '../systems/worldTick.js';
 import { peekPendingClassicSave } from '../systems/classicSave.js';
 import { playerEntity, surfacePlayer } from '../characters/playerEntity.js';
+import { preloadChargenArt } from '../ui/chargenArt.js';
 import { preloadPaperDollArt } from '../ui/paperDoll.js';
 import { releaseUnloadGuard } from '../systems/unloadGuard.js';
 import { setLoadingAside } from '../ui/loadingScreen.js';
@@ -95,6 +96,7 @@ export function createTestPreset(boot) {
     // AUDIT 17i: ONE construction seam - the flow arrives with every
     // dependency already attached (careers, SPELLS.STD, the biography question sets), so a host cannot forget one:
     // three bugs came from hosts wiring these by hand.
+    preloadChargenArt({ renderer, fetchBytes, palette });
     createChargenFlow(fetchBytes).then(({ flow, spellsByIndex: sbi }) => {
       boot.spellsByIndex = sbi;   // M2
       setLoadingAside('window', true);   // AUDIT LOAD1 2: the wizard is shown mid-boot, before any frame asks - it is the player's, never under the screen

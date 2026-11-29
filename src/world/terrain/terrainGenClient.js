@@ -32,6 +32,7 @@ import { setTamrielFit } from '../tamriel/tamrielFrame.js';
 import { dropGroundCache } from '../tamriel/tamrielGround.js';
 import { generatePixelTerrain, restrideGrid } from './terrainGen.js';   // PERF-EXT26: and the promotion's grid, on either thread
 import { buildRoadsFromSettlements } from '../roadsProducer.js';   // AUDIT ROADS F2
+import { emptyTerrainRoads } from './roadByteGrid.js';
 import { packArenaRoads, mergeArenaRoads, arenaRoadsLayer, setArenaRoads as installArenaRoads } from '../arenaRoads.js';   // TESA4/TESA14: the roads past the Bay
 import { midRingSide, farFieldSide } from './midRingGrid.js';   // MID-RING / FAR-FIELD: a ground's bands
 import { setWatersInk, lawWatersInk } from '../tamriel/watersInk.js';   // MAP-WATERS: the held map's copy of the waters
@@ -54,6 +55,21 @@ function defaultWorkerFactory() {
   return new Worker(new URL('./terrainGenWorker.js', import.meta.url), { type: 'module' });
 }
 
+// Copy the unchanged cells of the last published field; ask for the four disjoint
+// strips of its complement. A far-field cell belongs to a fixed world coordinate.
+const FIELD_CHANNELS = ['high', 'low', 'clim', 'ground'];
+function farFieldStrips(field, previous, side, dx, dy) {
+  if (!previous || Math.abs(dx) >= side || Math.abs(dy) >= side) return [[0, side, 0, side]];
+  const x0 = Math.max(0, -dx), x1 = Math.min(side, side - dx);
+  const y0 = Math.max(0, -dy), y1 = Math.min(side, side - dy);
+  for (let y = y0; y < y1; y++) {
+    const to = y * side + x0, from = (y + dy) * side + x0 + dx;
+    for (const key of FIELD_CHANNELS) field[key].set(previous[key].subarray(from, from + x1 - x0), to);
+  }
+  return [[0, side, 0, y0], [0, x0, y0, y1], [x1, side, y0, y1], [0, side, y1, side]]
+    .filter(([left, right, top, bottom]) => left < right && top < bottom);
+}
+
 export class TerrainGenClient {
   /**
    * @param {object} deps
@@ -74,6 +90,7 @@ export class TerrainGenClient {
     this._fifo = [];   // {job, resolve} - the worker answers in arrival order
     this._grids = new Map();   // PERF-EXT26: id -> {job, resolve}, the promotions out on the worker
     this._gridId = 0;
+    this._fieldInputs = new WeakMap();
     this._mids = new Map();   // MID-RING: id -> resolve, the middle rings out on the worker
     this._arenaAsks = 0;
     /** TESA4: the epoch a job posted now is built under, and the one this thread holds the layer of. */
@@ -188,7 +205,7 @@ export class TerrainGenClient {
   addArenaRoads(add, onLanded = null, { reset = false, packed: region = null } = {}) {
     const epoch = ++this._arenaAsks;
     this.arenaRoadsEpoch = epoch;
-    const layer = reset || !arenaRoadsLayer() ? { roads: new Map(), tracks: new Map(), join: new Map() } : arenaRoadsLayer();
+    const layer = reset || !arenaRoadsLayer() ? emptyTerrainRoads() : arenaRoadsLayer();
     if (add) mergeArenaRoads(layer, add);
     installArenaRoads(layer, reset ? null : add);   // TESA15: a region's add moves only the ink tiles it reaches
     if (this._worker) {
@@ -316,10 +333,11 @@ export class TerrainGenClient {
    * `?terrainthread=off`, a dead one) there is no middle ring: null, and the far ring stands as it always did. Never on
    * this thread, never a reject.
    * @param {{ baseX: number, baseY: number, radius: number, sub: number, landform?: boolean, flora?: boolean, lands?: boolean }} job
+   * @param {(() => boolean) | null} [live] Whether the scene still needs this request.
    * @returns {Promise<?{ heights: Float32Array, wet?: ?Uint8Array, flora?: ?Uint32Array, cover?: ?Uint8Array }>}
    */
-  midRing(job) {
-    if (!this._worker) return Promise.resolve(null);
+  midRing(job, live = null) {
+    if (!this._worker || (live && !live())) return Promise.resolve(null);
     const n = 2 * job.radius + 1, side = midRingSide(job.radius, job.sub), heights = new Float32Array(side * side);
     let wet = null;   // MAP-WATERS: stream G's rivers and lakes in the ring, where a band had any
     let flora = null;   // FAR-FLORA: the near law's woods at each sample (world/terrain/floraCover.js), where the job asks them
@@ -331,7 +349,7 @@ export class TerrainGenClient {
       if (m.flora) (flora ??= new Uint32Array(side * side)).set(m.flora, pj0 * job.sub * side);
       if (m.cover) (cover ??= new Uint8Array(side * side)).set(m.cover, pj0 * job.sub * side);
       return pj1 === n ? { heights, wet, flora, cover } : true;
-    });
+    }, live);
   }
 
   /**
@@ -340,10 +358,11 @@ export class TerrainGenClient {
    * between them): an array of each pixel's `[x, y, z, record]` trees, in order; null with no worker or on an error.
    * TESA-LANDS: `lands` the row - a zone's own trees past the Bay (world/terrain/floraCover.js bandTreesPixel).
    * @param {{ pixels: Int32Array, forests: boolean, landform: boolean, lands?: boolean }} job
+   * @param {(() => boolean) | null} [live] Whether the scene still needs this request.
    * @returns {Promise<?Float32Array[]>}
    */
-  floraBand(job) {
-    if (!this._worker) return Promise.resolve(null);
+  floraBand(job, live = null) {
+    if (!this._worker || (live && !live())) return Promise.resolve(null);
     const n = job.pixels.length / 4, out = [];
     const ask = (p0) => new Promise((resolve) => {
       if (!this._worker) { resolve(null); return; }
@@ -352,7 +371,7 @@ export class TerrainGenClient {
       this._worker.postMessage({ t: 'floraband', id, forests: job.forests, landform: job.landform, lands: !!job.lands, pixels: job.pixels.slice(p0 * 4, Math.min(n, p0 + BAND_PIXELS_AN_ASK) * 4) });
     });
     const next = (p0) => (p0 >= n ? Promise.resolve(out) : ask(p0).then((m) => {
-      if (!m?.trees) return null;
+      if (!m?.trees || (live && !live())) return null;
       out.push(...m.trees);
       return next(p0 + BAND_PIXELS_AN_ASK);
     }));
@@ -361,7 +380,7 @@ export class TerrainGenClient {
 
   /** MID-RING / FAR-FIELD: a ground asked a band of `rows` at a time, the next band posted when the last lands; `take`
    *  keeps each answer (false: a band failed, the ground is null) and answers the ground at the last. */
-  _bands(t, job, total, rows, take) {
+  _bands(t, job, total, rows, take, live = null, start = 0) {
     const ask = (r0) => new Promise((resolve) => {
       if (!this._worker) { resolve(null); return; }
       const id = ++this._gridId;
@@ -369,10 +388,11 @@ export class TerrainGenClient {
       this._worker.postMessage({ t, id, ...job, rows: [r0, Math.min(total, r0 + rows)] });
     });
     const next = (r0) => ask(r0).then((m) => {
+      if (live && !live()) return null;
       const r1 = Math.min(total, r0 + rows), kept = take(m, r0, r1);
       return kept === false ? null : kept === true ? next(r1) : kept;
     });
-    return next(0);
+    return next(start);
   }
 
   /**
@@ -380,16 +400,42 @@ export class TerrainGenClient {
    * buildFarFieldBytes) - on the worker alone, as the middle ring: null with none, and the far ring closes into the sky.
    * RELIEF-PEAKS: `relief` (the Landforms row) and each cell's vertex's ground (`ground`, world units).
    * @param {{ baseCX: number, baseCY: number, radius: number, cell: number, seaByte: number, relief?: boolean }} job
+   * @param {(() => boolean) | null} [live] Whether the scene still needs this request.
+   * @param {{ high: Uint8Array, low: Uint8Array, clim: Uint8Array, ground: Float32Array } | null} [previous] Last published field.
    * @returns {Promise<?{ high: Uint8Array, low: Uint8Array, clim: Uint8Array, ground: Float32Array }>}
    */
-  farField(job) {
-    if (!this._worker) return Promise.resolve(null);
-    const side = farFieldSide(job.radius), high = new Uint8Array(side * side), low = new Uint8Array(side * side), clim = new Uint8Array(side * side), ground = new Float32Array(side * side);
-    return this._bands('farfield', job, side, HORIZON_BAND_ROWS.far, (m, j0, j1) => {
-      if (!m?.high) return false;
-      high.set(m.high, j0 * side); low.set(m.low, j0 * side); clim.set(m.clim, j0 * side); ground.set(m.ground, j0 * side);
-      return j1 === side ? { high, low, clim, ground } : true;
-    });
+  async farField(job, live = null, previous = null) {
+    if (!this._worker || (live && !live())) return null;
+    const epoch = this.groundEpoch, side = farFieldSide(job.radius), size = side * side;
+    const prior = this._fieldInputs.get(previous);
+    const reuse = prior && prior.epoch === epoch && prior.radius === job.radius && prior.cell === job.cell
+      && prior.seaByte === job.seaByte && prior.relief === !!job.relief;
+    if (reuse && prior.baseCX === job.baseCX && prior.baseCY === job.baseCY) return previous;
+    const field = { high: new Uint8Array(size), low: new Uint8Array(size), clim: new Uint8Array(size), ground: new Float32Array(size) };
+    const strips = farFieldStrips(field, reuse ? previous : null, side, job.baseCX - (prior?.baseCX ?? 0), job.baseCY - (prior?.baseCY ?? 0));
+    for (const [left, right, top, bottom] of strips) {
+      if (live && !live()) return null;
+      const width = right - left;
+      const request = width === side ? job : { ...job, cols: [left, right] };
+      // A thin exposed edge fits many more rows within the same worker cell budget.
+      const rows = Math.floor(HORIZON_BAND_ROWS.far * side / width);
+      const result = await this._bands('farfield', request, bottom, rows, (m, j0, j1) => {
+        if (!m?.high) return false;
+        for (const key of FIELD_CHANNELS) {
+          if (width === side) field[key].set(m[key], j0 * side);
+          else for (let y = j0; y < j1; y++) {
+            const offset = (y - j0) * width;
+            field[key].set(m[key].subarray(offset, offset + width), y * side + left);
+          }
+        }
+        return j1 === bottom ? field : true;
+      }, live, top);
+      if (!result) return null;
+    }
+    if (live && !live()) return null;
+    // Only results assembled from one revision may supply overlapping cells.
+    if (this.groundEpoch === epoch) this._fieldInputs.set(field, { ...job, relief: !!job.relief, epoch });
+    return field;
   }
 
   _midAnswer(m) {

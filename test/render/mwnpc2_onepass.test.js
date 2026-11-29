@@ -67,6 +67,11 @@ test('MWNPC2a three bodies in a batch are TWO framebuffer binds - into the targe
   }
   const clears = calls.filter((c) => c[0] === 'clear').length;
   assert.equal(clears, 3, 'each tile\'s depth cleared');
+  const duringTiles = calls.slice(calls.findIndex(c => c[0] === 'bindFramebuffer'), calls.findLastIndex(c => c[0] === 'bindFramebuffer'));
+  assert.equal(duringTiles.filter(c => c[0] === 'uniform3fv' && c[1] === 'uLightDir').length, 1);
+  for (const matrix of ['uProj', 'uView']) {
+    assert.equal(duringTiles.filter(c => c[0] === 'uniformMatrix4fv' && c[1] === matrix).length, 3);
+  }
   const colours = calls.filter((c) => c[0] === 'clearBufferfv').map((c) => c[3]);
   assert.deepEqual(colours, [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]], 'and its colour, to transparent, by value - the clear colour never borrowed');
   assert.equal(calls.filter((c) => c[0] === 'clearColor').length, 0, 'not once');

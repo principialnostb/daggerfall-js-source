@@ -65,8 +65,8 @@
   {
     "name": "WEREWOLF1-race-rows-kept",
     "file": "src/combat/fpArm.js",
-    "old": "    const rows = werewolf ? [] : armReport(parts, race, female);",
-    "new": "    const rows = armReport(parts, race, female);",
+    "old": "    const rows = (werewolf || measureWorldHands) ? [] : armReport(parts, race, female);",
+    "new": "    const rows = measureWorldHands ? [] : armReport(parts, race, female);",
     "tests": [
       "test/net/peer/werewolf1.test.js"
     ]

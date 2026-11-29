@@ -167,8 +167,8 @@
   {
     "name": "TDEEP-swell-cache-kept",
     "file": "src/world/tamriel/tamrielGround.js",
-    "old": "export const dropGroundCache = () => { _bytes.clear(); _large.clear(); };",
-    "new": "export const dropGroundCache = () => { _bytes.clear(); };",
+    "old": "export const dropGroundCache = () => { _bytes.clear(); _large.clear(); groundCacheEpoch++; };",
+    "new": "export const dropGroundCache = () => { _bytes.clear(); groundCacheEpoch++; };",
     "tests": [
       "test/world/deepWater/tamriel_deep.test.js"
     ]

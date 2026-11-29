@@ -92,6 +92,7 @@ import { lookAt, multiply, perspective, mirrorProjectionX, identity, UP_Y, wrapA
 import { aabbOutside, localAabb, transformedAabb, flatBatchAabb, cullDisabled } from '../render/frustum.js';   // GHOST1: the plane extraction comes through bounds.js's `spherePlanes` now - `_planes` serves the sphere test too
 import { spherePlanes, batchVisible, setFlatLean, batchSphere } from '../render/bounds.js';   // PERF-CROWD: the batch's own bounding sphere, the test the shadow replay already uses   // GHOST1: through its ONE home, on the NORMALISED planes it needs   // EV3: the frustum
 import { withMoonAmbient, lightStreetAt } from '../render/enhancedSky.js';   // EV5: secunda rides the ambient; WL1: the street lit by the clock
+import { createStreamedBuildingTargets } from '../world/staticBuildings.js';
 import { FarRingRenderer, ringDisabled, ringGroundAt, RING_HAZE_HOLD, BuiltPixels, ringFogOf } from '../render/farRing.js';   // EV8: the province's mountains on the horizon; FAR-SEA1: its haze, the sea's too; OW-HORIZON: the built pixels, counting their changes for the ring's hole
 import { syncLightingLane, lanternColor } from '../render/enhancedLighting.js';   // EL1: the Enhanced Lighting lane, installed at mount
 import { collectBlockFlats, billboardSize, mobileBillboardSize, centredBase, classicBillboardSize } from '../world/rmbFlats.js'; // TREES-SEATED: a block's trees on the hills drawn under them; FIELD BUGS 2026-10-13e HILL-SEAT: and the pads under what its author stood on them
@@ -306,7 +307,7 @@ import { provinceKeyBeyondBay } from '../world/tamriel/tamrielLand.js';   // TES
 import { provinceByKey } from '../world/tamriel/tamrielGeography.js';   // TESA3: its name and race
 import { provinceNameBank } from '../world/tamrielPeople.js';   // TESA3: its people's names
 import { setFolkPlace, folkOfLocation } from '../characters/provinceFolk.js';   // PROVINCE-FOLK: past the Bay the foes and the standing people are the province's
-import { groundWoods, groundMaps, tamrielClimateAt, climateNeighbourIn, feltClimateIndex } from '../world/tamriel/tamrielGround.js';   // TAMRIEL2: the continent's ground round the Bay, for the kernels and the far ring; WW2: a theatre's gate's ground; WW-R: the politic map past the Bay
+import { groundWoods, registerEtherSeaWindow, groundMaps, tamrielClimateAt, climateNeighbourIn, feltClimateIndex } from '../world/tamriel/tamrielGround.js';   // TAMRIEL2: the continent's ground round the Bay, for the kernels and the far ring; WW2: a theatre's gate's ground; WW-R: the politic map past the Bay
 import { tamrielBiomeAt, biomeStamp } from '../world/tamriel/tamrielBiomes.js';   // TESA-BIOME: each province's zones - Cyrodiil's jungle among them
 import { faunaBandAt, installTamrielFauna, bandGroundPastBay } from '../systems/tamrielFauna.js';   // TESA-BIOME: each zone's wild, on the encounter tables' door; AUDIT TESA II F6: its bands' ground
 import { etherWoods, etherClimateIndex, etherPoliticIndex, etherFrame, inEther, inEtherLaw, onBayOrEther, isleAt, islesNear, veilhaven, ETHER_SEA_NAME, ETHER_SEA_TITLE, CROSS_X, etherLight, ETHER_KEY_TINT } from '../world/ethericSea.js';   // ETHER-SEA: the Eltheric Ocean's ground and its box
@@ -836,7 +837,7 @@ import { bodySayer } from '../net/bossBody.js';   // INT15: my body, said to a b
 import { SOUND } from '../systems/soundClips.js';
 import { createWeaponRig, autoBuildArms, armIdentityOf, armBuiltFor, armsReady, sheetHolderOf, prebuildArmsForSave } from '../combat/weapon/weaponRig.js';   // MWA1: the arms at boot; MWA3: the identity the arm should stand for, beside the one it does; MW-EARLY: and before the world is read
 import { weaponPoseOf, applyWeaponPose, playerMeleeCanHit, registerPlayerSwingListener } from '../combat/playerWeapon.js';   // HARD2c: the sheath+hand pair as ONE law, and SL-2's per-field merge with the mode host's live rig
-import { ArrowFlight, playerArrowHitFoe, shaftOnRelayBody } from '../combat/arrowFlight.js';   // C13: visible exterior arrows; AUDIT 39 (#64): and the shaft that LANDS
+import { ArrowFlight, arrowFoeTargets, pruneStuckArrows, playerArrowHitFoe, shaftOnRelayBody } from '../combat/arrowFlight.js';   // C13: visible exterior arrows; AUDIT 39 (#64): and the shaft that LANDS
 import { addItem, addGoldPieces, isGoldPieces, spendAmmoFor, carriedWeight } from '../systems/inventory.js';
 import { guildCardRoll, guildNameOfFaction } from '../systems/card/cardSources.js';   // CARDS9: a guild quest's card
 import { mintIliacCard, iliacCardName } from '../systems/iliac/iliacItems.js';   // CARDS9: the card minted, and named as it is said
@@ -1089,7 +1090,7 @@ import {
   weatherRng, fogFactor, precipitationForWeather, isDryFall,
   LightningPlayer,
 } from '../world/weather.js';
-import { PrecipitationRenderer, precipWarmStep } from '../render/precipitation.js';
+import { PrecipitationRenderer, precipWarmStep, SHELTER_REACH_M } from '../render/precipitation.js';
 import { warmPrograms } from '../render/warmPrograms.js';
 import { ROTOR_HUB, advanceRotor, mountRotor, MILL_SOUND, millSoundPosition } from '../world/windmills.js';   // WM2b: the sails; WM4c: the hum
 import { BODY } from '../world/windmillMesh.js';   // WM2d: the tower, for the collider
@@ -1609,6 +1610,7 @@ export async function bootWorld(canvas, renderer, params, status) { handHeroGend
   let _etherCrossing = false;   // ETHER-CROSSING: a voyage under way (etherCross, far below) - declared with the switch, before any frame reads it (BOOT-TDZ2's law)
   if (etherSea) {
     woods = etherWoods(woods);
+    registerEtherSeaWindow(woods);
     maps.getClimateIndex = etherClimateIndex(maps.getClimateIndex.bind(maps));
     maps.getPoliticIndex = etherPoliticIndex(maps.getPoliticIndex.bind(maps), ETHER_REGION);   // its region the isles' (getRegionIndexAt reads it) - never the Alik'r's clamp
   }
@@ -27074,8 +27076,8 @@ export async function bootWorld(canvas, renderer, params, status) { handHeroGend
       const pixelMatrix = pixelFrameMatrix(p, t);
       if (p._box && aabbOutside(planes, p._box, t[0], t[1], t[2])) continue;
       if (p.staticBatch) r.drawMesh(p.staticBatch, pixelMatrix, null);
-      for (const m of p.models) {
-        if (m._batched || aabbOutside(planes, m._box, t[0], t[1], t[2])) continue;
+      for (const m of p.individualDraws) {
+        if (aabbOutside(planes, m._box, t[0], t[1], t[2])) continue;
         r.drawMesh(m.gpu, modelWorldMatrix(p, m), m.texRemap ?? p.texRemap);
       }
       ground.push(p);   // FINAL AUDIT: a pure-ocean pixel too - its ground hidden, its seafloor and its sea drawn (below), as the street frame does
@@ -27977,23 +27979,7 @@ export async function bootWorld(canvas, renderer, params, status) { handHeroGend
      *  raycast's point (PlayerActivate.cs:314, :343). The pixel key and
      *  the pixel-local matrix ride along, because the identity lookup
      *  (buildingDataForDoor) works in the pixel's own location frame. */
-    buildingTargets: () => {
-      const out = [];
-      for (const p of built.values()) {
-        if (!p.buildings?.length) continue;
-        const t = state.pixelTranslation(p.px, p.py);
-        for (const bl of p.buildings) {
-          out.push({
-            ...bl, pixelKey: `${p.px},${p.py}`,
-            aabb: {
-              min: [bl.aabb.min[0] + t[0], bl.aabb.min[1] + t[1], bl.aabb.min[2] + t[2]],
-              max: [bl.aabb.max[0] + t[0], bl.aabb.max[1] + t[1], bl.aabb.max[2] + t[2]],
-            },
-          });
-        }
-      }
-      return out;
-    },
+    buildingTargets: createStreamedBuildingTargets(built, state),
     baseCollider: () => collider,
     // E2: one entered door -> its merged building identity. Door
     // positions resolve in the pixel's LOCATION frame (the raw
@@ -31943,8 +31929,7 @@ const _pixelOrder = [];   // NEAR-FIRST: the frame's pixel walk, nearest first -
         // (FAR-CLIP1: and its clip variant once more, after it).
         groundQueue.push(p);
         if (p.staticBatch) renderer.drawMesh(p.staticBatch, pixelMatrix, null);   // PERF4: every static model of the pixel, one call per texture (the keys are resolved in the merge)
-        for (const m of p.models) {
-          if (m._batched) continue;   // PERF4: drawn above
+        for (const m of p.individualDraws) {
           const off = cullOn && aabbOutside(_planes, m._box, t[0], t[1], t[2]);
           if (off && !renderer.shadowReach(m._box, t[0], t[1], t[2])) continue;   // SHADOW-REACH: off screen AND out of every shadow's reach
           const world = modelWorldMatrix(p, m);
@@ -31956,8 +31941,8 @@ const _pixelOrder = [];   // NEAR-FIRST: the frame's pixel walk, nearest first -
         // and its odd models go to the maps and nowhere else
         if (!p.deepWaters?.hide) renderer.recordShadowTerrain(p.dwTerrain ?? p.terrain, pixelMatrix, snowCover.arrayOf(p.groundArchive), p.tilemapTex, 6.4);   // DW-C: a pure-ocean pixel's ground is not drawn; a clipped one casts its index set (FAR-CLIP1: the clip whole at stride 1 - the depth program reads no tilemap)
         if (p.staticBatch) renderer.recordShadowMesh(p.staticBatch, pixelMatrix, null);
-        for (const m of p.models) {
-          if (m._batched || !renderer.shadowReach(m._box, t[0], t[1], t[2])) continue;
+        for (const m of p.individualDraws) {
+          if (!renderer.shadowReach(m._box, t[0], t[1], t[2])) continue;
           const world = modelWorldMatrix(p, m);
           renderer.recordShadowMesh(m.gpu, world, m.texRemap ?? p.texRemap);   // HOME-LOOK
         }
@@ -32493,8 +32478,8 @@ const _pixelOrder = [];   // NEAR-FIRST: the frame's pixel walk, nearest first -
         // OW-RAIN (Mac: "it stops raining (you can still hear it) ... when you move on the overworld map"): the Overworld's
         // click is a Travel Options journey, whose DisableWeatherAndSound stood the particles down while the rain loop
         // played on - but the Overworld's journey is SEEN, the world going on under it, so what falls keeps falling there
-        precip.setShelters?.(modes?.buildingBoxes?.() ?? [], wxEye32);   // no fall under a roof
         if ((!_travelWeatherOff || tvf) && !_dwPrecipOff) {
+          if (precip.enhanced) precip.setShelters?.(modes?.buildingBoxes?.(wxEye32, SHELTER_REACH_M) ?? [], wxEye32);
           precip.drawFall(precipShown, proj, view, wxEye32, camRight, now / 1000);   // PRECIP1: at the air's snow share
           renderer.markForeignPass();   // EV6: so did the rain
         }
@@ -32567,6 +32552,7 @@ const _pixelOrder = [];   // NEAR-FIRST: the frame's pixel walk, nearest first -
       // repeats is free. A stash here would be mutable state and a
       // coordinate guard bought for no measured gain.
       const _bare = riteHost?.clearing() ?? starfall?.clearing() ?? passSeason?.clearing() ?? null;   // AUDIT WB12d (G2): the faithful's burned earth, this frame; STAR4: or a star's crater (a star never falls beside the gate)
+      let grassSnowPatch;
       const keep = (x, z, floor = false) => {   // BANTHA2: `floor` the jungle floor's keep - its records (grass and dirt), and the meadow kept out of every point it claims
         const hit = pieceAt(x, z);
         if (!hit) return null;
@@ -32624,7 +32610,7 @@ const _pixelOrder = [];   // NEAR-FIRST: the frame's pixel walk, nearest first -
         // plant's, terrainSurface.js walkGroundAt).
         const h = p._bed?.pondFloor?.(lx, lz) ?? walkGroundAt(p.samples, lx, lz);
         if (h <= sea) return null;
-        if (snowCover.on && snowCover.buries(p, lx, lz, h + t[1])) return null;   // PRECIP4: no blade through the snow the ground shows there (AUDIT PRECIP HOST-9: at the blade's own height)
+        if (snowCover.on && snowCover.buries(p, lx, lz, h + t[1], grassSnowPatch ??= {})) return null;   // PRECIP4: no blade through the snow the ground shows there (AUDIT PRECIP HOST-9: at the blade's own height)
         return h + t[1];
       };
       // GR4: the SAME lookup keep makes, answering with the tile's mean
@@ -32693,7 +32679,7 @@ const _pixelOrder = [];   // NEAR-FIRST: the frame's pixel walk, nearest first -
       renderer.markForeignPass();   // EV6: the grass changed programs behind the shadows' back
     }
     };
-    frameGrass();
+    renderer.withWorldFixtureDestination(frameGrass);
     // GUILD1d: THE HALLS' BANNERS - opaque cloth after the grass, from the view's own eye, lit by the frame's sun and
     // fogged as the ground is, swaying on the weather's wind (render/bannerPass.js). AUDIT GUILD1d R3: BEFORE the veiled
     // bodies, the duel walls and the gate's fire - an opaque pass that writes depth drawn after them painted over every
@@ -32804,6 +32790,7 @@ const _pixelOrder = [];   // NEAR-FIRST: the frame's pixel walk, nearest first -
     // ride the hit.
     meterFor(renderer.gl)?.markCpu('arrows');   // PERF-ZONE2: the missiles' flight and their draw
     const frameArrows = () => {   // PERF-V8
+    if (!arrows.arrows.length) { pruneStuckArrows(droppedLoot); return; }
     arrows.update(foeDt, {   // AUDIT (pre-merge) P6: QUEST-POPUP-PAUSE's hold - offline, an arrow already loosed waits under the quest's box with its archer
       // enemy arrows hunt only a SPAWNED, WALKING player - fly/orbit
       // camera modes have no capsule to hit
@@ -32835,8 +32822,7 @@ const _pixelOrder = [];   // NEAR-FIRST: the frame's pixel walk, nearest first -
       // at another foe (MT-ii's infighting selection) LANDS now, on
       // BowDamage's non-player arm. Both pools are candidates; the
       // shooter is excluded inside the flight module.
-      foeTargets: [...[...exteriorFoes.foes, ...cityGuards.guards]
-        .filter((t) => !t.dead && t.ai).map((t) => ({ feet: t.ai.feet, ref: t })), ...duelArrowTargets()],   // DUEL1: and my duel opponent's body, while we fight
+      foeTargets: [...arrowFoeTargets([...exteriorFoes.foes, ...cityGuards.guards]), ...duelArrowTargets()],   // DUEL1: and my duel opponent's body, while we fight
       onFoeHit: (m, t) => (t?.duel ? undefined : exteriorFoes.arrowHitFoe(m, t)),   // DUEL1: a foe's shaft stops on a duellist and deals them nothing
       boxTargets: dragonBoxesWith(dragonSky, serpentHost?.handBoxes?.() ?? null),   // SERPENT4: the sea serpent's hide - a hand's shaft stops in it; DRAGON3: and the dragon's body
       onPlayerArrowHitBox: (m, t) => dragonSky?.arrow(m, t) || serpentArrowOn(m, t),

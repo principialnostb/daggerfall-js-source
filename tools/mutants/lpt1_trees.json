@@ -760,7 +760,7 @@
   {
     "name": "LPT1-D6-vao-unbound",
     "file": "src/render/renderer.js",
-    "old": "    this._bindVao(f.gpu.vao);",
+    "old": "      this._bindVao(run.vao ?? f.gpu.vao);",
     "new": "    // the trees' vertex array",
     "tests": [
       "test/systems/lpt1_lowpolytrees.test.js"

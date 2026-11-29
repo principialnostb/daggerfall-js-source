@@ -436,3 +436,56 @@ test('AUDIT 68 S21-person-hide-noop: SetActive(false) takes a person the BUILD s
   assert.equal(drawing(), 1, 'and the person comes back once, not twice');
   ctx.destroy();
 });
+
+test('concurrent character builds share an ESM read, retry misses and failures, and keep generations isolated', async () => {
+  const previous = globalThis.indexedDB;
+  const name = 'shared-arm-test.esp';
+  class MeteredBlob extends Blob {
+    reads = 0;
+    async arrayBuffer() {
+      this.reads++;
+      if (this.fail) { this.fail = false; throw Error('read interrupted'); }
+      return super.arrayBuffer();
+    }
+  }
+  const body = new Uint8Array(16);
+  body.set(new TextEncoder().encode('BODY'));
+  const original = new MeteredBlob([body]);
+  const { io, store } = mwStore({ [name]: original });
+  try {
+    await ds.registerMorrowindData();
+    const results = await Promise.all(Array.from({ length: 7 }, () => ds.loadMorrowindArmRecords(name)));
+    assert.ok(results.every(r => r === results[0]));
+    assert.equal(results[0].parts.length, 1);
+    assert.equal(original.reads, 2, 'one fingerprint and one extraction of a small plugin');
+    store.set('another.esp', new Blob([]));
+    await ds.registerMorrowindData();
+    const warm = await Promise.all(Array.from({ length: 7 }, () => ds.loadMorrowindArmRecords(name)));
+    assert.deepEqual(warm[0], results[0]);
+    assert.ok(warm.every(r => r === warm[0]));
+    assert.equal(original.reads, 3, 'cached envelope requires only its fingerprint');
+
+    const absent = 'later-attached.esp';
+    assert.equal(await ds.loadMorrowindArmRecords(absent), null);
+    const retry = new MeteredBlob([body]);
+    retry.fail = true;
+    store.set(absent, retry);
+    await assert.rejects(ds.loadMorrowindArmRecords(absent), /read interrupted/);
+    assert.equal((await ds.loadMorrowindArmRecords(absent)).parts.length, 1);
+
+    const moving = 'replaced-while-loading.esp';
+    store.set(moving, new Blob([body]));
+    await ds.registerMorrowindData();
+    io.slow.set(moving, 50);
+    const stale = ds.loadMorrowindArmRecords(moving);
+    await settle(4);
+    store.set(moving, new Blob([body, body]));
+    await ds.registerMorrowindData();
+    const current = await ds.loadMorrowindArmRecords(moving);
+    assert.equal((await stale).parts.length, 1);
+    assert.equal(current.parts.length, 2);
+    assert.equal(await ds.loadMorrowindArmRecords(moving), current);
+  } finally {
+    if (previous === undefined) delete globalThis.indexedDB; else globalThis.indexedDB = previous;
+  }
+});

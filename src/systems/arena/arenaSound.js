@@ -80,15 +80,16 @@ export function addVoice(
   const faded = fadeIn > 0 || fadeOut > 0,
     fi = Math.max(1, fadeIn * rate),
     fo = Math.max(1, fadeOut * rate);
-  for (let i = 0; i < len; i++) {
-    let j = start + i;
-    if (wrap) j = ((j % out.length) + out.length) % out.length;
-    else if (j < 0 || j >= out.length) continue;
+  const first = wrap ? 0 : Math.max(0, -start);
+  const end = wrap ? len : Math.min(len, out.length - start);
+  let j = wrap ? ((start % out.length) + out.length) % out.length : start + first;
+  for (let i = first; i < end; i++) {
     const p = i * step,
       k = Math.floor(p),
       f = p - k;
     const s = (src[k] ?? 0) * (1 - f) + (src[k + 1] ?? src[k] ?? 0) * f;
     out[j] += s * gain * (env ? env(j / out.length) : 1) * (faded ? Math.min(1, i / fi, (len - i) / fo) : 1);
+    if (++j === out.length && wrap) j = 0;
   }
   return out;
 }
@@ -163,14 +164,15 @@ export function synthBed(voices, { rate = ARENA_SOUND_RATE, srcRate = SND_RATE, 
   const rng = seededRng(seed);
   const n = Math.round(ARENA_SOUND_SECONDS.bed * rate);
   const out = band(n, rate, rng, 180, 900);
-  for (let i = 0; i < n; i++) out[i] *= usable(voices).length ? 0 : 0.06; // HOTFIX 1003f (live: "get rid of the static crowd noise"): with the voices, no noise at all - HOTFIX 1003 (live: "the crowd noise is just pure static"): the murmur under the voices, not over them
+  const vs = usable(voices);
+  const noiseGain = vs.length ? 0 : 0.06;
+  for (let i = 0; i < n; i++) out[i] *= noiseGain; // HOTFIX 1003f (live: "get rid of the static crowd noise"): with the voices, no noise at all - HOTFIX 1003 (live: "the crowd noise is just pure static"): the murmur under the voices, not over them
   // the noise wrapped: the last 50 ms faded into the first, so the loop has no click
   const fade = Math.round(0.05 * rate);
   for (let i = 0; i < fade; i++) {
     const t = i / fade;
     out[i] = out[i] * t + out[n - fade + i] * (1 - t);
   }
-  const vs = usable(voices);
   for (let layer = 0; layer < vs.length * 2; layer++) {
     const v = vs[layer % vs.length];
     addVoice(out, rate, v, srcRate, {
@@ -315,19 +317,50 @@ export const bedGain = (mood, near = 1) =>
  * level (`near` 0 stops it), `stop()` silences it.
  */
 export function createArenaSound(audio) {
-  let made = false,
-    bedLoop = null;
+  const registered = new Set();
+  const clips = { bed: synthBed, cheer: synthCheer, roar: synthRoar, boo: synthBoo, applause: synthApplause };
+  let voices = null, attempted = false, prepared = null, bedLoop = null;
   const flip = { v: false };
+  function recordings() {
+    if (!voices) {
+      const found = PEOPLE_RECORDS.map(i => audio?.samplesOf?.(i)).filter(Boolean);
+      if (found.length) voices = found;
+    }
+    return voices;
+  }
+  function ensureClip(name) {
+    if (registered.has(name)) return true;
+    const key = ARENA_SOUND_KEYS[name];
+    let samples = prepared?.[key];
+    if (!samples) {
+      const source = recordings();
+      if (!source || !audio?.registerSamples) return false;
+      samples = clips[name](source);
+    }
+    if (!audio?.registerSamples?.(key, samples, ARENA_SOUND_RATE)) {
+      prepared ??= {};
+      prepared[key] = samples;
+      return false;
+    }
+    registered.add(name);
+    if (prepared) delete prepared[key];
+    if (registered.size === 5) voices = null;
+    return true;
+  }
   return {
+    prepare(build) {
+      if (attempted || registered.size === 5 || !audio?.samplesOf) return;
+      const source = recordings();
+      if (!source) return;
+      attempted = true;
+      build(source).then(all => {
+        for (const name of registered) delete all[ARENA_SOUND_KEYS[name]];
+        prepared = all;
+        voices = null;
+      }, () => { /* a cue still builds its own samples */ });
+    },
     ensure() {
-      if (made) return true;
-      if (!audio?.samplesOf || !audio?.registerSamples) return false;
-      const voices = PEOPLE_RECORDS.map((i) => audio.samplesOf(i)).filter(Boolean);
-      if (!voices.length) return false; // no archive yet - asked again next frame
-      const all = synthArenaSounds(voices);
-      for (const [k, x] of Object.entries(all)) if (!audio.registerSamples(k, x, ARENA_SOUND_RATE)) return false;
-      made = true;
-      return true;
+      return Object.keys(clips).every(ensureClip);
     },
     cue(list, near = 1) {
       if (!(near > 0) || !list?.length) return;
@@ -338,7 +371,7 @@ export function createArenaSound(audio) {
           case 'roar':
           case 'boo':
           case 'applause':
-            if (this.ensure()) audio.playOneShot(ARENA_SOUND_KEYS[s], vol, 0.94 + Math.random() * 0.12);
+            if (ensureClip(s)) audio.playOneShot(ARENA_SOUND_KEYS[s], vol, 0.94 + Math.random() * 0.12);
             break;
           case 'gasp':
             flip.v = !flip.v;
@@ -372,7 +405,7 @@ export function createArenaSound(audio) {
         this.stop();
         return;
       }
-      if (!this.ensure()) return;
+      if (!ensureClip('bed')) return;
       if (!bedLoop) bedLoop = audio.loop?.(ARENA_SOUND_KEYS.bed, 0) ?? null;
       bedLoop?.setVolume?.(bedGain(mood, near));
     },
@@ -384,7 +417,7 @@ export function createArenaSound(audio) {
       }
     }, // HOTFIX 1003: faded, never cut - a cut bed pops
     get made() {
-      return made;
+      return registered.size === 5;
     },
   };
 }

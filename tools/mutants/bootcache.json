@@ -83,8 +83,8 @@
   {
     "name": "BOOT-CACHE-the-ground-out-of-the-lands-print",
     "file": "src/world/tamriel/tamrielBootCache.js",
-    "old": "  const print = `${ground}|${lattice.x0},${lattice.y0},${lattice.cols},${lattice.rows}`;",
-    "new": "  const print = `|${lattice.x0},${lattice.y0},${lattice.cols},${lattice.rows}`;",
+    "old": "const print = ground + bounds;",
+    "new": "const print = bounds;",
     "tests": [
       "test/world/bootcache.test.js"
     ]
@@ -92,8 +92,8 @@
   {
     "name": "BOOT-CACHE-the-lattice-out-of-the-lands-print",
     "file": "src/world/tamriel/tamrielBootCache.js",
-    "old": "  const print = `${ground}|${lattice.x0},${lattice.y0},${lattice.cols},${lattice.rows}`;",
-    "new": "  const print = `${ground}`;",
+    "old": "const print = ground + bounds;",
+    "new": "const print = ground;",
     "tests": [
       "test/world/bootcache.test.js"
     ]

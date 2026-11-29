@@ -294,18 +294,34 @@ export function createSnowCoverHost({
    *  snowLine, term for term: points on pixel corners, so a pixel lies inside one cell - AUDIT PRECIP HOST-5); `which`
    *  'shown' (the frames'), 'target' or 'build'. A point not read is bare ground. `out` [h10, h50, h90]. */
   function lineAt(x, z, out = [0, 0, 0], which = 'shown') {
-    const fi = x / PIXEL_M / S,
-      fj = (mapHeight - z / PIXEL_M) / S;
-    const i0 = Math.floor(fi),
-      j0 = Math.floor(fj),
-      u = fi - i0,
-      v = fj - j0;
-    const a = lineOf(i0, j0, which),
-      b = lineOf(i0 + 1, j0, which),
-      c = lineOf(i0, j0 + 1, which),
-      d = lineOf(i0 + 1, j0 + 1, which);
+    const fi = x / PIXEL_M / S, fj = (mapHeight - z / PIXEL_M) / S;
+    const i = Math.floor(fi), j = Math.floor(fj);
+    return blendLines(lineOf(i, j, which), lineOf(i + 1, j, which), lineOf(i, j + 1, which),
+      lineOf(i + 1, j + 1, which), fi - i, fj - j, out);
+  }
+  function blendLines(a, b, c, d, u, v, out) {
     for (let k = 0; k < 3; k++) out[k] = (a[k] * (1 - u) + b[k] * u) * (1 - v) + (c[k] * (1 - u) + d[k] * u) * v;
     return out;
+  }
+  // Only the vegetation placer owns a patch, for one synchronous update. Weather or origin changes
+  // between frames therefore never leave it holding the previous window or its snowlines.
+  function grassCoverAt(x, z, altitude, patch) {
+    const fi = x / PIXEL_M / S, fj = (mapHeight - z / PIXEL_M) / S;
+    const i = Math.floor(fi), j = Math.floor(fj);
+    if (patch.i !== i || patch.j !== j) {
+      const a = lineOf(i, j, 'shown'), b = lineOf(i + 1, j, 'shown');
+      const c = lineOf(i, j + 1, 'shown'), d = lineOf(i + 1, j + 1, 'shown');
+      const min10 = Math.min(a[0], b[0], c[0], d[0]), max50 = Math.max(a[1], b[1], c[1], d[1]);
+      const min50 = Math.min(a[1], b[1], c[1], d[1]), max90 = Math.max(a[2], b[2], c[2], d[2]);
+      // Bilinear weights sum to one. Outside these bounds every location in the cell saturates
+      // coverAtHeight. The extra metre leaves floating-point rounding at the thresholds to the exact path.
+      Object.assign(patch, { i, j, a, b, c, d,
+        bare: min10 - 0.25 * Math.max(1, max50 - min10) - 1,
+        white: max90 + 0.25 * Math.max(1, max90 - min50) + 1 });
+    }
+    if (altitude < patch.bare) return 0;
+    if (altitude > patch.white) return 1;
+    return coverAtHeight(blendLines(patch.a, patch.b, patch.c, patch.d, fi - i, fj - j, _l), altitude);
   }
   const _l = [0, 0, 0];
   /** Field metres of a pixel-local point. */
@@ -316,10 +332,12 @@ export function createSnowCoverHost({
   /** The ground's cover as it is DRAWN at pixel (px, py)'s local (lx, lz), `altitude` m above the sea
    *  (render/snowCoverGlsl.js snowCoverAt: its patches with it - AUDIT PRECIP GROUND-3). SNOW-FACE: no slope, so the
    *  stream's heights are never asked (SNOW-BUDGET had read them only under snow: four a blade the grass placed). */
-  const drawnCover = (px, py, lx, lz, altitude) => {
-    const [x, z] = fieldOf(px, py, lx, lz),
-      [ox, oz] = ecoOrigin(px, py);
-    return snowCoverAt(coverAtHeight(lineAt(x, z, _l), altitude), lx, lz, ox, oz);
+  const drawnCover = (px, py, lx, lz, altitude, patch = null) => {
+    const x = px * PIXEL_M + lx, z = (mapHeight - 1 - py) * PIXEL_M + lz;
+    const cover = patch ? grassCoverAt(x, z, altitude, patch) : coverAtHeight(lineAt(x, z, _l), altitude);
+    if (cover === 0 || cover === 1) return cover;
+    const [ox, oz] = ecoOrigin(px, py);
+    return snowCoverAt(cover, lx, lz, ox, oz);
   };
   /** A pixel's buildings' season and a flat's, as the snow at the last step of the grid takes them. */
   const seasonFor = (px, py, altitude) => {
@@ -591,9 +609,9 @@ export function createSnowCoverHost({
      *  `y` - its own, the placer's (AUDIT PRECIP HOST-9) - the ground as drawn there (its cover and its patches) reaching
      *  the blade's own draw (flatDraw): a meadow thins into the snow the ground shows. False off the lane. (AUDIT FB1021
      *  L1-8: its scene x and z went with the slope, which alone read them.) */
-    buries(p, lx, lz, y) {
+    buries(p, lx, lz, y, patch = null) {
       if (!lane()) return false;
-      const c = drawnCover(p.px, p.py, lx, lz, y - stateOf().compensation[1] - SEA_LEVEL_M);
+      const c = drawnCover(p.px, p.py, lx, lz, y - stateOf().compensation[1] - SEA_LEVEL_M, patch);
       return c > 0 && c >= flatDraw(p.px, p.py, lx, lz);
     },
     /** WHETHER SNOW LIES under the player at scene point `pos` - the ground as drawn there past a half: on the lane the

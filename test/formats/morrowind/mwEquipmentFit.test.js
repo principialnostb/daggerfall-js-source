@@ -1,8 +1,8 @@
-import { fitGarmentToSurfaces, garmentFitSurfaces } from '../../../src/formats/morrowind/mwSkinTransfer.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { bodyFrameFromBounds, deformPlayerBodyGeometry } from '../../../src/characters/bodyShape.js';
-import { configureEquipmentFit, fitMorphedEquipment } from '../../../src/formats/morrowind/mwEquipmentFit.js';
+import { garmentFitSurfaces, fitGarmentToSurfaces } from '../../../src/formats/morrowind/mwSkinTransfer.js';
+import { configureEquipmentFit, fitMorphedEquipment, poseEquipmentMorph } from '../../../src/formats/morrowind/mwEquipmentFit.js';
 
 test('trouser clearance follows the morphed pose of a covered thigh', () => {
   const source = {
@@ -138,4 +138,81 @@ test('cached garment neighbourhoods follow moving triangles, poses and topology 
   }
   body.positions.fill(0);
   compare({ clearance: 0.25 });
+});
+
+test('a clearance search retries its full radius after a pose moves away from the previous hit', () => {
+  const body = {
+    positions: Float32Array.of(-2, -2, 0, 2, -2, 0, 0, 2, 0),
+    indices: Uint16Array.of(0, 1, 2),
+  };
+  const garment = { positions: Float32Array.of(0, 0, 0) };
+  const pose = (batch, out) => out.set(batch.positions);
+  const history = new WeakMap();
+  const options = { conform: true, clearance: 0.25, maxDistance: 4 };
+  for (const z of [0, 2, 4, 1]) {
+    garment.positions[2] = z;
+    const surfaces = garmentFitSurfaces([body], pose, history);
+    const actual = fitGarmentToSurfaces(garment, surfaces, options);
+    const expected = fitGarmentToSurfaces(garment, garmentFitSurfaces([body], pose), options);
+    assert.equal(actual === garment, z === 4);
+    assert.deepEqual(actual.positions, expected.positions);
+    assert.deepEqual(actual.clearanceFit, expected.clearanceFit);
+  }
+});
+
+test('head scale keeps mirrored normals and smooth lighting across body sections in the posed frame', () => {
+  const section = (xyz, mirrored = false) => ({
+    slot: 'betterBodies', positions: Float32Array.from(xyz), indices: Uint16Array.of(0, 1, 2),
+    normals: new Float32Array(9).fill(-3), mirrored,
+  });
+  const xy = section([0, 0, 1, 1, 0, 1, 0, 1, 1]);
+  const xz = section([0, 0, 1, 1, 0, 1, 0, 0, 2], true);
+  const positions = [xy.positions.slice(), xz.positions.slice()];
+  poseEquipmentMorph([xy, xz], { headScale: 0.6 }, {});
+  assert.deepEqual(xy.positions, positions[0]);
+  assert.deepEqual(xz.positions, positions[1]);
+  const seam = [0, Math.SQRT1_2, Math.SQRT1_2];
+  assert.deepEqual(xy.normals, Float32Array.from([...seam, ...seam, 0, 0, 1]));
+  assert.deepEqual(xz.normals, Float32Array.from([...seam, ...seam, 0, 1, 0]));
+});
+
+test('head-only poses establish sidedness for an unlabelled mod limb before a later body morph', () => {
+  const part = () => ({
+    slot: 'betterBodies', positions: Float32Array.of(2, 0, 2, 2, 1, 2, 3, 0, 3),
+    batch: { skin: { bones: [{ name: 'Bip01 UpperArm', weights: [1, 1, 1], indices: [0, 1, 2] }] } },
+  });
+  const head = part(), full = part();
+  poseEquipmentMorph([head], { headScale: 0.5 }, {});
+  poseEquipmentMorph([full], { shoulderWidth: 0.5 }, {});
+  const nextPose = Float32Array.of(-2, 0, 2, -2, 1, 2, -3, 0, 3);
+  head.positions.set(nextPose);
+  full.positions.set(nextPose);
+  poseEquipmentMorph([head], { shoulderWidth: 0.5 }, {});
+  poseEquipmentMorph([full], { shoulderWidth: 0.5 }, {});
+  assert.deepEqual(head.positions, full.positions);
+});
+
+test('zero and head-only poses preserve the next mixed morph on a body with a weighted tail', () => {
+  const xyz = [0.45, 0.3, 0.60, 0.35, 0.28, 0.64, 0.4, 0.35, 0.62, 0.55, -0.4, 0.84, -1, -1, 0, 1, 1, 1];
+  // The full region and normal pass on these triangles, including an anchored tail corner.
+  const positions = Float32Array.from([0.45, 0.3, 0.60, 0.354132652, 0.279391021, 0.64,
+    0.412222356, 0.349289626, 0.62, 0.545877576, -0.399980575, 0.840101242, -1, -1, 0, 1, 1, 1]);
+  const normals = Float32Array.from([-0.396526575, 0.0675761104, -0.915532708, -0.0556324460, 0.317125946, 0.946750343,
+    -0.0556324460, 0.317125946, 0.946750343, -0.00725058652, 0.280647069, 0.959783673, 0, 0, 0, 0, 0, 0]);
+  const morph = { hipWidth: 0.45, buttockProjection: -0.65, breastSize: 0.55, waistDepth: -0.32 };
+  for (const initial of [{}, { headScale: 0.6 }]) {
+    const piece = {
+      slot: 'betterBodies', positions: Float32Array.from(xyz), normals: new Float32Array(xyz.length),
+      indices: Uint16Array.of(0, 1, 2, 1, 3, 2),
+      batch: { skin: { bones: [
+        { name: 'Bip01 Tail1', indices: [0], weights: [1] },
+        { name: 'Bip01 Spine', indices: [1, 2, 3], weights: [1, 1, 1] },
+      ] } },
+    };
+    poseEquipmentMorph([piece], initial, {});
+    assert.deepEqual(piece.positions, Float32Array.from(xyz));
+    poseEquipmentMorph([piece], morph, {});
+    assert.deepEqual(piece.positions, positions);
+    assert.deepEqual(piece.normals, normals);
+  }
 });

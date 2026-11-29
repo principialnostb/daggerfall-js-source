@@ -147,6 +147,7 @@ const count = (v) => (Number.isFinite(v) ? v | 0 : 0);
 export function npcShown(a) {
   return {
     x: finite(a.feet[0]), y: finite(a.feet[1]), z: finite(a.feet[2]),
+    ...(a.passivePopulation ? { passivePopulation: true } : {}),
     yaw: finite(a.yaw), pitch: 0,
     // The native aquatic movement cycle is filed under walkforward, even when it is a swim.
     mv: a.moving ? (a.running && !a.look?.swims ? 2 : 1) : 0,

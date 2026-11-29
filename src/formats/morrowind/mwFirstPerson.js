@@ -1,3 +1,5 @@
+import { MW_UNITS_PER_METER, placeAtBone, placeNormalsAtBone } from './mwBonePlacement.js';
+export { MW_UNITS_PER_METER, placeAtBone, placeNormalsAtBone };
 import { enhancedAxeRecord } from '../../characters/ownModels/enhancedBattleaxe.js';
 import { bindElbowSkin } from '../../characters/bodyMotion/elbowSkin.js';
 import { configureEquipmentFit, poseEquipmentMorph } from './mwEquipmentFit.js';
@@ -23,6 +25,9 @@ import { getBodyMorphs } from '../../characters/bodyMorphs.js';
 // Every parse below cites the rule it implements. Where a routine is a
 // HEURISTIC rather than a parse, it says so in its own name and its own
 // output - the one thing this module must never do is sound certain.
+
+import { foldPieceBounds, hangAffine } from './mwPoseBounds.js';
+export { foldPieceBounds, hangAffine, distinctReachTimes, clipUnionBoundsSliced } from './mwPoseBounds.js';
 
 /** Rule: Part V - the Morrowind BSA directory is ONE contiguous block.
  *  12-byte header of 3 uint32 LE (id must be 0x100, dirsize, filenum);
@@ -73,19 +78,6 @@ export function parseBsaIndex(bytes) {
   return { fileCount: filenum, dirSize: dirsize, dataStart, files };
 }
 
-/** Windows-1252 is the ENGLISH release's default, not a property of the
- *  format - engine.cpp:373 seeds it and :1106 can change it, because
- *  localised releases ship other code pages (Part V). This decoder is
- *  therefore named for what it assumes. The five bytes Windows-1252 maps
- *  differently from Latin-1 in the 0x80-0x9F range are the ones a bone
- *  name would never use, so Latin-1 is the honest cheap approximation and
- *  is labelled as such rather than called a decode. */
-export function latin1(bytes) {
-  let s = '';
-  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
-  return s;
-}
-
 /** Rule: Part V - the NIF header is a PREFIX test on ONE '\n'-terminated
  *  line, then a raw uint32 BCD version. (niffile.cpp:539-562) */
 export const NIF_MAGICS = Object.freeze(['NetImmerse File Format', 'Gamebryo File Format']);
@@ -122,46 +114,6 @@ export const FP_SKELETONS = Object.freeze([
   { path: 'meshes/base_anim.1st.nif', who: 'THE NAME THE REVERTED RIG HARDCODED' },
 ]);
 
-/** Rule: TES3 records are name[4] + uint32 size + 8 bytes of header/flags,
- *  then `size` bytes of subrecords, each name[4] + uint32 size + data.
- *  Unlike NIF every record carries its size, so an unknown type is
- *  skippable by design - which is why this walk cannot desynchronise. */
-export function walkEsm(bytes, { limit = Infinity } = {}) {
-  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const out = [];
-  let p = 0;
-  while (p + 16 <= bytes.length && out.length < limit) {
-    const type = latin1(bytes.subarray(p, p + 4));
-    const size = dv.getUint32(p + 4, true);
-    const body = p + 16;
-    if (body + size > bytes.length) break;   // truncated tail, not a throw
-    out.push({ type, start: body, size });
-    p = body + size;
-  }
-  return out;
-}
-
-export function subrecords(bytes, rec) {
-  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const out = [];
-  let p = rec.start;
-  const end = rec.start + rec.size;
-  while (p + 8 <= end) {
-    const name = latin1(bytes.subarray(p, p + 4));
-    const len = dv.getUint32(p + 4, true);
-    if (p + 8 + len > end) break;
-    out.push({ name, start: p + 8, len });
-    p = p + 8 + len;
-  }
-  return out;
-}
-
-const zstr = (bytes, s, n) => {
-  let e = s;
-  while (e < s + n && bytes[e] !== 0) e++;
-  return latin1(bytes.subarray(s, e));
-};
-
 /** Morrowind's body-part slots, by BYDT index
  *  (components/esm3/loadbody.hpp MeshPart). ONE HOME: the ESM reader owns
  *  this table. The inspector carried its own copy while the format layer
@@ -170,12 +122,13 @@ const zstr = (bytes, s, n) => {
  *  catch - and it caught it. Re-exported so this module's own API is
  *  unchanged for its page and its pins. */
 export { MW_BODY_PARTS, isFirstPersonId } from './mwEsmFile.js';
-import { MW_BODY_PARTS, isFirstPersonId } from './mwEsmFile.js';
+import { latin1, MW_WEAPON_TYPE } from './mwArmRecords.js';
+export * from './mwArmRecords.js';
 import FACE_TABLE from '../mwFaceTable.json' with { type: 'json' };
-import { GRAPH_ROOT, ACCUM_ROOT_NAMES, blendPoseMaps } from './mwSkin.js';
-import { editPose, fitPieces } from './mwPoseLab.js';   // The Animation Lab's seam, off in the game
-import { CUFF_FIT, fitCuffsToHand, handStart, trimToCuff, wristFrame } from './mwCuffFit.js';   // The worn cuff sat on the donor hand
-import { transferSkin, sourceSkin, fitLift, liftBatch, fitGarmentClearance, equipmentBoneSide } from './mwSkinTransfer.js';   // A worn model skinned from the body under it; MW-BRIG3: and fitted onto it
+import { GRAPH_ROOT, ACCUM_ROOT_NAMES, blendPoseMaps, poseSkeleton } from './mwSkin.js';
+import { editPose, fitPieces } from './mwPoseLab.js';   // POSE-LAB: the Animation Lab's seam, off in the game
+import { CUFF_FIT, fitCuffsToHand, handStart, trimToCuff, wristFrame } from './mwCuffFit.js';   // CUFF-FIT: the worn cuff sat on the donor hand
+import { transferSkin, sourceSkin, fitLift, liftBatch, fitGarmentClearance, equipmentBoneSide } from './mwSkinTransfer.js';   // MW-BRIG2: a worn model skinned from the body under it; MW-BRIG3: and fitted onto it
 import { rebuildNormals } from './mwCloakPhysics.js';
 import { getTextKeyTime, animVelocity, collectTextKeys, normalizeTextKeys, clipGroups, resetClip, parseAnimGroups, extractTracks } from './mwAnim.js';
 import { mat33Mul } from './mwNifMesh.js';   // AUDIT 68 S11-affine-dup: the one row-major 3x3 product
@@ -184,108 +137,14 @@ import { applyClimbRig } from '../../combat/climbRig.js';   // The climb's pose 
 import { garmentSideBatch, visibleBodyLegBatch } from './mwGarmentMaterials.js';
 import { applyMirrorRig, limbSkeleton, offWeaponBoneAddon, WEAPON_BONE_LEFT_SOURCE, mirrorBindSources } from '../../combat/twoHands/mirrorRig.js';   // The second hand - an arm, or the body, in the mirror; the left hand's weapon bone   // MIRROR-BIND: the skins it is mirrored by
 import { normalizeVfsPath } from './mwTexture.js';
-import { OWN_HEADS, ownFacePools } from '../../characters/ownModels/ownHeadModels.js';   // The port's own heads and hairs - a race's pools where it has them
+import { pageParam } from '../../systems/pageQuery.js';
+import { OWN_HEADS, ownFacePools } from '../../characters/ownModels/ownHeadModels.js';   // MW-HEADS1: the port's own heads and hairs - a race's pools where it has them
 
 /** The four parts allowed to fall back to a third-person mesh when the
  *  first-person record is missing (rule 3 / npcanimation.cpp:1217-1253).
  *  NOT the list of what gets shown - the reverted arc inverted exactly
  *  this and so rendered nothing else. */
 export const ARM_PARTS = Object.freeze(['hand', 'wrist', 'forearm', 'upperarm']);
-
-// Every record reader below is ONE record off the walk, so the
-// per-kind extractors and extractArmRecords (one pass, every kind)
-// cannot disagree - they call the same function on the same bytes.
-function readBodyPart(bytes, rec) {
-  const e = { id: '', model: '', race: '', part: -1, female: false, playable: true, skin: false, vampire: false };
-  for (const sub of subrecords(bytes, rec)) {
-    if (sub.name === 'NAME') e.id = zstr(bytes, sub.start, sub.len);
-    else if (sub.name === 'MODL') e.model = zstr(bytes, sub.start, sub.len).replace(/\\/g, '/').toLowerCase();
-    else if (sub.name === 'FNAM') e.race = zstr(bytes, sub.start, sub.len).toLowerCase();
-    else if (sub.name === 'BYDT' && sub.len >= 4) {
-      e.part = bytes[sub.start];
-      e.vampire = bytes[sub.start + 1] !== 0;   // BYDT's second byte, the vampire flag (getVampireHead reads it)
-      const flags = bytes[sub.start + 2];
-      e.female = (flags & 1) !== 0;            // BPF_Female = 1
-      e.playable = (flags & 2) === 0;          // BPF_NotPlayable = 2
-      e.skin = bytes[sub.start + 3] === 0;     // MT_Skin = 0
-      e.bodyKind = bytes[sub.start + 3];       // The raw MeshType - getShieldMesh gates on MT_Armor (2)
-    }
-  }
-  e.slot = MW_BODY_PARTS[e.part] ?? `#${e.part}`;
-  e.firstPerson = isFirstPersonId(e.id);
-  return e;
-}
-
-export function bodyParts(bytes) {
-  const out = [];
-  for (const rec of walkEsm(bytes)) {
-    if (rec.type === 'BODY') out.push(readBodyPart(bytes, rec));
-  }
-  return out;
-}
-
-/** The RACE records the build needs - the beast flag decides
- *  the skeleton column (getActorSkeleton) and the height/weight pairs
- *  scale the rig (npc.cpp's race scaling). RADT is 140 bytes
- *  (loadrace.hpp:50-70): 7 skill pairs (56) + 8x2 attributes (64), then
- *  maleHeight/femaleHeight/maleWeight/femaleWeight floats at 120..135
- *  and the flags int32 at 136 (Playable 0x1, Beast 0x2). */
-function readRace(bytes, rec) {
-  const e = { id: '', beast: false, playable: false, height: [1, 1], weight: [1, 1], radt: false };
-  for (const sub of subrecords(bytes, rec)) {
-    if (sub.name === 'NAME') e.id = zstr(bytes, sub.start, sub.len).toLowerCase();
-    else if (sub.name === 'RADT' && sub.len >= 140) {
-      e.radt = true;
-      const dv = new DataView(bytes.buffer, bytes.byteOffset + sub.start, 140);
-      e.height = [dv.getFloat32(120, true), dv.getFloat32(124, true)];
-      e.weight = [dv.getFloat32(128, true), dv.getFloat32(132, true)];
-      const flags = dv.getInt32(136, true);
-      e.playable = (flags & 1) !== 0;
-      e.beast = (flags & 2) !== 0;
-    }
-  }
-  return e.id ? e : null;
-}
-
-export function raceRecords(bytes) {
-  const out = new Map();
-  for (const rec of walkEsm(bytes)) {
-    if (rec.type !== 'RACE') continue;
-    const e = readRace(bytes, rec);
-    if (e) out.set(e.id, e);
-  }
-  return out;
-}
-
-/**
- * THE WEAPON RECORDS.
- *
- * ESM::Weapon::Type, read off components/esm3/loadweap.hpp - explicit
- * values, every one of them, including the four NEGATIVE pseudo-types
- * that are not items at all. The reverted arc had FOUR weapon classes
- * where the reference has fourteen, so every one-hander was forced onto
- * one group; the whole table is here so that cannot recur by omission.
- */
-export const MW_WEAPON_TYPE = Object.freeze({
-  PickProbe: -4,
-  HandToHand: -3,
-  Spell: -2,
-  None: -1,
-  ShortBladeOneHand: 0,
-  LongBladeOneHand: 1,
-  LongBladeTwoHand: 2,
-  BluntOneHand: 3,
-  BluntTwoClose: 4,
-  BluntTwoWide: 5,
-  SpearTwoWide: 6,
-  AxeOneHand: 7,
-  AxeTwoHand: 8,
-  MarksmanBow: 9,
-  MarksmanCrossbow: 10,
-  MarksmanThrown: 11,
-  Arrow: 12,
-  Bolt: 13,
-});
 
 /** RULE 8's attach-bone column, and RULE 17 is why it is a table rather
  *  than a constant: for PRT_Weapon the generic "Weapon Bone" from the
@@ -890,196 +749,6 @@ export const DEFAULT_WEAPON_BONE = 'Weapon Bone';
  *  the part table's own entry, exactly as the reference's comment says. */
 export const weaponAttachBone = (type) => WEAPON_ATTACH_BONE[type] ?? DEFAULT_WEAPON_BONE;
 
-/**
- * The WEAP records in a player's .esm.
- *
- * WPDT is a 32-byte struct and its layout is CITED, not guessed
- * (components/esm3/loadweap.hpp:64-74): float mWeight; int32 mValue; int16
- * mType; uint16 mHealth; float mSpeed, mReach; uint16 mEnchant; uchar
- * mChop[2], mSlash[2], mThrust[2]; int32 mFlags. Only the offset of
- * mType matters here - byte EIGHT (MW-D22) - and a short record is REFUSED rather
- * than read past, because a wrong offset silently yields a plausible
- * weapon type and this arc has already died of plausible.
- */
-function readWeapon(bytes, rec) {
-  const e = { id: '', model: '', name: '', type: MW_WEAPON_TYPE.None, enchanted: false, speed: 1 };
-  for (const sub of subrecords(bytes, rec)) {
-    if (sub.name === 'NAME') e.id = zstr(bytes, sub.start, sub.len).toLowerCase();
-    else if (sub.name === 'MODL') e.model = zstr(bytes, sub.start, sub.len).replace(/\\/g, '/').toLowerCase();
-    else if (sub.name === 'FNAM') e.name = zstr(bytes, sub.start, sub.len);
-    else if (sub.name === 'ENAM') e.enchanted = true;
-    else if (sub.name === 'WPDT') {
-      if (sub.len < 32) continue;   // refused, not read past
-      // mType is at byte EIGHT. loadweap.hpp's WPDTstruct is
-      // float mWeight (0-3), int32 mValue (4-7), int16 mType (8-9),
-      // uint16 mHealth (10-11), ... - 32 bytes. MW-D9 recorded "byte
-      // 10" (4+4 does not make 10), the reader read 10, and the
-      // fixture writer was authored FROM THE SAME GUESS - so every
-      // pin passed while retail play read mHealth as the type:
-      // a shortsword (type 0) found no record with health 0 and drew
-      // EMPTY HANDS, and a staff (type 5) drew whatever record's
-      // health is 5. Mac's play was the first retail check this
-      // number ever got, which is the whole TEST-THE-SHAPE lesson
-      // wearing bytes.
-      const dv = new DataView(bytes.buffer, bytes.byteOffset + sub.start, 32);
-      e.type = dv.getInt16(8, true);
-      // mSpeed at byte 12 (loadweap.hpp:70, after mHealth's
-      // uint16 at 10-11). It is the ONLY record field that changes an
-      // attack's played speed: character.cpp:1326 reads it for the
-      // drawn weapon and :1718/:1786/:1811 pass it as the speedmult of
-      // exactly the three attack sections - equip and unequip play at
-      // 1.0f (:1408, :1465).
-      e.speed = dv.getFloat32(12, true);
-    }
-  }
-  return e.id && e.model ? e : null;
-}
-
-/** A CREA record's FLAG bits (OpenMW components/esm3/loadcrea.hpp `enum Flags`, at openmw-0.48.0; the
- *  reader keeps the low byte, `mFlags = flags & 0xFF` - loadcrea.cpp). */
-export const CREA_FLAG = Object.freeze({ Bipedal: 0x01, Respawn: 0x02, Weapon: 0x04, Base: 0x08, Swims: 0x10, Flies: 0x20, Walks: 0x40, Essential: 0x80 });
-
-/** The CREA records - what a creature's body is built from: its id, its model (MODL, the path as the WEAP
- *  reader keeps one), its name, its flags (FLAG's low byte) and its scale (XSCL, 1 when absent - loadcrea.cpp). */
-function readCreature(bytes, rec) {
-  const e = { id: '', model: '', name: '', flags: 0, scale: 1 };
-  for (const sub of subrecords(bytes, rec)) {
-    if (sub.name === 'NAME') e.id = zstr(bytes, sub.start, sub.len).toLowerCase();
-    else if (sub.name === 'MODL') e.model = zstr(bytes, sub.start, sub.len).replace(/\\/g, '/').toLowerCase();
-    else if (sub.name === 'FNAM') e.name = zstr(bytes, sub.start, sub.len);
-    else if (sub.name === 'FLAG' && sub.len >= 4) e.flags = new DataView(bytes.buffer, bytes.byteOffset + sub.start, 4).getInt32(0, true) & 0xff;
-    else if (sub.name === 'XSCL' && sub.len >= 4) e.scale = new DataView(bytes.buffer, bytes.byteOffset + sub.start, 4).getFloat32(0, true);
-  }
-  return e.id && e.model ? e : null;
-}
-
-/** MWNPC9: the CREA records, one walk (extractArmRecords' `creatures`, by the same reader). */
-export function creatureRecords(bytes) {
-  const out = [];
-  for (const rec of walkEsm(bytes)) {
-    if (rec.type !== 'CREA') continue;
-    const e = readCreature(bytes, rec);
-    if (e) out.push(e);
-  }
-  return out;
-}
-
-export function weaponRecords(bytes) {
-  const out = [];
-  for (const rec of walkEsm(bytes)) {
-    if (rec.type !== 'WEAP') continue;
-    const e = readWeapon(bytes, rec);
-    if (e) out.push(e);
-  }
-  return out;
-}
-
-/** MW-D51: THE CARRIABLE LIGHTS - Morrowind's torch is a LIGH record
- *  with a mesh, carried in the left hand at the Shield Bone (the same
- *  slot a shield takes: PRT_Shield / Slot_CarriedLeft) and animated by
- *  the "torch" group on the LEFT ARM's blend mask. LHDT is 24 bytes
- *  (loadligh.hpp): float mWeight (0), int mValue (4), int mTime (8),
- *  int mRadius (12), uint32 mColor (16), int mFlags (20) - and the
- *  flags are Dynamic 0x1, CARRY 0x2, Negative 0x4, Flicker 0x8, Fire
- *  0x10, OffDefault 0x20, FlickerSlow 0x40, Pulse 0x80, PulseSlow
- *  0x100. Only a light the player can CARRY is a candidate for the
- *  hand; a wall sconce is a LIGH record too. */
-export const MW_LIGHT_CARRY = 0x2;
-export const MW_LIGHT_FIRE = 0x10;
-function readLight(bytes, rec) {
-  const e = { id: '', model: '', name: '', carry: false, fire: false, flags: 0 };
-  for (const sub of subrecords(bytes, rec)) {
-    if (sub.name === 'NAME') e.id = zstr(bytes, sub.start, sub.len).toLowerCase();
-    else if (sub.name === 'MODL') e.model = zstr(bytes, sub.start, sub.len).replace(/\\/g, '/').toLowerCase();
-    else if (sub.name === 'FNAM') e.name = zstr(bytes, sub.start, sub.len);
-    else if (sub.name === 'LHDT') {
-      if (sub.len < 24) continue;   // refused, not read past
-      const dv = new DataView(bytes.buffer, bytes.byteOffset + sub.start, 24);
-      e.flags = dv.getInt32(20, true);
-      e.carry = (e.flags & MW_LIGHT_CARRY) !== 0;
-      e.fire = (e.flags & MW_LIGHT_FIRE) !== 0;
-    }
-  }
-  return e.id && e.model ? e : null;
-}
-
-/**
- * MW-SPELLFX1: A MAGIC EFFECT (MGEF - components/esm3/loadmgef.cpp MagicEffect::load): INDX the effect's index; MEDT its
- * 36 bytes - school, base cost, flags, red, green, blue, size, speed, size cap; then, in any order, the icon and the
- * particle texture, four sounds, the four visuals by id (CVFX casting, BVFX bolt, HVFX hit, AVFX area) and the
- * description. The effects layer reads the colour, the speed, the flags' NegativeLight, the particle texture and the
- * visuals (formats/morrowind/mwSpellFx.js); nothing else is kept. The legacy format's own rule on the flags (only the three
- * modifiable bits are the file's) stands: the hard-coded rest is not read here, so it is not stored.
- */
-function readMagicEffect(bytes, rec) {
-  const e = { index: -1, school: 0, flags: 0, color: [255, 255, 255], speed: 1, particle: '', casting: '', bolt: '', hit: '', area: '' };
-  for (const sub of subrecords(bytes, rec)) {
-    const dv = () => new DataView(bytes.buffer, bytes.byteOffset + sub.start, sub.len);
-    if (sub.name === 'INDX' && sub.len >= 4) e.index = dv().getInt32(0, true);
-    else if (sub.name === 'MEDT') {
-      if (sub.len < 36) continue;   // refused, not read past
-      const d = dv();
-      e.school = d.getInt32(0, true);
-      e.flags = d.getInt32(8, true) & (0x200 | 0x400 | 0x800);   // AllowSpellmaking | AllowEnchanting | NegativeLight
-      e.color = [d.getInt32(12, true), d.getInt32(16, true), d.getInt32(20, true)];
-      e.speed = d.getFloat32(28, true);
-    } else if (sub.name === 'PTEX') e.particle = zstr(bytes, sub.start, sub.len);
-    else if (sub.name === 'CVFX') e.casting = zstr(bytes, sub.start, sub.len).toLowerCase();
-    else if (sub.name === 'BVFX') e.bolt = zstr(bytes, sub.start, sub.len).toLowerCase();
-    else if (sub.name === 'HVFX') e.hit = zstr(bytes, sub.start, sub.len).toLowerCase();
-    else if (sub.name === 'AVFX') e.area = zstr(bytes, sub.start, sub.len).toLowerCase();
-  }
-  return e.index >= 0 && e.index < 256 ? e : null;
-}
-
-export function magicEffectRecords(bytes) {
-  const out = [];
-  for (const rec of walkEsm(bytes)) {
-    if (rec.type !== 'MGEF') continue;
-    const e = readMagicEffect(bytes, rec);
-    if (e) out.push(e);
-  }
-  return out;
-}
-
-/** MW-SPELLFX1: a STAT's id and mesh - kept for the statics an effect is drawn with: every id that begins VFX_ (each
- *  visual the masters' MGEFs name, OpenMW's VFX_Default* and VFX_Hands among them) and any other id an MGEF in the
- *  SAME file names. A mod's MGEF naming a non-VFX_ static of another file is not found - recorded. */
-function readStatic(bytes, rec) {
-  const e = { id: '', model: '' };
-  for (const sub of subrecords(bytes, rec)) {
-    if (sub.name === 'NAME') e.id = zstr(bytes, sub.start, sub.len).toLowerCase();
-    else if (sub.name === 'MODL') e.model = zstr(bytes, sub.start, sub.len).replace(/\\/g, '/').toLowerCase();
-  }
-  return e.id && e.model ? e : null;
-}
-export const VFX_STATIC_PREFIX = 'vfx_';
-/** The statics kept, out of a file's STATs (`byId`, last record of an id wins) and the ids its MGEFs name. */
-function vfxStatics(byId, effects) {
-  const named = new Set(effects.flatMap((m) => [m.casting, m.bolt, m.hit, m.area]).filter(Boolean));
-  return [...byId.values()].filter((e) => e.id.startsWith(VFX_STATIC_PREFIX) || named.has(e.id));
-}
-
-export function vfxStaticRecords(bytes) {
-  const byId = new Map();
-  const effects = [];
-  for (const rec of walkEsm(bytes)) {
-    if (rec.type === 'STAT') { const e = readStatic(bytes, rec); if (e) byId.set(e.id, e); }
-    else if (rec.type === 'MGEF') { const m = readMagicEffect(bytes, rec); if (m) effects.push(m); }
-  }
-  return vfxStatics(byId, effects);
-}
-
-export function lightRecords(bytes) {
-  const out = [];
-  for (const rec of walkEsm(bytes)) {
-    if (rec.type !== 'LIGH') continue;
-    const e = readLight(bytes, rec);
-    if (e) out.push(e);
-  }
-  return out;
-}
-
 /** MW-D51: WHICH TORCH. Daggerfall's Torch (TEMPLATES.Torch, 247) is
  *  one item; Morrowind's are many LIGH records. The reference holds
  *  whatever record the inventory's Slot_CarriedLeft carries - here the
@@ -1161,221 +830,6 @@ export function overlayTracks(base, overlay, bones) {
 export function overlaySampler(sampleTrack, clock) {
   const at = typeof clock === 'function' ? clock : () => clock;
   return (track, time) => (track && track.__overlay ? sampleTrack(track.__overlay, at()) : sampleTrack(track, time));
-}
-
-/** MW-D29: THE WORN HALF, loadarmo.hpp's PartReferenceList - ONE
- *  structure on ARMO and CLOT, so one reader (AUDIT 68
- *  S11-armo-clot-parts-dup). An ARMO/CLOT MODL is the GROUND mesh - the
- *  thing a dropped cuirass looks like - and the worn shape is a list of
- *  PART REFERENCES: INDX (one byte, the sided PartReferenceType enum)
- *  opens a reference, then BNAM names the male BODY record and CNAM the
- *  female one, either optional. Reading MODL as the worn mesh would
- *  dress the player in ground clutter, which is this format's byte-eight
- *  trap. Any other subrecord is not this reader's. */
-function readPartRef(bytes, sub, e, kind) {
-  if (sub.name === 'INDX') {
-    if (sub.len !== 1) throw new Error(`${kind} ${e.id}: INDX is ${sub.len} bytes`);
-    e.parts.push({ part: bytes[sub.start], male: null, female: null });
-  } else if (sub.name === 'BNAM' && e.parts.length) {
-    e.parts[e.parts.length - 1].male = zstr(bytes, sub.start, sub.len).toLowerCase();
-  } else if (sub.name === 'CNAM' && e.parts.length) {
-    e.parts[e.parts.length - 1].female = zstr(bytes, sub.start, sub.len).toLowerCase();
-  }
-}
-
-/** MW-D30: the CLOT records - the ARMO reader's twin, plus CTDT's
- *  TYPE, which the composer needs twice over: DF garments resolve to
- *  MW clothing BY TYPE (a shirt is any CLOT of type 2, id-sorted),
- *  and the robe/skirt types trigger the reference's slot RESERVES.
- *  CTDT is 12 bytes - u32 type, f32 weight, u16 value, u16 enchant
- *  points (loadclot.hpp) - refused at any other size. The part
- *  references are the same INDX/BNAM/CNAM list armor carries, and
- *  MODL is the ground mesh here too. */
-function readClothing(bytes, rec) {
-  const e = { id: '', model: '', name: '', type: -1, enchanted: false, parts: [] };
-  for (const sub of subrecords(bytes, rec)) {
-    if (sub.name === 'NAME') e.id = zstr(bytes, sub.start, sub.len).toLowerCase();
-    else if (sub.name === 'MODL') e.model = zstr(bytes, sub.start, sub.len).replace(/\\/g, '/').toLowerCase();
-    else if (sub.name === 'FNAM') e.name = zstr(bytes, sub.start, sub.len);
-    else if (sub.name === 'ENAM') e.enchanted = true;
-    else if (sub.name === 'CTDT') {
-      if (sub.len !== 12) throw new Error(`CLOT ${e.id}: CTDT is ${sub.len} bytes`);
-      e.type = new DataView(bytes.buffer, bytes.byteOffset + sub.start, 4).getUint32(0, true);
-    } else readPartRef(bytes, sub, e, 'CLOT');
-  }
-  // WEREWOLF1 (AUDIT C2): A GARMENT WORN BY ITS PARTS NEEDS NO GROUND MESH. Clothing::load requires NAME and CTDT and
-  // reads MODL as optional (components/esm3/loadclot.cpp), and "werewolfrobe" is a technical item - never shown, never
-  // dropped - so a record with part references and no MODL is kept; dropped, the whole wolf was refused on data that
-  // carries it. The Daggerfall garment pool still asks for a model (mwItemMap mwClothingRecord).
-  return e.id && (e.model || e.parts.length) ? e : null;
-}
-
-export function clothingRecords(bytes) {
-  const out = [];
-  for (const rec of walkEsm(bytes)) {
-    if (rec.type !== 'CLOT') continue;
-    const e = readClothing(bytes, rec);
-    if (e) out.push(e);
-  }
-  return out;
-}
-
-/** AUDIT MW-A F1: IS THIS RACE A BEAST? Read from the RACE record's
- *  own RADT flags (bit 2), the WEAP way - a targeted walk, lenient of
- *  fixtures, because the one consumer is a boolean and parseEsm's
- *  full door throws on headerless test bytes. Later masters override
- *  earlier ones, so the caller feeds esms IN ORDER and the last RACE
- *  with this id wins - the load order, not a preference.
- *
- *  THE DEFECT THIS CLOSES: fpSkeletonPath/tpSkeletonPath switch on
- *  `beast`, playerBodyRows hides the tail row on `!beast` - and no
- *  production caller ever SET it. An Argonian or Khajiit player built
- *  on the human skeleton (base_anim, not base_animkna) with the tail
- *  slot silently skipped, and nothing on screen said so. The flag was
- *  in the player's own data the whole time. */
-export function raceBeastFlag(bytes, raceId) {
-  // ONE HOME: the full RACE reader below answers; this stays as the
-  // narrow question its callers ask. null = this esm does not know.
-  const rec = raceRecords(bytes).get(String(raceId || '').toLowerCase());
-  return rec && rec.radt ? rec.beast : null;
-}
-
-/** MW-D28: the ARMO records, read the WEAP way - id, model, display
- *  name, enchantment flag. AODT is not decoded: nothing this port
- *  draws needs Morrowind's armor class, and a struct nobody consumes
- *  is a guess waiting for its own MW-D22 (the byte-eight lesson, one
- *  screen up). mwItemMap resolves DF armor against these by token. */
-function readArmor(bytes, rec) {
-  const e = { id: '', model: '', name: '', enchanted: false, parts: [] };
-  for (const sub of subrecords(bytes, rec)) {
-    if (sub.name === 'NAME') e.id = zstr(bytes, sub.start, sub.len).toLowerCase();
-    else if (sub.name === 'MODL') e.model = zstr(bytes, sub.start, sub.len).replace(/\\/g, '/').toLowerCase();
-    else if (sub.name === 'FNAM') e.name = zstr(bytes, sub.start, sub.len);
-    else if (sub.name === 'ENAM') e.enchanted = true;
-    else readPartRef(bytes, sub, e, 'ARMO');   // MW-D29: the worn half
-  }
-  return e.id && e.model ? e : null;
-}
-
-export function armorRecords(bytes) {
-  const out = [];
-  for (const rec of walkEsm(bytes)) {
-    if (rec.type !== 'ARMO') continue;
-    const e = readArmor(bytes, rec);
-    if (e) out.push(e);
-  }
-  return out;
-}
-
-/**
- * MW-D15 / RULE 32(a): the GMST the SNEAK SINK is measured in.
- *
- * `MWWorld::Player::update` reads `i1stPersonSneakDelta` ONCE, statically,
- * and Camera::setSneakOffset pushes `osg::Vec3f(0, 0, -offset)` into the
- * neck controller while the player has the Sneak stance and is neither
- * swimming nor flying. It is a STEP change with no smoothing.
- *
- * Read from the player's own .esm rather than hardcoded, because it is a
- * GMST and a mod may move it - and because a constant here would be the
- * fourth time this arc invented a number the data already carries.
- * GMST layout: NAME is the id, and the value rides INTV / FLTV / STRV by
- * the id's first letter (i / f / s), which is Morrowind's own convention
- * and the reason the type does not need to be stored.
- *
- * @returns the number, or null when the .esm does not carry it - the
- *   caller decides, and a missing GMST is not a reason to refuse an arm.
- */
-function readGmst(bytes, rec) {
-  let name = '';
-  let value = null;
-  for (const sub of subrecords(bytes, rec)) {
-    if (sub.name === 'NAME') name = zstr(bytes, sub.start, sub.len).toLowerCase();
-    else if (sub.name === 'INTV' && sub.len >= 4) {
-      value = new DataView(bytes.buffer, bytes.byteOffset + sub.start, 4).getInt32(0, true);
-    } else if (sub.name === 'FLTV' && sub.len >= 4) {
-      value = new DataView(bytes.buffer, bytes.byteOffset + sub.start, 4).getFloat32(0, true);
-    } else if (sub.name === 'STRV') value = zstr(bytes, sub.start, sub.len);
-  }
-  return { name, value };
-}
-
-export function gmstValue(bytes, id) {
-  const want = String(id).toLowerCase();
-  for (const rec of walkEsm(bytes)) {
-    if (rec.type !== 'GMST') continue;
-    const g = readGmst(bytes, rec);
-    if (g.name === want) return g.value;
-  }
-  return null;
-}
-
-/** The GMST id, spelled once. */
-export const GMST_SNEAK_DELTA = 'i1stpersonsneakdelta';
-
-/** MW-LOAD: the GMSTs the arm build reads. Spelled once so the derived
- *  record set carries exactly what buildFpArm asks for and a new
- *  question here is a version bump there. */
-export const ARM_GMST_IDS = Object.freeze([GMST_SNEAK_DELTA]);
-
-/** MW-LOAD: the SHAPE of extractArmRecords' answer. Bumped whenever a
- *  reader above changes what it returns, so a derived set written by
- *  an older build is refused and re-extracted rather than read wrong. */
-export const ARM_RECORDS_VERSION = 6;   // MWNPC14: + the BODY vampire flag (a set without it is re-extracted); MW-D51: + the LIGH records (a set without them is re-extracted); WEREWOLF1 (AUDIT C2): a CLOT with parts and no MODL is kept; MW-SPELLFX1: + the MGEF records and the VFX statics; MWNPC9: + the CREA records
-
-/**
- * MW-LOAD: EVERY record the arm build reads, in ONE pass of the master.
- *
- * buildFpArm asked six questions of each .esm - bodies, races, armors,
- * clothes, weapons, one GMST - and each was its own walk of the whole
- * file: 1.0-2.7 s per walk on Morrowind.esm measured, times six, times
- * the three retail masters, on EVERY page load (the memo was
- * per-session). The records do not change between two loads of the
- * same bytes, so they are extracted once here and kept (dataSource's
- * derived store) against the file's name, size and a sample stamp.
- *
- * The answer is plain data - arrays, an entries list for the races (a
- * Map does not survive JSON), a name-to-value object for the GMSTs -
- * and each list is exactly what the per-kind extractor returns for the
- * same bytes: same readers, same order, same filters. `races` is the
- * last-id-wins Map as entries; `gmst` holds the FIRST record of each
- * asked id (gmstValue's rule) and omits ids the file does not carry.
- */
-export function extractArmRecords(bytes, { gmst = ARM_GMST_IDS } = {}) {
-  const want = new Set(gmst.map((id) => String(id).toLowerCase()));
-  const out = { version: ARM_RECORDS_VERSION, parts: [], races: [], armors: [], clothes: [], weapons: [], lights: [], magicEffects: [], statics: [], creatures: [], gmst: {} };
-  const races = new Map();
-  const statics = new Map();   // MW-SPELLFX1: every STAT, until the file's MGEFs have said which they name
-  for (const rec of walkEsm(bytes)) {
-    switch (rec.type) {
-      case 'BODY': out.parts.push(readBodyPart(bytes, rec)); break;
-      case 'RACE': { const e = readRace(bytes, rec); if (e) races.set(e.id, e); break; }
-      case 'ARMO': { const e = readArmor(bytes, rec); if (e) out.armors.push(e); break; }
-      case 'CLOT': { const e = readClothing(bytes, rec); if (e) out.clothes.push(e); break; }
-      case 'WEAP': { const e = readWeapon(bytes, rec); if (e) out.weapons.push(e); break; }
-      case 'CREA': { const e = readCreature(bytes, rec); if (e) out.creatures.push(e); break; }   // MWNPC9
-      case 'LIGH': { const e = readLight(bytes, rec); if (e) out.lights.push(e); break; }   // MW-D51
-      case 'MGEF': { const e = readMagicEffect(bytes, rec); if (e) out.magicEffects.push(e); break; }   // MW-SPELLFX1
-      case 'STAT': { const e = readStatic(bytes, rec); if (e) statics.set(e.id, e); break; }   // MW-SPELLFX1
-      case 'GMST': {
-        const g = readGmst(bytes, rec);
-        if (want.has(g.name) && !Object.hasOwn(out.gmst, g.name)) out.gmst[g.name] = g.value;
-        break;
-      }
-      default: break;
-    }
-  }
-  out.races = [...races.entries()];
-  out.statics = vfxStatics(statics, out.magicEffects);   // MW-SPELLFX1: the VFX_ family and whatever this file's MGEFs name
-  return out;
-}
-
-/** MW-LOAD: is this a record set this build can read - the shape it
- *  writes, every list present? A derived set from another version, or
- *  a torn one, answers false and is re-extracted. */
-export function isArmRecords(r) {
-  return !!r && typeof r === 'object' && r.version === ARM_RECORDS_VERSION
-    && ['parts', 'races', 'armors', 'clothes', 'weapons', 'lights', 'magicEffects', 'statics', 'creatures'].every((k) => Array.isArray(r[k]))
-    && !!r.gmst && typeof r.gmst === 'object';
 }
 
 /**
@@ -2067,37 +1521,6 @@ export function meshBounds(shapes) {
   return { minX, minY, minZ, maxX, maxY, maxZ };
 }
 
-/** PR-BOW1b (2026-09-24): meshBounds' fold, PIECE BY PIECE - poseAssembly's
- *  one walk of the posed vertices. Each piece's own box is written onto the
- *  piece (`p.box`: one object the piece owns, living and dying with it and
- *  rewritten every pose, so a frame mints nothing), and the union is
- *  answered exactly as meshBounds answers it (null when nothing is finite).
- *  The third-person pass folds what it draws off these boxes
- *  (fpArm.js foldRangeBoxes) - it walked every posed vertex a SECOND time,
- *  per body per frame, the repeated walk AUDIT MWBODY A4 removed once. */
-export function foldPieceBounds(pieces, deferred = null) {
-  let minX = Infinity; let minY = Infinity; let minZ = Infinity;
-  let maxX = -Infinity; let maxY = -Infinity; let maxZ = -Infinity;
-  for (const s of pieces) {
-    if (deferred?.has(s)) continue;
-    const p = s.positions;
-    let aX = Infinity; let aY = Infinity; let aZ = Infinity;
-    let bX = -Infinity; let bY = -Infinity; let bZ = -Infinity;
-    for (let i = 0; i < p.length; i += 3) {
-      const x = p[i]; const y = p[i + 1]; const z = p[i + 2];
-      if (x < aX) aX = x; if (x > bX) bX = x;
-      if (y < aY) aY = y; if (y > bY) bY = y;
-      if (z < aZ) aZ = z; if (z > bZ) bZ = z;
-    }
-    const b = s.box || (s.box = { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 });
-    b.minX = aX; b.minY = aY; b.minZ = aZ; b.maxX = bX; b.maxY = bY; b.maxZ = bZ;
-    if (aX < minX) minX = aX; if (bX > maxX) maxX = bX;
-    if (aY < minY) minY = aY; if (bY > maxY) maxY = bY;
-    if (aZ < minZ) minZ = aZ; if (bZ > maxZ) maxZ = bZ;
-  }
-  if (!Number.isFinite(minX)) return null;
-  return { minX, minY, minZ, maxX, maxY, maxZ };
-}
 
 /** Fit the bounds into a w x h box, front view (x across, z up, z flipped
  *  because canvas y grows downward). Returns a point mapper. Uniform
@@ -2204,25 +1627,32 @@ export function checkRequiredBones(report) {
  * rather than a second copy of the same arithmetic - which is what lets
  * the result be re-posed at all.
  */
-/** The readers an assembly carries (`fns`), resolved once so its per-frame calls are synchronous. MWNPC9: one home,
- *  the arm's and the creature's. */
+// Rigs share the module load, including its first in-flight request. Each rig owns its
+// reader table so an injected NIF parser or subsequent change stays local to that rig.
+let assemblyReaders;
 async function assemblyFns(parseNif) {
-  const mod = {};
-  ({ parseNif: mod.parseNif } = await import('./mwNifFile.js'));
-  // MWNPC3: a caller's parse - fpArm.js's parseNifOnce, so a mesh one body parsed is the next body's parse. A parsed
-  // NIF is never written after its read (flattenNif copies every array it transforms, and a skin's bones are fresh
-  // objects over the parse's read-only lists), so one parse serves every assembly that binds it.
-  if (parseNif) mod.parseNif = parseNif;
-  ({ buildSkeleton: mod.buildSkeleton, poseSkeleton: mod.poseSkeleton,
-    skeletonSpaceMatrices: mod.skelMats, skinBatch: mod.skinBatch,
-    accumRootRef: mod.accumRootRef, trackBinding: mod.trackBinding,
-    injectSkeletonNodes: mod.injectSkeletonNodes } = await import('./mwSkin.js'));
-  ({ bindPart: mod.bindPart, attachmentTransform: mod.attachmentTransform, bindCreatureModel: mod.bindCreatureModel } = await import('./mwCharacter.js'));
-  ({ PART_BONES: mod.PART_BONES } = await import('./mwNpc.js'));
-  return mod;
+  if (!assemblyReaders) {
+    assemblyReaders = Promise.all([
+      import('./mwNifFile.js'), import('./mwSkin.js'),
+      import('./mwCharacter.js'), import('./mwNpc.js'),
+    ]).then(([nif, skin, character, npc]) => ({
+      parseNif: nif.parseNif,
+      buildSkeleton: skin.buildSkeleton, poseSkeleton: skin.poseSkeleton,
+      skelMats: skin.skeletonSpaceMatrices, skinBatch: skin.skinBatch,
+      accumRootRef: skin.accumRootRef, trackBinding: skin.trackBinding,
+      injectSkeletonNodes: skin.injectSkeletonNodes,
+      bindPart: character.bindPart, attachmentTransform: character.attachmentTransform,
+      bindCreatureModel: character.bindCreatureModel, PART_BONES: npc.PART_BONES,
+    })).catch(error => {
+      assemblyReaders = undefined;
+      throw error;
+    });
+  }
+  const readers = await assemblyReaders;
+  return { ...readers, parseNif: parseNif || readers.parseNif };
 }
 
-export async function assembleFirstPersonArm({ skeletonBytes, parts, boneSources = [], parseNif = null, offWeaponBone = false }) {
+export async function assembleFirstPersonArm({ skeletonBytes, parts, boneSources = [], parseNif = null, offWeaponBone = false, measurement = false }) {
   let mod;
   try {
     mod = await assemblyFns(parseNif);
@@ -2268,7 +1698,7 @@ export async function assembleFirstPersonArm({ skeletonBytes, parts, boneSources
   }
   bindPartsInto({ pieces, notes, effects, skeleton, fns: mod }, parts);
   const assembly = {
-    ok: pieces.length > 0,
+    ok: measurement || pieces.length > 0,
     pieces,
     effects,   // MAC-Q: the parts' particle systems, placed like their rigid shapes
     notes,
@@ -2280,12 +1710,12 @@ export async function assembleFirstPersonArm({ skeletonBytes, parts, boneSources
     bounds: null,
     injected,   // WS1: what each bone addon added
     skinBinds: offWeaponBone ? mirrorBindSources({ nif: skeletonFile }) : null,   // MIRROR-BIND: the skeleton file's own skins (retail's Tri Shadow), for the picture's mirror (mirrorBindsOf)
-    error: pieces.length ? null : 'nothing bound - see the notes for why',
+    error: measurement || pieces.length ? null : 'nothing bound - see the notes for why',
   };
   // THE REST POSE IS NOW "pose at t=0 with no tracks" - one home, and the
   // MW-D5/D6 pins keep seeing byte-identical numbers because they are the
   // same arithmetic, called once instead of inlined.
-  return pieces.length ? poseAssembly(assembly) : assembly;
+  return assembly.ok ? poseAssembly(assembly) : assembly;
 }
 
 /**
@@ -2391,13 +1821,19 @@ export function bindPartsInto(assembly, parts) {
     }
   }
   const bodyReplacement = parts.find((candidate) => candidate.slot === 'betterBodies')?.bytes ?? null;
-  const bodySources = new Map();
+  let bodySources, donorSkins;
+  let restFitContext;
   function equipmentFitSources(part) {
-    return (part.fitSources ?? []).flatMap((source) => {
-      const key = source.path && (source.slot + ':' + source.path);
-      if (!key) return bindGarmentFitSources(assembly, [source], bodyReplacement);
-      if (!bodySources.has(key)) bodySources.set(key, bindGarmentFitSources(assembly, [source], bodyReplacement));
-      return bodySources.get(key);
+    if (!part.fitSources?.length) return NO_FIT_SOURCES;
+    bodySources ??= new Map();
+    donorSkins ??= new Map();
+    return part.fitSources.flatMap((source) => {
+      let sections = bodySources.get(source.bytes);
+      if (!sections) bodySources.set(source.bytes, sections = new Map());
+      if (!sections.has(source.slot)) {
+        sections.set(source.slot, bindGarmentFitSources(assembly, [source], bodyReplacement, donorSkins));
+      }
+      return sections.get(source.slot);
     });
   }
   for (const part of boundParts) {
@@ -2418,10 +1854,11 @@ export function bindPartsInto(assembly, parts) {
       // Optional per-part texture transplant: preserve the original equipped model's
       // external texture paths while drawing a replacement geometry donor.
       if (Array.isArray(part.textureFiles) && part.textureFiles.length) {
-        const sources = nif.records.filter((record) => record.type === 'NiSourceTexture' && record.external);
-        for (let i = 0; i < sources.length; i++) {
-          sources[i].fileName = part.textureFiles[Math.min(i, part.textureFiles.length - 1)];
-        }
+        let index = 0;
+        const records = nif.records.map(record => record.type === 'NiSourceTexture' && record.external
+          ? { ...record, fileName: part.textureFiles[Math.min(index++, part.textureFiles.length - 1)] }
+          : record);
+        nif = { ...nif, records };
       }
     } catch (err) {
       notes.push(`${part.slot}: ${err.message}`);
@@ -2429,11 +1866,14 @@ export function bindPartsInto(assembly, parts) {
     }
     // Prefer the actual rendered Better Bodies surface when present; otherwise use the matching BODY records.
     // This is geometry-only fitting, not weight transfer, so the full-body replacement is safe as a filtered surface.
-    const fitSourceNifs = part.fitSources ?? [];
+    const fitSourceNifs = part.fitSources ?? NO_FIT_SOURCES;
     const fitSources = equipmentFitSources(part);
     const restFit = part.fitMode === 'trousers' || part.fitMode === 'clearance'
       || (part.fitMode === 'shirt' && part.partName !== 'cuirass');
-    const fitCtx = fitSources.length && restFit ? clothingFitContext(assembly) : null;
+    // Donors are immutable in this bind. All panels on this skeleton see the same rest surfaces.
+    const fitCtx = fitSources.length && restFit ? (restFitContext ??= {
+      ...clothingFitContext(assembly), restSurfaces: new Map(),
+    }) : null;
     // MW-D6: the nameless-shape extension binds ONCE for the part; a
     // NAMED shape binds once PER SIDE, filtered. See the block below.
     let tookNameless = false;
@@ -2611,7 +2051,7 @@ export function bindPartsInto(assembly, parts) {
         for (const original of bound.attached) {
           const batch = part.fitMode === 'trousers' && fitCtx && geomFitCandidate(original, part)
             ? fitRigidTrousers(original, bound, mirror, bone, fitSources, fitCtx, part.trouserEase,
-              bodyReplacement ? () => bindGarmentFitSources(assembly, fitSourceNifs) : null)
+              bodyReplacement ? () => bindGarmentFitSources(assembly, fitSourceNifs, null, donorSkins) : null)
             : original;
           const normals = posedNormals(batch);   // MW-SMOOTH
           pieces.push({ slot: part.slot, bone, kind: 'rigid', mirrored: mirror, tag: part.tag ?? null,   // WS1: a part's own tag (the quiver slot's index)
@@ -2911,7 +2351,7 @@ export function applyFirstPersonNeck(skeleton, pose, rootRef, skelMats, pitch, a
   const ref = skeleton && skeleton.byName ? skeleton.byName.get(FP_NECK_BONE) : undefined;
   const sinking = !!(offset && (offset[0] || offset[1] || offset[2]));
   if (ref === undefined || (!pitch && !sinking)) return false;
-  const world = skelMats(skeleton, pose, rootRef).get(ref);
+  const world = skelMats(skeleton, pose, rootRef, [ref]).get(ref);
   if (!world) return false;
   const local = pose.get(ref) ?? skeleton.nodes.get(ref).rest;
   const w = rotationOf(world.a);
@@ -2947,7 +2387,7 @@ export function applyFirstPersonNeck(skeleton, pose, rootRef, skelMats, pitch, a
  */
 export function applyRotateController(skeleton, pose, rootRef, skelMats, ref, rotate) {
   if (ref === undefined || ref === null || !skeleton?.nodes?.has(ref)) return false;
-  const world = skelMats(skeleton, pose, rootRef).get(ref);
+  const world = skelMats(skeleton, pose, rootRef, [ref]).get(ref);
   if (!world) return false;
   const local = pose.get(ref) ?? skeleton.nodes.get(ref).rest;
   const w = rotationOf(world.a);
@@ -3002,15 +2442,15 @@ export { deformPlayerBodyGeometry } from '../../characters/bodyShape.js';
 
 let cloakProbeQuery = null;
 export function poseAssembly(assembly, { tracks = null, sampleTrack = null,
-  time = 0, accumRoot = null, neckPitch = 0, neckAim = 0, neckOffset = null, climb = null, skin = true, deferSkin = null, mirror = null, run = null, hold = null, motion = null, bodyProportions = false, blendFrom = null, blendWeight = 1, aim = null } = {}) {
+  time = 0, accumRoot = null, neckPitch = 0, neckAim = 0, neckOffset = null, climb = null, skin = true, deferSkin = null, morphRender = null, mirror = null, run = null, hold = null, motion = null, bodyProportions = false, blendFrom = null, blendWeight = 1, aim = null } = {}) {
   const { fns, skeleton, pieces } = assembly;
   if (!fns || !skeleton) return assembly;
   const geometryMorph = bodyProportions ? (typeof bodyProportions === 'object' ? bodyProportions : getBodyMorphs()) : null;
   // MIRROR-BIND: an arm mirrored across the picture is mirrored by the binds of the skins it wears (mirrorBindsOf)
   if (mirror?.plane && mirror.plane.binds === undefined) mirror.plane.binds = mirrorBindsOf(assembly);
   const sampledPose = fns.poseSkeleton(skeleton, tracks, sampleTrack, time, { accumRoot });
-  // Keep raw animation data separate from morph/neck/climb edits for the next transition.
-  assembly.rawPose = new Map(sampledPose);
+  // The native sampler returns a new Map. A supplied sampler can reuse its map across poses.
+  assembly.rawPose = fns.poseSkeleton === poseSkeleton ? sampledPose : new Map(sampledPose);
   // Only a cross-fade can move an owned bone off its sample; the plain copy has nothing to restore and pays no walk over the skeleton.
   const pose = blendFrom && blendWeight < 1 ? preserveOwnedPose(blendPoseMaps(blendFrom, sampledPose, blendWeight), sampledPose, skeleton, tracks) : new Map(sampledPose);
   // SHOWN-POSE (MOTION-DOCTRINE, bible/05-Combat/Motion-Doctrine.md 7c): the pose as this frame shows it, its cross-fade
@@ -3087,20 +2527,26 @@ export function poseAssembly(assembly, { tracks = null, sampleTrack = null,
   }
   for (const p of pieces) {
     if (deferSkin?.has(p)) continue;
+    // Collision and tight framing still read the positions of every piece.
+    const normals = !morphRender || morphRender.posed.has(p) ? p.normals : null;
     if (p.kind === 'skinned') {
-      fns.skinBatch(p.batch, skeleton, pose, mats, p.positions, p.normals ?? null);   // MW-SMOOTH: and its normals
+      fns.skinBatch(p.batch, skeleton, pose, mats, p.positions, normals ?? null);   // MW-SMOOTH: and its normals
       if (assembly.wolfPeltMotion?.moving.has(p)) p.sourceGen = ((p.sourceGen | 0) + 1) >>> 0;
     } else {
       const at = fns.attachmentTransform(mats, p.attachRef);
       const placed = p.hang ? hangAffine(at, p.hang) : at;   // HT-WAIST
       placeAtBone(p.source, placed, p.mirrored, p.positions, p.boneOffset);
-      if (p.normals && p.sourceNormals) placeNormalsAtBone(p.sourceNormals, placed, p.mirrored, p.normals);   // MW-SMOOTH
+      if (normals && p.sourceNormals) placeNormalsAtBone(p.sourceNormals, placed, p.mirrored, normals);   // MW-SMOOTH
     }
   }
   fitPieces(pieces);   // POSE-LAB: a tool's fit of a piece, the CPU skin's half
   const morphed = geometryMorph && Object.values(geometryMorph).some((value) => Math.abs(Number(value) || 0) > 1e-6);
+  if (morphRender) for (const fit of morphRender.fits.values()) {
+    fit.scale = 1;
+    fit.shift.fill(0);
+  }
   if (morphed) {
-    poseEquipmentMorph(pieces, geometryMorph, { skeleton, pose, mats, skinBatch: fns.skinBatch });
+    poseEquipmentMorph(pieces, geometryMorph, { skeleton, pose, mats, skinBatch: fns.skinBatch, morphRender });
   }
   assembly.pose = pose;
   // The rig-space transform of every node, kept so rule 54 can read the
@@ -3124,7 +2570,7 @@ export function poseAssembly(assembly, { tracks = null, sampleTrack = null,
   if (typeof window !== 'undefined') {
     // LOAD-STALL 2: the page's query read once - this ran a URLSearchParams parse at every pose of every body, every frame
     const queryEnabled = (cloakProbeQuery ??= typeof location !== 'undefined'
-      && new URLSearchParams(location.search).get('mwcloakprobe') === '1');
+      && pageParam('mwcloakprobe') === '1');
     if (queryEnabled && !window.__mwCloakProbeInitialized) {
       window.__mwCloakProbeInitialized = true;
       window.__mwCloakProbeEnabled = true;
@@ -3233,37 +2679,8 @@ function mirrorWithPoses(req, fns, skeleton, accumRoot) {
   return { ...req, limbs };
 }
 
-/**
- * HT-WAIST: A PART THAT HANGS. Every other rigid part RIDES its bone - the bone's whole transform, rotation and
- * all, is its placement (placeAtBone). A lantern hooked to a belt does not: it hangs PLUMB from the hook whatever
- * the pelvis is doing, and swings about it. So a part carrying a `hang` takes, instead of the bone's affine:
- *
- *   the hook   - a point fixed to the bone (`hookLocal`, in the bone's own frame), so it follows the hip's walk
- *   the anchor - the point of the part that hangs FROM the hook (`anchor`, in the part's placed coordinates:
- *                after its attitude, the mirror and rule 14's offset - hangAnchor measures it once, at bind)
- *   the attitude - `rot`, a rig-space 3x3 the part's owner writes each frame (plumb, times the swing)
- *   the size   - `size`, a uniform scale about the anchor its owner sets once at bind (HT-WAIST-SIZE: a lantern made
- *                for a street or a hand, hung at a belt lantern's height - combat/fpArm.js hipLanternSize); 1 unset
- *
- * and the answer is an affine placeAtBone takes like any other: v -> rot * size * (v - anchor) + hook. The rig space
- * is the actor's own (Z up), so plumb there is plumb in the world - the body only turns in yaw. The result is
- * written into the hang's own scratch, so the per-frame path allocates nothing. (A normal under the size is
- * renormalised as a bone's scale is - placeNormalsAtBone, and the skin shader's.)
- */
-export function hangAffine(at, hang) {
-  const out = hang._at ?? (hang._at = { a: new Float32Array(9), t: [0, 0, 0] });
-  const s = hang.size > 0 ? hang.size : 1, r = hang.rot, A = out.a;
-  for (let i = 0; i < 9; i++) A[i] = r[i] * s;
-  const k = hang.hookLocal ?? ZERO3, n = hang.anchor ?? ZERO3, a = at.a;
-  const hx = a[0] * k[0] + a[1] * k[1] + a[2] * k[2] + at.t[0];
-  const hy = a[3] * k[0] + a[4] * k[1] + a[5] * k[2] + at.t[1];
-  const hz = a[6] * k[0] + a[7] * k[1] + a[8] * k[2] + at.t[2];
-  out.t[0] = hx - (A[0] * n[0] + A[1] * n[1] + A[2] * n[2]);
-  out.t[1] = hy - (A[3] * n[0] + A[4] * n[1] + A[5] * n[2]);
-  out.t[2] = hz - (A[6] * n[0] + A[7] * n[1] + A[8] * n[2]);
-  return out;
-}
 const ZERO3 = Object.freeze([0, 0, 0]);
+const NO_FIT_SOURCES = Object.freeze([]);
 
 /** HT-WAIST: where a hanging part hangs FROM - the top of its placed shapes, centred: the ring a lantern's handle
  *  ends in on any mesh authored Z-up, wherever its author put the origin. Measured over EVERY rigid piece the
@@ -3296,7 +2713,7 @@ export function hookOnBone(assembly, boneName, offset) {
   const { fns, skeleton } = assembly ?? {};
   const ref = skeleton?.byName?.get(String(boneName).toLowerCase());
   if (!fns || ref === undefined) return null;
-  const rest = fns.skelMats(skeleton, fns.poseSkeleton(skeleton, null, null, 0, {}), GRAPH_ROOT).get(ref);
+  const rest = fns.skelMats(skeleton, fns.poseSkeleton(skeleton, null, null, 0, {}), GRAPH_ROOT, [ref]).get(ref);
   if (!rest) return null;
   const inv = invert33(rest.a);
   if (!inv) return null;
@@ -3348,26 +2765,36 @@ export function armPieceRows(pieces) {
  * its authored skinning, UVs and material; only its private vertex positions
  * are adjusted against these already-bound body surfaces.
  */
-function bindGarmentFitSources(assembly, fitSources, replacement = null) {
+function bindGarmentFitSources(assembly, fitSources, replacement, donorSkins) {
   const mod = assembly.fns;
   const { skeleton, notes } = assembly;
   const sources = [];
   for (const src of fitSources) {
     if (replacement && replacement !== src.bytes && src.slot !== 'head' && src.slot !== 'neck') {
-      const replacementSources = bindGarmentFitSources(assembly, [{ ...src, bytes: replacement }]);
+      const replacementSources = bindGarmentFitSources(assembly, [{ ...src, bytes: replacement }], null, donorSkins);
       if (replacementSources.length) {
         sources.push(...replacementSources);
         continue;
       }
     }
+    // A skinned donor binds by name to this skeleton. Rigid donors bind separately at each attachment.
+    let shared = donorSkins.get(src.bytes);
     let srcNif;
-    try { srcNif = mod.parseNif(src.bytes); }
-    catch (err) { notes.push(`clothing fit: body ${src.slot}: ${err.message}`); continue; }
+    if (!shared) {
+      try { srcNif = mod.parseNif(src.bytes); }
+      catch (err) { notes.push(`clothing fit: body ${src.slot}: ${err.message}`); continue; }
+    }
     for (const bone of mod.PART_BONES[src.slot] ?? []) {
       if (!skeleton.byName.has(bone.toLowerCase())) continue;
-      let bound;
-      try { bound = mod.bindPart(skeleton, srcNif, { attachBone: bone }); }
-      catch { continue; }
+      let bound = shared;
+      if (!bound) {
+        try { bound = mod.bindPart(skeleton, srcNif, { attachBone: bone }); }
+        catch { continue; }
+        if (bound.skinned.length) {
+          shared = bound;
+          donorSkins.set(src.bytes, bound);
+        }
+      }
       if (bound.skinned.length) {
         let tookNameless = false;
         for (const batch of bound.skinned) {
@@ -3730,58 +3157,6 @@ export function shapeMatchesBone(shapeName, bone) {
   return name.startsWith('tri ') && name.slice(4).startsWith(want);
 }
 
-/** RULE 13, alone and directly testable: place a rigid part's vertices at
- *  a bone, mirroring x first when the part is going on the LEFT.
- *
- *  Extracted because the mirror could not be reached end-to-end - no
- *  fixture skeleton carries a bone whose name contains "left", so an
- *  assembly test simply never took this branch and three mutants survived
- *  a full sweep. A rule that cannot be exercised is not pinned, whatever
- *  the test output says.
- */
-export function placeAtBone(positions, at, mirror, out = new Float32Array(positions.length), offset = null) {
-  // RULE 14's OFFSET RIDES THE SAME TRANSFORM AS THE MIRROR, and the
-  // ORDER is decided by OSG rather than chosen here: both are set on one
-  // PositionAttitudeTransform, whose matrix is
-  // T(position) * R(attitude) * S(scale). So the mirror scales the
-  // vertex, the offset translates the result, and only then does the
-  // bone place it. Adding the offset BEFORE the mirror would negate its
-  // x on every left-hand part - the bow, among others.
-  const ox = offset ? offset[0] : 0;
-  const oy = offset ? offset[1] : 0;
-  const oz = offset ? offset[2] : 0;
-  for (let v = 0; v < positions.length; v += 3) {
-    const x = (mirror ? -positions[v] : positions[v]) + ox;
-    const y = positions[v + 1] + oy;
-    const z = positions[v + 2] + oz;
-    out[v] = at.a[0] * x + at.a[1] * y + at.a[2] * z + at.t[0];
-    out[v + 1] = at.a[3] * x + at.a[4] * y + at.a[5] * z + at.t[1];
-    out[v + 2] = at.a[6] * x + at.a[7] * y + at.a[8] * z + at.t[2];
-  }
-  return out;
-}
-
-/**
- * MW-SMOOTH (2026-10-09, Mac: "Can we also enable smooth shading for the morrowind models?"): A RIGID PART'S NORMALS,
- * PLACED AS ITS VERTICES ARE (placeAtBone) - mirrored with them (rule 13's X negated: a reflection takes a normal to
- * the reflected surface's normal, so no flip follows) and turned by the bone. Rule 14's offset is a translation and
- * leaves a normal alone. Renormalised, so a bone's uniform scale does not dim the light.
- */
-export function placeNormalsAtBone(normals, at, mirror, out = new Float32Array(normals.length)) {
-  const a = at.a;
-  for (let v = 0; v < normals.length; v += 3) {
-    const x = mirror ? -normals[v] : normals[v];
-    const y = normals[v + 1];
-    const z = normals[v + 2];
-    const nx = a[0] * x + a[1] * y + a[2] * z;
-    const ny = a[3] * x + a[4] * y + a[5] * z;
-    const nz = a[6] * x + a[7] * y + a[8] * z;
-    const len = Math.hypot(nx, ny, nz) || 1;
-    out[v] = nx / len; out[v + 1] = ny / len; out[v + 2] = nz / len;
-  }
-  return out;
-}
-
 /** MW-SMOOTH: the posed-normal buffer a piece of this batch carries - one normal per vertex, or null for a mesh that
  *  authored none (packFpArm then lights it by its faces, as every mesh was before). */
 function posedNormals(batch) {
@@ -3889,11 +3264,6 @@ export function animSourceName(model) {
 export function fpAnimSources(skeletonPath, exists, { werewolf = false } = {}) {
   return animSourcesFor(werewolf ? null : FP_BASE_MODEL, skeletonPath, exists);
 }
-
-/** MW-D24: the reference's own unit bridge - constants.hpp:10,
- *  UnitsPerMeter. The camera's distances and the body's world scale
- *  both cross it, so it lives here in the format layer, once. */
-export const MW_UNITS_PER_METER = 69.99125109;
 
 /** MW-D24: the THIRD-PERSON base animation model (settings-default.cfg
  *  [Models] xbaseanim, updateNpcBase's `base` for every non-werewolf -
@@ -4069,25 +3439,6 @@ export async function clipReport({ kfBytes, skeleton = null, group = 'Idle', cli
  *  time the arm moves, which cancels out exactly the motion this stage
  *  exists to show - the arm would appear to hold still while its numbers
  *  changed underneath. Sample, union, fix the mapper once. */
-/** Each animation channel holds its endpoint outside its keys. Reach needs the
- * union of positions, so identical sample times and identical endpoint poses
- * contribute once. This is for the unmodified track sampler on the sweep shadow. */
-export function distinctReachTimes(tracks, times) {
-  let first = Infinity, last = -Infinity;
-  for (const track of tracks.values()) {
-    const groups = [track.rotationKeys, track.translations?.keys, track.scales?.keys];
-    for (const axis of track.xyzRotations ?? []) groups.push(axis?.keys);
-    for (const keys of groups) {
-      if (!keys || keys.length < 2) continue;
-      first = Math.min(first, keys[0].time);
-      last = Math.max(last, keys[keys.length - 1].time);
-    }
-  }
-  if (!times.length) return [];
-  if (first > last) return [times[0]];
-  if (!Number.isFinite(first) || !Number.isFinite(last)) return [...new Set(times)];
-  return [...new Set(times.map(t => Math.max(first, Math.min(last, t))))];
-}
 
 /** PX27: the sample times to measure an arm's REACH over - every clip
  *  every source carries, not the idle alone. A clip is a start/stop
@@ -4130,34 +3481,6 @@ export function clipSweepTimes(sources, idleState, { perClip = 9 } = {}) {
   return out;
 }
 
-/** LOAD-STALL 2 (bible/07-Rendering/Load-Stalls.md): clipUnionBounds IN SLICES. The reach sweep poses the whole arm at
- *  every clip's samples - two thousand poses on a retail rig with the animation packs, measured 500-750 ms held on the
- *  frame's thread at every equip (tools/mwBuildProbe.mjs). The same union, the same poses in the same order; the thread
- *  is handed back each `budgetMs`. `yieldNow` is the door back (a macrotask by default). */
-const macrotask = () => new Promise((resolve) => {
-  if (typeof globalThis.MessageChannel === 'function') { const ch = new globalThis.MessageChannel(); ch.port1.onmessage = () => { ch.port1.close(); resolve(); }; ch.port2.postMessage(0); }
-  else setTimeout(resolve, 0);
-});
-export async function clipUnionBoundsSliced(assembly, poseAt, times, { budgetMs = 6, yieldNow = macrotask, now = () => performance.now(), current = () => true } = {}) {
-  let acc = null;
-  let mark = now();
-  for (const t of times ?? []) {
-    poseAt(t);
-    const b = assembly.bounds;
-    if (b) {
-      acc = acc ? {
-        minX: Math.min(acc.minX, b.minX), minY: Math.min(acc.minY, b.minY), minZ: Math.min(acc.minZ, b.minZ),
-        maxX: Math.max(acc.maxX, b.maxX), maxY: Math.max(acc.maxY, b.maxY), maxZ: Math.max(acc.maxZ, b.maxZ),
-      } : { ...b };
-    }
-    if (now() - mark >= budgetMs) {
-      await yieldNow();
-      if (!current()) return null; // The owner replaced this rig during the yield. Never cache a partial union.
-      mark = now();
-    }
-  }
-  return acc;
-}
 
 /** LOAD-STALL 2: A SHADOW OF THE ARM TO SWEEP - its skeleton, its pieces' bind data and placement, every posed output
  *  its own (positions; no normals - a box reads none). Posing it writes nothing of the arm's: the frame's crossfade

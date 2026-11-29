@@ -15,6 +15,63 @@ const MAX_BAND_DELTA = BAND_SPAN * .55;
 const spread = Float32Array.from({ length: BAND_COUNT }, (_, i) => Math.exp(-0.5 * (i / 3) ** 2));
 const mobile = (p) => /Back_Panel|Back_Locks/.test(p.batch?.name ?? p.name ?? '');
 
+// The vertical distance alone bounds each candidate's 2D distance. Search outward
+// in Z, retaining equal-distance candidates in the panel's original vertex order.
+function panelLinker(panel) {
+  const order = Array.from({ length: panel.length / 3 }, (_, i) => i * 3);
+  const finitePanel = order.every(i => Number.isFinite(panel[i]) && Number.isFinite(panel[i + 2]));
+  if (finitePanel) order.sort((a, b) => panel[a + 2] - panel[b + 2] || a - b);
+  const indices = new Uint32Array(4), distances = new Float64Array(4);
+  return (x, z, offsets, weights, start) => {
+    let count = 0;
+    if (finitePanel && Number.isFinite(x) && Number.isFinite(z)) {
+      let lo = 0, hi = order.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (panel[order[mid] + 2] < z) lo = mid + 1;
+        else hi = mid;
+      }
+      let left = lo - 1, right = lo;
+      while (left >= 0 || right < order.length) {
+        const below = left >= 0 ? z - panel[order[left] + 2] : Infinity;
+        const above = right < order.length ? panel[order[right] + 2] - z : Infinity;
+        const dz = Math.min(below, above);
+        if (count === 4 && dz * dz > distances[3]) break;
+        const j = below <= above ? order[left--] : order[right++];
+        const d = (x - panel[j]) ** 2 + dz * dz;
+        let k = count;
+        while (k > 0 && (d < distances[k - 1] || (d === distances[k - 1] && j < indices[k - 1]))) {
+          if (k < 4) { indices[k] = indices[k - 1]; distances[k] = distances[k - 1]; }
+          k--;
+        }
+        if (k < 4) {
+          indices[k] = j; distances[k] = d;
+          if (count < 4) count++;
+        }
+      }
+    } else {
+      // Non-finite mod vertices cannot be ordered or pruned by a distance bound.
+      const nearest = [];
+      for (let j = 0; j < panel.length; j += 3) {
+        const d = (x - panel[j]) ** 2 + (z - panel[j + 2]) ** 2;
+        if (nearest.length < 4 || d < nearest[3].d) {
+          nearest.push({ j, d });
+          nearest.sort((a, b) => a.d - b.d);
+          if (nearest.length > 4) nearest.pop();
+        }
+      }
+      count = nearest.length;
+      for (let k = 0; k < count; k++) { indices[k] = nearest[k].j; distances[k] = nearest[k].d; }
+    }
+    let sum = 0;
+    for (let k = 0; k < count; k++) sum += 1 / (distances[k] + .05);
+    for (let k = 0; k < count; k++) {
+      offsets[start + k] = indices[k];
+      weights[start + k] = 1 / (distances[k] + .05) / sum;
+    }
+  };
+}
+
 export function createWolfPeltMotion(pieces) {
   const layers = pieces.filter((p) => isWolfCloakSlot(p.slot) && p.kind === 'skinned' && p.batch?.positions?.length)
     .map((piece) => ({ piece, base: Float32Array.from(piece.batch.positions), movable: mobile(piece),
@@ -31,6 +88,7 @@ export function createWolfPeltMotion(pieces) {
   // Use the existing fabric solver on the connected support only. Solving
   // disconnected fur cards separately would detach them from the hide.
   for (let v = 0; v < proxy.clothPhysics.pinned.length; v++) proxy.clothPhysics.pinned[v] = panel.base[v*3+2] >= ROOT ? 1 : 0;
+  const linkToPanel = panelLinker(panel.base);
   for (const layer of layers.filter((l) => l.movable)) {
     const count = layer.base.length / 3;
     layer.motionWeights = new Float32Array(count * 7);
@@ -59,19 +117,7 @@ export function createWolfPeltMotion(pieces) {
       if (layer.base[i + 2] < 104 && (!layer.fur || row === 6 || (row % 2 === 0 && column % 2 === 0))) {
         layer.contactSamples.push(i);
       }
-      const nearest = [];
-      for (let j = 0; j < panel.base.length; j += 3) {
-        const d = (layer.base[i]-panel.base[j])**2 + (layer.base[i+2]-panel.base[j+2])**2;
-        if (nearest.length < 4 || d < nearest[3].d) {
-          nearest.push({ j, d }); nearest.sort((a,b) => a.d-b.d); nearest.length = Math.min(4,nearest.length);
-        }
-      }
-      const sum = nearest.reduce((s,n) => s + 1/(n.d+.05),0);
-      for (let k = 0; k < nearest.length; k++) {
-        const link = i / 3 * 4 + k, { j, d } = nearest[k];
-        layer.linkOffsets[link] = j;
-        layer.linkWeights[link] = 1 / (d + .05) / sum;
-      }
+      linkToPanel(layer.base[i], z, layer.linkOffsets, layer.linkWeights, i / 3 * 4);
     }
   }
   return { layers, nodes: Array.from({ length: 3 }, () => ({ x: 0, y: 0, vx: 0, vy: 0 })),

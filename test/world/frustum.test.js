@@ -8,6 +8,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { townMaterialPlanes, sphereInPlanes } from '../../src/render/bounds.js';
 import { frustumPlanes, aabbOutside, localAabb, transformedAabb, flatBatchAabb, cullDisabled } from '../../src/render/frustum.js';
 import { perspective, mirrorProjectionX, lookAt, multiply, trs, UP_Y } from '../../src/world/mat4.js';
 
@@ -117,4 +118,24 @@ test('EV3: culling is wired, escape-hatched, and never gates the non-draw work',
   assert.ok(visGate !== -1, 'the visibility gate exists');
   const gatedSpan = loop.slice(visGate, loop.indexOf('advanceRotor('));
   assert.ok(!gatedSpan.includes('w.hum'), 'the hum is not inside the draw gate');
+});
+
+test('static town material spheres use the translated, current camera and retain grazing float32 vertices', () => {
+  const scratch = new Float32Array(16), result = new Float32Array(24);
+  const proj = mirrorProjectionX(perspective(Math.PI / 2, 1, 0.1, 1000));
+  for (const offset of [0, -16000, 20000, 1e6]) {
+    const m = trs(offset, 0, -offset, 0, 0, 0, 1, 1, 1);
+    const eye = [offset, 0, -offset];
+    const front = lookAt(eye, [offset, 0, -offset - 1], UP_Y);
+    const planes = townMaterialPlanes(proj, front, m, [0, 0, 0, 240], scratch, result);
+    assert.ok(sphereInPlanes(planes, 12, 0, -12, 0), 'a point on the screen edge is retained');
+    assert.ok(sphereInPlanes(planes, 12.02, 0, -12, 0.1), 'a sphere touching the view is retained');
+    assert.ok(!sphereInPlanes(planes, 160, 0, -12, 1), 'an entire local material to the side is omitted');
+    assert.ok(sphereInPlanes(planes, 0, 0, -2000, 1), 'depth clipping stays with GL');
+    const turned = lookAt(eye, [offset + 1, 0, -offset], UP_Y);
+    townMaterialPlanes(proj, turned, m, [0, 0, 0, 240], scratch, result);
+    assert.ok(sphereInPlanes(result, 160, 0, -12, 1), 'the same material returns after a camera turn');
+    m[4] = 0.01;
+    assert.equal(townMaterialPlanes(proj, turned, m, [0, 0, 0, 240], scratch, result), null, 'a shear keeps the full draw');
+  }
 });

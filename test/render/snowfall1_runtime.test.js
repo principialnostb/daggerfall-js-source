@@ -334,7 +334,10 @@ test('SNOWFALL1 the hosts: world.js and exterior.js build the one runtime on the
   assert.match(w, /^ {4}snowfall\.promoted\(built\.get\(pkey\)\);/m, 'OnPromoteTerrainData');   // PIN MOVED (IC-SWAP-BEHIND): the entry under the pixel's own key (`key` the build's, behind a standing view)
   assert.match(w, /if \(!tvf\) snowfall\.draw\(cullOn \? snowOutside : null\);/, 'never under the travel view, its blanket culled to the frustum');
   assert.match(w, /const snowOutside = \(box, x, y, z\) => aabbOutside\(_planes, box, x, y, z\);/, 'by the frame\'s own planes');
-  assert.match(w, /return surfaceHeightAt\(p\.samples, lx, lz, p\._stride \?\? 1\) \+ t\[1\];/, 'the drawn ground the snow reads is the one surfaceAt answers');
+  const surfaceAt = w.slice(w.indexOf('const surfaceAt = (x, z) => {'), w.indexOf('const collider = new Collider(heightAt, surfaceAt);'));
+  assert.match(surfaceAt, /const \{ entry: p, lx, lz, baseY \} = at;/, 'the local coordinates and vertical offset belong to the sampled pixel');
+  assert.match(surfaceAt, /if \(p\.deepWaters\) \{ const f = deepWaters\.floorLocalY\(p, lx, lz\); if \(f != null\) return f \+ baseY; \}/, 'a drawn deep-water floor takes precedence');
+  assert.match(surfaceAt, /return \(p\._bed\?\.pondFloor\?\.\(lx, lz\) \?\? surfaceHeightAt\(p\.samples, lx, lz, p\._stride \?\? 1\)\) \+ baseY;/, 'the pond floor when present, otherwise the same stride and terrain triangles as the snow');
   // PIN MOVED (SNOW-THREAD, 2026-10-26): the drawn ground's laws are systems/snowfall/snowGroundLaw.js's, which the snow's
   // build worker reads too - scenes/snowGround.js hands its entries to them; the laws are pinned by behaviour in test/systems/snowthread.test.js
   assert.match(w, /bare: \(p, lx, lz\) => snowGroundBare\(p, lx, lz\),/, 'the carved sea is bare');

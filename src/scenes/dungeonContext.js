@@ -250,7 +250,7 @@ import {
 import { peerHanded, notCarried } from '../systems/peerWord.js';   // SS3: a bound piece in the room's containers, or on a body, never lands; HACKED-GOLD: nor a letter of credit (systems/peerWord.js)
 import { corpseFloorLanding, floorLanding, closestDoorTo, dungeonVoidRescue } from '../player/enterExit.js';   // DE1: TransitionDungeonInterior orients away from the door it came through; VOID-DUNGEON: the failsafe's record
 import { trs, multiply, identity, UP_Y } from '../world/mat4.js';
-import { StaticBatchBuilder, keyResolver, SHADOW_CELL_SIZE } from '../render/staticBatch.js';   // PERF5: the level's static models as one mesh; LA-AUDIT A1: with its shadow cells
+import { individualStaticDraws, StaticBatchBuilder, keyResolver, SHADOW_CELL_SIZE } from '../render/staticBatch.js';   // PERF5: the level's static models as one mesh; LA-AUDIT A1: with its shadow cells
 import { mountTorchBatch } from '../world/torchMount.js'; import { markDungeonProp, markTreasurePile } from '../render/treasurePiles.js';
 import { selectTreasureAppearance } from '../world/treasureModel.js';
 import { Collider } from '../player/collider.js';
@@ -8918,6 +8918,7 @@ export async function buildDungeonContext(deps, dfLocation, blocks, climateBaseT
       (dfLocation?.dungeon?.recordElement?.header?.unknown2 ?? 0) & 0xffff,
       dfLocation?.regionIndex ?? 0),
     drawList,
+    individualDraws: individualStaticDraws(drawList),
     get staticBatch() {   // PERF5: merged and uploaded once, on the first frame that asks
       if (!staticBuilt) { staticBuilt = true; const m = staticBuilder.finish(); staticBatch = m ? renderer.createMesh(m, LEVEL_MESH) : null; }
       return staticBatch;

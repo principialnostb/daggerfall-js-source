@@ -254,8 +254,10 @@ test('EV7: the worker shell imports only pure modules and spells the Worker URL 
   // and the held map's copy of the waters the kernel carves (world/tamriel/watersInk.js - pure: the waters' own law)
   // PIN MOVED (FAR-FLORA, bible/06-Systems/Travel-View.md FAR-FLORA): and the near law's woods at the middle ring's samples
   // (world/terrain/floraCover.js - pure: the nature's layout and the tiles' classes, both already in terrainGen.js's closure)
-  assert.deepEqual(imports, ['../../formats/woodsFile.js', '../arenaRoads.js', '../ethericSea.js', '../landforms.js', '../roadsCache.js', '../roadsProducer.js', '../tamriel/tamrielFrame.js', '../tamriel/tamrielGround.js', '../tamriel/tamrielLand.js', '../tamriel/watersInk.js', './farClimate.js', './floraCover.js', './midRingGrid.js', './natureWire.js', './terrainGen.js'],
+  assert.deepEqual(imports, ['../../formats/woodsFile.js', '../arenaRoads.js', '../ethericSea.js', '../landforms.js', '../roadsCache.js', '../roadsProducer.js', '../tamriel/tamrielFrame.js', '../tamriel/tamrielGround.js', '../tamriel/tamrielLand.js', '../tamriel/watersInk.js', './farClimate.js', './floraCover.js', './midRingGrid.js', './natureWire.js', './roadByteGrid.js', './terrainGen.js'],
     'the import graph is exactly the reader, the road cache, the producer, the kernel, the continent\'s ground (TAMRIEL2 - pure: the authored geography and the frame), the Eltheric Ocean\'s and the nature\'s wire');
+  const roadGrid = readFileSync(new URL('../../../src/world/terrain/roadByteGrid.js', import.meta.url), 'utf8');
+  assert.deepEqual([...roadGrid.matchAll(/^import\s+.+?\s+from\s+['"](.*?)['"]/gm)].map(m => m[1]), ['../arenaRoads.js']);
   const code = shell.replace(/\/\/[^\n]*/g, '').replace(/\/\*[^]*?\*\//g, '');
   assert.ok(!/\bdocument\b/.test(code) && !/new Worker/.test(code), 'no DOM, no nested workers');
   assert.ok(shell.includes('globalThis.onmessage = (ev) =>'), 'the message loop is the module');

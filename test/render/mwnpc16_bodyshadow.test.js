@@ -13,7 +13,7 @@ import { SKIN_PALETTE_UNIT } from '../../src/render/skinPalette.js';
 import { ortho, perspective, lookAt, multiply } from '../../src/world/mat4.js';
 import { PeerBodies } from '../../src/net/peer/peerBodies.js';
 import { createNpcBodies, createPopulationLane } from '../../src/characters/npcBodies.js';
-import { createFpArm } from '../../src/combat/fpArm.js';
+import { createFpArm, visibleRangeBounds, CARRIED_SLOTS } from '../../src/combat/fpArm.js';
 import { fixtureBodyDeps, countingRenderer } from '../fixtures/mw/bodyRig.mjs';
 import { setBatchDissolve, dissolveShadowless, DISSOLVE_SHADOWLESS } from '../../src/systems/dissolve.js';
 import { setPref } from '../../src/systems/uiPrefs.js';   // BODY-CROP: the card under the Billboard Look
@@ -57,6 +57,24 @@ const usedProgram = (calls) => calls.filter((c) => c[0] === 'useProgram').map((c
 function skinnedBody(ranges, { pairs = 2, tex = { palette: 1 } } = {}) {
   return { vao: { body: 1 }, count: 150, skin: { tex, pairs, width: 3, height: 1 }, ranges };
 }
+test('shadow programs keep their projection across material switches within each replay', () => {
+  const {sp, f, calls} = pass();
+  const mesh = skinnedBody([{first:0,count:30}, {first:30,count:30,alphaCut:0.5,tex:{}}, {first:60,count:30}]);
+  sp.recordCharacter(mesh, IDENTITY, [0,0,0,1], true);
+  sp.render(lampFrame(f));
+  const vp = Float32Array.from(VP);
+  for (const offset of [0, 0.05]) {
+    vp[12] = offset;
+    calls.length = 0;
+    sp.replay(f, vp, null);
+    const uniforms = calls.filter(c => c[0] === 'uniformMatrix4fv' && c[1].endsWith('.uProj'));
+    assert.deepEqual(usedProgram(calls), ['SKIN/depth','SKIN/cut','SKIN/depth']);
+    assert.deepEqual(uniforms.map(c => c[1]), ['SKIN/depth.uProj','SKIN/cut.uProj']);
+    for (const c of uniforms) assert.deepEqual(c[3], vp);
+    assert.deepEqual(draws(calls), [[0,30],[30,30],[60,30]]);
+  }
+});
+
 const five = () => [
   { first: 0, count: 30 },
   { first: 30, count: 30, hidden: true },                          // a sheathed blade
@@ -205,7 +223,8 @@ test('MWNPC16d the rig: drawThird records its body for the maps where it is aske
   assert.equal(cast.length, 1, 'asked: its body');
   const [c] = cast;
   assert.ok(c.mesh && c.mesh.vao, 'the third body\'s own mesh');
-  assert.ok(Math.abs(c.model[12] - 2) < 1e-6 && Math.abs(c.model[13]) < 1e-6 && Math.abs(c.model[14] + 1) < 1e-6, 'its model stands it on its feet');
+  const supportZ = visibleRangeBounds(c.mesh.ranges, {}, CARRIED_SLOTS).minZ;
+  assert.ok(Math.abs(c.model[12] - 2) < 1e-6 && Math.abs(c.model[13] + c.model[9] * supportZ) < 1e-6 && Math.abs(c.model[14] + 1) < 1e-6, 'the sole of the posed body stands at its feet');
   const q = quads.at(-1);   // the picture it was drawn as (the fixture's body is a few centimetres tall)
   assert.ok(Math.hypot(q.at[0] - c.sphere[0], q.at[1] - c.sphere[1], q.at[2] - c.sphere[2]) < c.sphere[3], 'the picture\'s middle inside the sphere');
   assert.ok(c.sphere[3] >= q.halfH * 0.9 && c.sphere[3] < 4 * Math.hypot(q.halfW, q.halfH), `a sphere of the body's own size (${c.sphere[3]} against ${q.halfW} x ${q.halfH})`);
@@ -405,12 +424,18 @@ test('MWNPC16g A LAMP WHOSE ONLY MOVERS ARE BODIES THAT DID NOT CHANGE KEEPS THE
     const rangedRig = { vao: { voxel: 3 }, count: 36, bounds: null, ranges: [{ first: 0, count: 12 }, { first: 12, count: 24 }] };
     assert.deepEqual(run(4, (sp, i) => { rangedRig.ranges[1].hidden = i === 2; sp.recordCharacter(rangedRig, IDENTITY, [1, 1, 0, 1]); }), [6, 0, 6, 6], 'a voxel rig with a range hidden, and shown again: drawn');
   } finally { SHADOW_TUNING.override = undefined; }
-  // the renderer's every pose upload is a new generation
-  const r = rd('src/render/renderer.js');
-  for (const fn of ['  updateSkinPalette(mesh, data) {', '  updateSkinStream(mesh, offset, data) {', '  updateCharacterMesh(mesh, packed) {']) {
-    const at = r.indexOf(fn);
-    assert.ok(at > 0 && /mesh\._poseGen = \(mesh\._poseGen \?\? 0\) \+ 1;/.test(r.slice(at, r.indexOf('\n  }\n', at))), `${fn.trim()} bumps the pose's generation`);
-  }
+  const { gl } = pass();
+  const renderer = { gl, _activeTexture() {} };
+  const mesh = { vbo: {}, poseVbo: {}, floats: 8, skin: { tex: {}, width: 1, height: 1 } };
+  const packed = new Float32Array(8);
+  Renderer.prototype.updateSkinPalette.call(renderer, mesh, packed);
+  assert.equal(mesh._poseGen, 1);
+  Renderer.prototype.updateSkinStream.call(renderer, mesh, 0, packed);
+  assert.equal(mesh._poseGen, 2);
+  Renderer.prototype.updateSkinStream.call(renderer, mesh, 0, new Float32Array(6), true);
+  assert.equal(mesh._poseGen, 3);
+  Renderer.prototype.updateCharacterMesh.call(renderer, mesh, packed);
+  assert.equal(mesh._poseGen, 4);
 });
 
 test('MWNPC16h THE LO TIER\'S LAMPS TAKE A BODY THAT NEVER WALKS - past the twelve full maps a room drawn whole casts from its lo maps, and a standing person in a body cast into none of them (the body a mover, its flat cast-only); one whose flat has no origin now casts there, by its id and its place (a new pose is no rebuild, a move is); a body that walks still does not (AUDIT MWNPC16-18 A3 / B F1. Mutants: the lo replay blind to it; the lo signature blind to it; the lane\'s word dropped; a flat with an origin taken)', async () => {
@@ -515,4 +540,75 @@ test('MWNPC16k A STANDING FLAT THAT TURNS CAST-ONLY LEAVES THE STATIC SIGNATURE 
   assert.notEqual(after[0], before[0], 'the signature moved: the cache is drawn again, without the sprite');
   sp._debugStaticDiff();
   assert.equal(sp._dbgStatic.size, 0, 'and out of the log\'s');
+});
+
+test('Indexed characters replay the original colour ranges in the depth pass', () => {
+  const { sp, gl, calls, f } = pass();
+  const body = skinnedBody(five());
+  body.skinIndexed = true;
+  sp.recordCharacter(body, IDENTITY, [0, 1, 0, 1.2], true);
+  sp.render(lampFrame(f));
+  calls.length = 0;
+  assert.equal(sp.replay(f, VP, null), 4);
+  assert.deepEqual(calls.filter(([name]) => name === 'drawElements'),
+    [0, 60, 90, 120].map(first => ['drawElements', gl.TRIANGLES, 30, gl.UNSIGNED_INT, first * 4]));
+  assert.deepEqual(draws(calls), []);
+  assert.deepEqual(usedProgram(calls), ['SKIN/depth', 'SKIN/cut', 'SKIN/depth']);
+});
+
+test('adjacent body and world mesh cast each visible range once in each eligible shadow replay', () => {
+  const { sp, calls, f } = pass();
+  const mesh = skinnedBody(five());
+  const near = [0, 1, 0, 1], far = [800, 1, 0, 1];
+  const moved = IDENTITY.slice();
+  moved[12] = 1;
+  const signChanged = IDENTITY.slice();
+  signChanged[12] = -0;
+  const geometry = [[0,30], [60,30], [90,30], [120,30]];
+  function check(filter, expected, duplicates, candidates = null) {
+    calls.length = 0;
+    const before = sp.stats.bodyDuplicateDraws;
+    const selected = candidates && { rec: candidates, n: candidates.length };
+    const n = sp.replay(f, VP, null, false, 0, 0, filter, true, selected);
+    assert.equal(n, expected * geometry.length);
+    assert.deepEqual(draws(calls), Array.from({ length: expected }, () => geometry).flat());
+    assert.equal(sp.stats.bodyDuplicateDraws - before, duplicates);
+  }
+  sp.recordCharacter(mesh, IDENTITY, near, true, true);
+  sp.recordCharacter(mesh, IDENTITY.slice());
+  sp.render(lampFrame(f));
+  assert.equal(sp.count, 2);
+  check(0, 1, 4);
+  check(2, 1, 4);
+  check(3, 1, 0);
+  check(1, 0, 0);
+  check(0, 1, 0, [1]);
+  check(0, 1, 0, [0]);
+  sp.discard();
+  sp.recordCharacter(mesh, IDENTITY, far, true);
+  sp.recordCharacter(mesh, IDENTITY, near);
+  check(0, 1, 0);
+  sp.discard();
+  sp.recordCharacter(mesh, IDENTITY, near, true);
+  sp.recordCharacter(mesh, IDENTITY, far);
+  check(0, 1, 0);
+  for (const matrix of [moved, signChanged]) {
+    sp.discard();
+    sp.recordCharacter(mesh, IDENTITY, near, true);
+    sp.recordCharacter(mesh, matrix, near);
+    check(0, 2, 0);
+  }
+  sp.discard();
+  sp.recordCharacter(mesh, IDENTITY, near, true);
+  sp.recordCharacter(mesh, IDENTITY, far);
+  sp.recordCharacter(mesh, IDENTITY, near);
+  check(0, 2, 0, [0, 2]);
+  sp.discard();
+  sp.recordCharacter(mesh, IDENTITY, near, true);
+  sp.recordCharacter(skinnedBody(five()), IDENTITY, near);
+  check(0, 2, 0);
+  sp.discard();
+  sp.recordCharacter(mesh, IDENTITY, near);
+  sp.recordCharacter(mesh, IDENTITY, near);
+  check(0, 2, 0);
 });

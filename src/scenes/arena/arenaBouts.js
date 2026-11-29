@@ -22,6 +22,7 @@
 //
 // Not a DFU member. Ledger A (ARENA).
 
+import { prepareArenaSamples } from '../../systems/soundscape/prepareSamples.js';
 import {
   newBout,
   boutTick,
@@ -144,7 +145,7 @@ export const CHEER_GAP_MS = ARENA_CHEER_MS + CHEER_SLACK_MS;
  *   now?: () => number, rng?: () => number,
  *   playerEntity: any, setPlayerBout?: (b: any) => void,
  *   say?: (line: string) => void, bark?: (line: string) => void, notice?: (lines: string[]) => void,
- *   sound?: { cue: (list: any[], near?: number) => void, bed: (mood: number, near?: number) => void, stop: () => void } | null,
+ *   sound?: { prepare?: (build: typeof prepareArenaSamples) => void, cue: (list: any[], near?: number) => void, bed: (mood: number, near?: number) => void, stop: () => void } | null,
  *   drawHud?: (model: any, o?: any) => void,
  *   renderer?: any, getTexture?: (archive: number) => Promise<any>, uploadRecordFrame?: (a: number, r: number, f: number) => void,
  *   pay?: (gold: number) => void, heal?: () => void, crime?: () => void, ladderChanged?: (ladder: any, out: any) => void,
@@ -212,6 +213,7 @@ export function createArenaBouts(deps) {
   // ── THE STAGE ───────────────────────────────────────────────────────────────────────────────────────────
   /** The host's floor now (or null): a new stage takes no bout of the old one's - the old one is gone, unsaid. */
   function setStage(s) {
+    if (s && typeof Worker !== 'undefined') deps.sound?.prepare?.(prepareArenaSamples);
     if (s === stage) return;
     if (cur && cur.stage !== s) dismiss();
     stage = s ?? null;

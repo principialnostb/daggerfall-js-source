@@ -16,7 +16,7 @@ import {
   setDfmodSources, attachedDfmods, setDfmodEnabled, dfmodEnabled, DFMOD_SHIPPED_PREF, DFMOD_OFF_PREF, GROUND_CACHE_SETS,
   dfmodGroundLayers, _resetDfmodForTests,
 } from '../../src/systems/dfmodTextures.js';
-import { VE_PACK_MODS, ON_BY_DEFAULT, vePackClient, vePackUrl, installVanillaEnhancedPack, _setVePackIoForTests } from '../../src/systems/vanillaEnhanced/vanillaEnhancedPack.js';
+import { VE_PACK_MODS, ON_BY_DEFAULT, vePackClient, vePackUrl, decodeServedPng, installVanillaEnhancedPack, _setVePackIoForTests } from '../../src/systems/vanillaEnhanced/vanillaEnhancedPack.js';
 import { mipFitSize } from '../../src/formats/resample.js';
 import { clearTextureReplacements } from '../../src/systems/textureReplacement.js';
 import { wearVanillaEnhanced, wearClassicTextures, veWorn, classicTexturesWorn, VE_ADDONS_PREF } from '../../src/systems/vanillaEnhanced/vanillaEnhanced.js';
@@ -116,10 +116,38 @@ test('AUDIT VE P1: the decode worker fetches, decodes, fits the picture to the t
     assert.deepEqual([r.msg.width, r.msg.height], [256, 256], 'whole when no detail is asked');
     r = await ask({ id: 3, url: 'missing#1x1' });
     assert.deepEqual([r.msg.id, r.msg.unsupported, /404/.test(r.msg.error)], [3, false, true]);
+    r = await ask({ id: 5, url: 'x#110x3', armorBase: { tiles: 11, metal: [2, 3, 4], trim: [10, 9, 9], clean: false } });
+    assert.deepEqual([r.msg.width, r.msg.height, r.msg.data.byteLength], [10, 3, 120]);
+    assert.deepEqual(r.transfer, [r.msg.data.buffer]);
+    assert.equal(r.transfer[0].byteLength, 120, 'only the composed base leaves the decoder');
     globalThis.OffscreenCanvas = undefined;
     r = await ask({ id: 4, url: 'x#1x1' });
     assert.deepEqual([r.msg.id, r.msg.unsupported], [4, true], 'no OffscreenCanvas in a worker: the page decodes instead');
   } finally { Object.assign(globalThis, saved); }
+});
+
+test('concurrent armour requests fall back to the same composite when worker readback is unavailable', async () => {
+  const recipe = { tiles: 11, metal: [2, 3, 4], trim: [10, 9, 9], clean: false };
+  let requests = 0;
+  const worker = () => ({
+    postMessage(msg) {
+      assert.deepEqual(msg.armorBase, recipe);
+      if (++requests === 1) setTimeout(() => this.onmessage({ data: { id: msg.id, error: 'no readback', unsupported: true } }), 0);
+    },
+    terminate() {},
+  });
+  const data = new Uint8Array(44);
+  data.set([1, 2, 3, 255]);
+  data.set([0, 255, 0, 255], 4);
+  data.set([9, 8, 7, 200], 12);
+  _setVePackIoForTests({ fetch: async () => data, decode: async bytes => ({ width: 11, height: 1, data: bytes }), worker });
+  try {
+    const images = await within(Promise.all([decodeServedPng('a', recipe), decodeServedPng('b', recipe)]));
+    assert.equal(requests, 2);
+    for (const image of images) assert.deepEqual(image, { width: 1, height: 1, data: Uint8Array.of(9, 8, 7, 200) });
+  } finally {
+    _setVePackIoForTests();
+  }
 });
 
 /** A fake decode worker: answers each ask with a 1x1 picture whose red is `red`, or as `mode` says. */

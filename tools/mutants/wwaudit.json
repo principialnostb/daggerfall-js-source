@@ -291,7 +291,7 @@
   },
   {
     "name": "WWAUDIT-C2-modl-required",
-    "file": "src/formats/morrowind/mwFirstPerson.js",
+    "file": "src/formats/morrowind/mwArmRecords.js",
     "old": "  return e.id && (e.model || e.parts.length) ? e : null;",
     "new": "  return e.id && e.model ? e : null;",
     "tests": [
@@ -301,7 +301,7 @@
   },
   {
     "name": "WWAUDIT-C2-version-left",
-    "file": "src/formats/morrowind/mwFirstPerson.js",
+    "file": "src/formats/morrowind/mwArmRecords.js",
     "old": "export const ARM_RECORDS_VERSION = 6;",
     "new": "export const ARM_RECORDS_VERSION = 2;",
     "tests": [

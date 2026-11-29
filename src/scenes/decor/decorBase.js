@@ -53,6 +53,7 @@ export function standRoomHidden(base, list) {
 export function createBaseRoom({ drawList, batches, lights, collider }) {
   /** @type {Map<string, any>} */
   const pieces = new Map();
+  let individualDraws = null;
   /** names the room was told to keep out that it does not have (a layout its data set lays otherwise): kept, unread */
   /** @type {Set<string>} */
   const stray = new Set();
@@ -68,6 +69,7 @@ export function createBaseRoom({ drawList, batches, lights, collider }) {
     p.hidden = true;
     if (p.draw) {
       drop(drawList, p.draw);
+      if (individualDraws) drop(individualDraws, p.draw);
       lateSolidsOf(collider)?.remove(baseBucketOf(key));
     } // DECOR-CLEAR: or its triangles withheld
     if (p.furniture) p.furniture.hidden = true;
@@ -81,6 +83,7 @@ export function createBaseRoom({ drawList, batches, lights, collider }) {
     p.hidden = false;
     if (p.draw) {
       drawList.push(p.draw);
+      if (individualDraws) individualDraws.push(p.draw);
       // DECOR-CLEAR: through the collider's gate - put back round the body it guards, solid once the body is clear of it
       if (p.cpu?.positions && p.cpu?.indices)
         lateSolidsOf(collider)?.add(baseBucketOf(key), p.cpu.positions, p.cpu.indices, p.matrix);
@@ -92,6 +95,8 @@ export function createBaseRoom({ drawList, batches, lights, collider }) {
   }
 
   return {
+    /** Editable props leave both the automap and the individual draw pass. An unbatched room shares one list. */
+    trackIndividualDraws(list) { individualDraws = list === drawList ? null : list; },
     /** A prop model as the build stood it: its draw entry (never the merge), its geometry, where it stands. */
     addModel(key, { model, draw, cpu, matrix, at, aabb = null }) {
       const bounds = aabb?.min && aabb?.max ? { min: aabb.min.slice(), max: aabb.max.slice() } : null;

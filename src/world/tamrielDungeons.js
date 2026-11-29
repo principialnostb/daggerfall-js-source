@@ -68,7 +68,9 @@ export function lairPixelOfId(id) {
 
 const idOf = (l) => (l?.mapTableData?.mapId ?? 0) >>> 0;
 const isBorder = (b) => /^b/i.test(b?.blockName ?? '');
-const interiorCount = (l) => l.dungeon.blocks.filter((b) => !isBorder(b)).length;
+// Counts belong to the pool snapshot built from the archive rows. A new pool has its own counts.
+const blockCountsByPool = new WeakMap();
+export const pooledBlockCounts = (pools) => blockCountsByPool.get(pools);
 
 /**
  * THE TEMPLATES from the game's rows: a list a kind (LAIR_TYPES), in map-id order - an exterior and a dungeon with blocks
@@ -77,7 +79,7 @@ const interiorCount = (l) => l.dungeon.blocks.filter((b) => !isBorder(b)).length
  * @returns {Map<number, any[]>}
  */
 export function lairTemplates(rows, isMain = () => false) {
-  const list = [...(rows ?? [])].filter((l) => l?.exterior?.exteriorData && l.hasDungeon && l.dungeon?.blocks?.length && interiorCount(l) > 0
+  const list = [...(rows ?? [])].filter((l) => l?.exterior?.exteriorData && l.hasDungeon && l.dungeon?.blocks?.length && l.dungeon.blocks.some((b) => !isBorder(b))
     && !l.spawned && !l.ether && !l.arena && !l.country && !isMain(idOf(l)));
   const out = new Map();
   for (const type of LAIR_TYPES) out.set(type, list.filter((l) => l.mapTableData?.locationType === type).sort((a, b) => idOf(a) - idOf(b)));
@@ -92,19 +94,25 @@ export function lairTemplates(rows, isMain = () => false) {
  */
 export function lairPools(templates) {
   const out = new Map();
+  const counts = new WeakMap();
+  blockCountsByPool.set(out, counts);
   const all = [...templates.values()].flat().sort((a, b) => idOf(a) - idOf(b));
   for (const l of all) {
     const t = l.mapTableData?.dungeonType;
     if (!out.has(t)) out.set(t, { interior: [], start: [], border: [], seen: new Set() });
     const pool = out.get(t);
+    let interiors = 0;
     for (const b of l.dungeon.blocks) {
-      const k = `${isBorder(b) ? 'b' : b.isStartingBlock ? 's' : 'i'}:${b.blockName}`;
+      const border = isBorder(b);
+      if (!border) interiors++;
+      const k = `${border ? 'b' : b.isStartingBlock ? 's' : 'i'}:${b.blockName}`;
       if (!pool.seen.has(k)) {
         pool.seen.add(k);
-        (isBorder(b) ? pool.border : b.isStartingBlock ? pool.start : pool.interior).push(b);
+        (border ? pool.border : b.isStartingBlock ? pool.start : pool.interior).push(b);
       }
-      if (!isBorder(b) && b.isStartingBlock && !pool.seen.has(`i:${b.blockName}`)) { pool.seen.add(`i:${b.blockName}`); pool.interior.push(b); }
+      if (!border && b.isStartingBlock && !pool.seen.has(`i:${b.blockName}`)) { pool.seen.add(`i:${b.blockName}`); pool.interior.push(b); }
     }
+    counts.set(l, interiors);
   }
   for (const pool of out.values()) delete pool.seen;
   return out;

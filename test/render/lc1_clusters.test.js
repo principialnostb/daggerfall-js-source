@@ -287,3 +287,31 @@ test('AUDIT LC1: THE NEAR BAND - a fragment nearer the eye than CLUSTER_NEAR (th
   assert.equal(cellsOfSphere(-1.8, 0, -0.3, 2, near, box, 0), true); assert.equal(box[6], 1, 'flagged: it reaches into the band');
   assert.equal(cellsOfSphere(0, 0, -10, 1, near, box, 0), true); assert.equal(box[6], 0, 'ten ahead: not flagged');
 });
+
+test('cluster bands reuse only an identical cell list and restore changed or newly allocated textures', () => {
+  const { calls, canvas } = recordingGl();
+  const r = new Renderer(canvas);
+  const src = new Float32Array([0, 0, -9, 1.2, 2, 0, -12, 2.2]);
+  const view = new Float32Array(VIEW);
+  const sp = r._clusters;
+  const draw = (lightCount) => {
+    calls.length = 0;
+    assert.ok(buildLightClusters(src, lightCount, view, PROJ, sp));
+    r._uploadClusterBand(sp, 0, 0);
+    return calls.filter(c => c[0] === 'texSubImage2D').length;
+  };
+  assert.equal(draw(2), 2);
+  const occupied = sp.grid.slice();
+  view[12] += 1e-6;
+  assert.equal(draw(2), 0, 'a moving camera whose lights still cover the same cells');
+  src[0] += 1e-5;
+  assert.equal(draw(2), 0, 'in-place light movement within its cells');
+  view[12] += 4;
+  assert.equal(draw(2), 2);
+  assert.notDeepEqual(sp.grid, occupied);
+  r._clusterTex = { ...r._clusterTex };
+  assert.equal(draw(2), 2, 'new texture storage needs its initial data');
+  assert.equal(draw(0), 1, 'empty grid clears the previous lighting');
+  assert.equal(draw(0), 0);
+  assert.equal(draw(2), 2);
+});

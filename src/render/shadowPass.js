@@ -1,3 +1,5 @@
+import { drawCharacterTriangles } from './characterTriangles.js';
+import { indexShadowCells, visibleShadowRuns } from './shadowCellBlocks.js';
 import { PointShadowMembership } from './pointShadowMembership.js';
 // @ts-check
 // EL2 (2026-09-17, the Enhanced Lighting arc, tier two - SHADOWS).
@@ -1031,11 +1033,38 @@ void main() {
   gl_FragDepth = texelFetch(uCache, ivec3(gl_FragCoord.xy, uLayer), 0).r;
 }`;
 
+// A static batch may occupy any draw slot as visibility changes. Its transformed
+// arrays belong to the mesh for as long as it keeps being submitted. Only one
+// record borrows them at a time, so rebasing simultaneous placements stays exact.
+function returnStaticSpheres(r) {
+  const e = r.staticSpheres;
+  if (!e) return;
+  e.busy = false;
+  r.subSpheres = r.slotSubs;
+  r.cellSpheres = r.slotCells;
+  r.staticSpheres = r.slotSubs = r.slotCells = null;
+}
+
 /** AUDIT REACH: what _dynamicNear answers - nothing near, a swaying flat alone (the slow cadence), a mover.
  *  AUDIT MWNPC16-18 A2: or Morrowind bodies alone (DYN_BODY) - redrawn only when one of them changed (_dynamicNear's
  *  `_bodySig`, against the slot's own): a body stood out of the view is never posed, and it held its lamps' six dynamic
  *  faces redrawn every frame to draw it as it was. */
 const DYN_NONE = 0, DYN_SWAY = 1, DYN_MOVER = 2, DYN_BODY = 3;
+function bindShadowMesh(gl, P, r, use, frame, vao) {
+  const prog = r.cut > 0 ? P.meshCut : P.mesh;
+  use(prog);
+  gl.uniformMatrix4fv(prog.model, false, r.matrix);
+  if (r.cut > 0) gl.uniform1f(prog.cut, r.cut);
+  frame.bindVao(vao);
+}
+
+function sameShadowMatrix(previous, current) {
+  for (let i = 0; i < 16; i++) {
+    if (!Object.is(previous[i], current[i])) return false;
+  }
+  return true;
+}
+
 const REC_MESH = 0, REC_TERRAIN = 1, REC_BB = 2, REC_CHAR = 3;   // EL7: the character rigs cast
 const REPLAY_ALL = 0, REPLAY_STATIC = 1, REPLAY_DYNAMIC = 2, REPLAY_LO = 3;   // SC1: what a replay draws; DISC29-E: the lo tier's - the still, and a flat that only animates where it stands
 /**
@@ -1204,9 +1233,11 @@ export class ShadowPass {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
     // the pool: records are minted once and reused by index
-    /** @type {Array<{kind:number, mesh:any, matrix:Float32Array, texRemap:any, surface:any, arrayTex:any, tilemapTex:any, tileSize:number, batches:any, flatWind:Float32Array, windfall:Float32Array, wfSway:Float32Array|null, wfAxis:Float32Array|null, right:Float32Array, up:Float32Array, bounded:boolean, sphere:Float32Array, subSpheres:Float32Array, cellSpheres:Float32Array, dynamic:boolean, cut:number, body:boolean, anchored:boolean, look:number, matrixBits:Int32Array|null}>} */
+    /** @type {Array<{kind:number, mesh:any, matrix:Float32Array, texRemap:any, surface:any, arrayTex:any, tilemapTex:any, tileSize:number, batches:any, flatWind:Float32Array, windfall:Float32Array, wfSway:Float32Array|null, wfAxis:Float32Array|null, right:Float32Array, up:Float32Array, bounded:boolean, sphere:Float32Array, subSpheres:Float32Array, cellSpheres:Float32Array, dynamic:boolean, cut:number, body:boolean, anchored:boolean, look:number, matrixBits:Int32Array|null, staticSpheres:any, slotSubs:Float32Array|null, slotCells:Float32Array|null}>} */
     this.records = [];
     this._posedCasters = [];
+    this._staticSpheres = new Map();
+    this._sphereFrame = 0;
     this.count = 0;
     this.recording = true;
     this.sunVP = SHADOW_CASCADES.map(() => new Float32Array(16));
@@ -1218,6 +1249,7 @@ export class ShadowPass {
     this.shadowIndex = new Int32Array(SHADOW_POINT_CASTERS).fill(-1);
     this.casterOf = new Int32Array(SHADOW_CASTER_TABLE).fill(-1);   // EL8
     this.casters = 0;
+    this._projectionReplay = 0;
     this.frameNo = 0;   // EL8: the cadence's clock
     this._slotLight = new Float32Array(4 * SHADOW_POINT_CASTERS).fill(NaN);   // EL8: the light each slot's layers were last drawn from
     this._slotId = new Float64Array(SHADOW_POINT_CASTERS);   // LIGHT-ID: ...and its identity (render/lightId.js; NO_LIGHT_ID: none, or an anonymous light)
@@ -1227,7 +1259,7 @@ export class ShadowPass {
     this._sunScaleK = 1;   // AUDIT DEEP R-3: the cascades' scale the maps were last drawn at
     this.kind = null;
     /** per-frame counts, for a probe */
-    this.stats = { records: 0, sunDraws: 0, pointDraws: 0, culled: 0, cascadesDrawn: 0, facesDrawn: 0, staticFaces: 0, dynFaces: 0, moverFaces: 0, blits: 0, cachedSlots: 0, loSlots: 0, loFaces: 0, selfLamps: 0 };   // SC1: the faces split, the blits, the slots served from the cache; DISC15: the lo tier's slots and faces; LIGHT-ID: the faces of lights that moved, drawn whole
+    this.stats = { records: 0, bodyDuplicateDraws: 0, sunDraws: 0, pointDraws: 0, culled: 0, cascadesDrawn: 0, facesDrawn: 0, staticFaces: 0, dynFaces: 0, moverFaces: 0, blits: 0, cachedSlots: 0, loSlots: 0, loFaces: 0, selfLamps: 0 };   // SC1: the faces split, the blits, the slots served from the cache; DISC15: the lo tier's slots and faces; LIGHT-ID: the faces of lights that moved, drawn whole
     // AUDIT 637 B7: `culled` counts what a replay's own tests culled. A lantern face walks its candidates alone (PERF-SHADOW1),
     // so what it cannot reach it never asks - and never counts: the perf meter's `culled` is the sun's, the air's and the
     // faces' own culls of what the cube kept, smaller than it read before the pre-pass for the same frame.
@@ -1268,6 +1300,7 @@ export class ShadowPass {
     this._casterMembership = new PointShadowMembership(SHADOW_POINT_CASTERS, cubeKeeps);
     this._candOpen = new Int32Array(SHADOW_POINT_CASTERS);
     this._candQuads = new Uint8Array(SHADOW_POINT_CASTERS);
+    this._staticCandidateRanks = -1;
     this._candWalked = false;   // AUDIT 637 B3: this frame's walk made (render clears it; _candFor makes it on the first ask)
     // PERF-SUN3: each sun cascade's candidates this frame (_sunCandidates) - the lanterns' shape - with the planes they
     // were found by, one set a cascade
@@ -1444,12 +1477,12 @@ export class ShadowPass {
     let r = this.records[this.count];
     if (!r) {
       r = { kind: 0, mesh: null, matrix: new Float32Array(16), texRemap: null, surface: null, arrayTex: null, tilemapTex: null, tileSize: 0, batches: null, flatWind: new Float32Array(4), windfall: new Float32Array(8), wfSway: null, wfAxis: null, right: new Float32Array(3), up: new Float32Array(3),
-        bounded: false, sphere: new Float32Array(4), subSpheres: new Float32Array(0), cellSpheres: new Float32Array(0), dynamic: false, cut: 0,   // EL5: the world-space spheres, the record's and its sub-meshes'; LA-AUDIT A1: and its shadow cells'; SC1: moved since last frame
+        staticSpheres: null, slotSubs: null, slotCells: null, bounded: false, sphere: new Float32Array(4), subSpheres: new Float32Array(0), cellSpheres: new Float32Array(0), dynamic: false, cut: 0,   // EL5: the world-space spheres, the record's and its sub-meshes'; LA-AUDIT A1: and its shadow cells'; SC1: moved since last frame
         body: false, anchored: false, look: 0, matrixBits: null };   // AUDIT MWNPC16-18: a Morrowind body's record (recordShadowBody's) - it never walks (A3, the lo tier); its look this frame (A2)
       r.matrixBits = new Int32Array(r.matrix.buffer);
       r.wfSway = r.windfall.subarray(0, 4); r.wfAxis = r.windfall.subarray(4, 8);   // WINDFALL1: the law's two vec4s, viewed once
       this.records[this.count] = r;
-    }
+    } else if (r.staticSpheres) returnStaticSpheres(r);
     this.count++;
     return r;
   }
@@ -1549,6 +1582,7 @@ export class ShadowPass {
       if (!r.bounded) continue;
       r.sphere[0] += offset[0]; r.sphere[1] += offset[1]; r.sphere[2] += offset[2];
       for (let j = 0; j + 3 < r.subSpheres.length; j += 4) if (r.subSpheres[j + 3] >= 0) { r.subSpheres[j] += offset[0]; r.subSpheres[j + 1] += offset[1]; r.subSpheres[j + 2] += offset[2]; }
+      if (r.staticSpheres) r.staticSpheres.cellBlocks = null;
       for (let j = 0; j + 3 < r.cellSpheres.length; j += 4) { r.cellSpheres[j] += offset[0]; r.cellSpheres[j + 1] += offset[1]; r.cellSpheres[j + 2] += offset[2]; }   // LA-AUDIT A1
     }
   }
@@ -1717,17 +1751,41 @@ export class ShadowPass {
     if (mesh._vertSeen !== g) { mesh._vertSeen = g; mesh._vertMovedAt = this.frameNo; }
     return mesh._vertMovedAt !== undefined && this.frameNo - mesh._vertMovedAt < SHADOW_DYNAMIC_HOLD;
   }
+  _borrowStaticSpheres(r, mesh, matrix) {
+    let e = this._staticSpheres.get(mesh);
+    if (e?.busy) return false; // a second placement this frame uses the draw slot's own scratch
+    if (!e || e.subs.length !== mesh.subMeshes.length * 4 || e.cells.length !== (mesh.shadowCells?.length ?? 0) * 4) {
+      e = { origin: -1, geometry: -1, seen: 0, busy: false, matrix: new Float32Array(16), sphere: new Float32Array(4),
+        subs: new Float32Array(mesh.subMeshes.length * 4), cells: new Float32Array((mesh.shadowCells?.length ?? 0) * 4) };
+      this._staticSpheres.set(mesh, e);
+    }
+    e.seen = this._sphereFrame;
+    e.busy = true;
+    r.staticSpheres = e;
+    r.slotSubs = r.subSpheres; r.slotCells = r.cellSpheres;
+    r.subSpheres = e.subs; r.cellSpheres = e.cells;
+    if (e.origin === this._shiftGen && e.geometry === (mesh._vertGen ?? 0) && sameShadowMatrix(e.matrix, matrix)) {
+      r.sphere.set(e.sphere);
+      return true;
+    }
+    e.origin = this._shiftGen;
+    e.geometry = mesh._vertGen ?? 0;
+    e.matrix.set(matrix);
+    return false;
+  }
   /** A solid's draw recorded for the maps - `cut` (AUDIT BAY A12) the share of it a fading ship's dissolve cuts
    *  (renderer.js setDissolve; 0 whole): drawn with DEPTH_CUT_FS, and never a cache's (a fading thing is no still one). */
   recordMesh(mesh, matrix, texRemap, cut = 0) {
     const r = this._rec(); if (!r) return;
+    const sameBounds = mesh.staticShadowBounds && mesh.bounds && matrix instanceof Float32Array &&
+      this._borrowStaticSpheres(r, mesh, matrix);
     r.kind = REC_MESH; r.mesh = mesh; r.matrix.set(matrix); r.texRemap = texRemap;
     r.cut = cut;
     const moved = this._moved(mesh, matrix), reshaped = this._reshaped(mesh);   // AUDIT PRE-MERGE 0928 R1: both asked every record - each keeps its own memory
     r.dynamic = moved || reshaped || r.cut > 0;   // SC1
     // EL5: the spheres, in the world, once per record (a mesh without bounds is drawn by every replay)
     r.bounded = !!mesh.bounds;
-    if (r.bounded) {
+    if (r.bounded && !sameBounds) {
       const sc = matrixScale(matrix);   // PERF-EXT4: the matrix's scale once, for the mesh's sphere and every sub-mesh's
       transformSphereScaled(matrix, mesh.bounds, sc, r.sphere);
       const subs = mesh.subMeshes;
@@ -1740,6 +1798,10 @@ export class ShadowPass {
       if (cells) {
         if (r.cellSpheres.length < cells.length * 4) r.cellSpheres = new Float32Array(cells.length * 4);
         for (let i = 0; i < cells.length; i++) transformSphereScaled(matrix, cells[i]._bounds, sc, r.cellSpheres, i * 4);
+      }
+      if (r.staticSpheres) {
+        r.staticSpheres.sphere.set(r.sphere);
+        r.staticSpheres.cellBlocks = cells && !mesh._evAnyCut ? indexShadowCells(r.cellSpheres, cells, r.staticSpheres.cellBlocks) : null;
       }
     }
   }
@@ -1887,8 +1949,16 @@ export class ShadowPass {
     }
   }
 
-  discard() {
-    for (let i = 0; i < this.count; i++) { const r = this.records[i]; r.mesh = null; r.surface = null; r.batches = null; r.texRemap = null; }
+  discard(dropStatic = false) {
+    for (let i = 0; i < this.count; i++) {
+      const r = this.records[i];
+      if (r.staticSpheres) returnStaticSpheres(r);
+      r.mesh = null; r.surface = null; r.batches = null; r.texRemap = null;
+    }
+    // Drop entries as soon as a full recording went by without the mesh.
+    if (dropStatic) this._staticSpheres.clear();
+    else for (const [mesh, e] of this._staticSpheres) if (mesh._dead || e.seen !== this._sphereFrame) this._staticSpheres.delete(mesh);
+    this._sphereFrame++;
     this.count = 0;
     this._posedCasters.length = 0;
     this._selfCard = null;
@@ -1902,7 +1972,7 @@ export class ShadowPass {
   render(f) {
     const gl = this.gl;
     this._refreshPosedCasters();
-    this.stats.records = this.count; this.stats.sunDraws = 0; this.stats.pointDraws = 0; this.stats.culled = 0;
+    this.stats.records = this.count; this.stats.bodyDuplicateDraws = 0; this.stats.sunDraws = 0; this.stats.pointDraws = 0; this.stats.culled = 0;
     SHADOW_TUNING.steady = SHADOW_TUNING.override ?? !!getPref('steadyShadows');
     SHADOW_TUNING.debug = SHADOW_TUNING.debugForce ?? !!getPref('shadowDebug');   // FLICKER-FIX: the Shadow debug log chip (debugForce: the console's)
     // STEADY-BALANCE: the calmer eye is its OWN chip now (prefs 'calmEye', off by default), no longer ridden on Steady
@@ -1953,15 +2023,16 @@ export class ShadowPass {
       this._right[0] = ld[2] / rl; this._right[1] = 0; this._right[2] = -ld[0] / rl;
       const last = SHADOW_CASCADES.length - 1;
       this._sunReachOn = this._sunReachFor(f.eye, sunDir, k);   // the near cascades' read reach, for the walk below
-      const sunCand = SHADOW_TUNING.sunPrepass !== false ? this._sunCandidates(this._sunVPNew) : null;   // PERF-SUN3
-      for (let c = 0; c < SHADOW_CASCADES.length; c++) {
-        // EL8: the far cascade every other frame (its map keeps its matrix until it is drawn again); a cascade never drawn is drawn now
-        if (c === last && this._sunDrawn[c] && !SHADOW_TUNING.steady && this.frameNo % SHADOW_FAR_CASCADE_EVERY !== 0) continue;
+      // A held far map keeps its existing geometry and matrix. Only prepare the cascades that will draw.
+      const holdFar = this._sunDrawn[last] && !SHADOW_TUNING.steady && this.frameNo % SHADOW_FAR_CASCADE_EVERY !== 0;
+      const lastDrawn = holdFar ? last - 1 : last;
+      const sunCand = SHADOW_TUNING.sunPrepass !== false ? this._sunCandidates(this._sunVPNew, lastDrawn) : null;
+      for (let c = 0; c <= lastDrawn; c++) {
         this.sunVP[c].set(this._sunVPNew[c]);
         gl.bindFramebuffer(gl.FRAMEBUFFER, this.sunFbos[c]);
         this._viewport(SHADOW_SUN_SIZE);
         gl.clear(gl.DEPTH_BUFFER_BIT);
-        this.stats.sunDraws += this.replay(f, this.sunVP[c], null, false, SHADOW_CASCADE_MIN_RADIUS_TEXELS * sunTexelWorld(c, k), sunTexelWorld(c, k), REPLAY_ALL, true, sunCand ? sunCand[c] : null);   // F5: the small solids; WEEDS1: and the small SPRITES, which F5's sphere test cannot see casters skipped by the cascade's texel
+        this.stats.sunDraws += this.replay(f, this.sunVP[c], null, false, SHADOW_CASCADE_MIN_RADIUS_TEXELS * sunTexelWorld(c, k), sunTexelWorld(c, k), REPLAY_ALL, true, sunCand ? sunCand[c] : null, sunCand ? this._sunCandPlanes[c] : null);   // F5: the small solids; WEEDS1: and the small SPRITES, which F5's sphere test cannot see casters skipped by the cascade's texel
         this._sunDrawn[c] = 1; this.stats.cascadesDrawn++;
       }
       for (let c = 0; c < SHADOW_CASCADES.length; c++) { this.sunParams[c] = SHADOW_CASCADES[c] * k; this.sunTexel[c] = sunTexelWorld(c, k); this._sunVPFlat.set(this.sunVP[c], c * 16); }
@@ -2013,10 +2084,12 @@ export class ShadowPass {
     }
     // LA-SHADOW4: each rank's far - the one its slot's map was drawn to, held across the flicker, when the slot is its own
     const farOf = this._farOf;
+    let changedRanks = 0;
     for (let rank = 0; rank < casters.length; rank++) {
       const i = casters[rank], o = slotOf[rank] * 4;
       const same = samePlace(sl, o, L, i * 4);   // AUDIT FLICKER P3
       farOf[rank] = same ? heldShadowFar(sl[o + 3], L[i * 4 + 3]) : shadowFarFor(L[i * 4 + 3]);
+      if (!same || sl[o + 3] !== farOf[rank]) changedRanks |= 1 << rank;
     }
     // PERF-SHADOW1: one walk, every lantern's six faces (_candFor). AUDIT 637 B3: made by the first lantern that walks
     // this frame - a face it draws, or its dynamic scan in a frame with a dynamic record - never up front: a still town
@@ -2026,6 +2099,7 @@ export class ShadowPass {
     this._candWalked = false;
     let anyDyn = false;
     for (let i = 0; i < this.count; i++) if (this.records[i].dynamic) { anyDyn = true; break; }
+    this._staticCandidateRanks = (1 << casters.length) - 1;
     if (this.cacheOn && casters.length) {
       // PERF-EXT3: every ranked caster's static signature in ONE walk, before the loop that reads them - with the
       // pos and the shadow's far the loop takes (below), so a signature is the one its own walk would have folded
@@ -2035,6 +2109,15 @@ export class ShadowPass {
         cp[rank * 4] = L[i * 4]; cp[rank * 4 + 1] = L[i * 4 + 1]; cp[rank * 4 + 2] = L[i * 4 + 2]; cp[rank * 4 + 3] = farOf[rank];
       }
       this._staticSignatures(cp, casters.length, this._sigOut, !f.everyLight);   // the review: a room drawn whole by the sphere
+      // A valid static cube only needs movers until its light, range or static contents change.
+      // Determine this for every rank before the shared candidate walk, even if another lamp starts it.
+      let rebuild = changedRanks;
+      for (let rank = 0; rank < casters.length; rank++) {
+        const k = slotOf[rank];
+        if (!this._slotCached[k]
+            || this._slotSig[k * 2] !== this._sigOut[rank * 2] || this._slotSig[k * 2 + 1] !== this._sigOut[rank * 2 + 1]) rebuild |= 1 << rank;
+      }
+      this._staticCandidateRanks = rebuild;
     }
     let selfN = 0;   // AUDIT FLICKER P2: the card's lamps this frame, held for the next
     for (let rank = 0; rank < casters.length; rank++) {
@@ -2048,7 +2131,7 @@ export class ShadowPass {
       const far = farOf[rank];
       // EL8: the slot's layers are drawn again when its light changed (position or range), every frame for the nearest lights, every third otherwise
       const o = k * 4;
-      const changed = !(samePlace(sl, o, pos, 0) && sl[o + 3] === far);   // AUDIT FLICKER P3: a floating-origin shift is no change
+      const changed = (changedRanks & (1 << rank)) !== 0;   // AUDIT FLICKER P3: a floating-origin shift is no change
       const near = nearestRank(casters, L, f.eye, rank) < SHADOW_NEAR_CASTERS;   // SC1: by the light's RANK - the nearest two, whatever slot they hold; AUDIT DISC7 C6: its TRUE rank, not the keep margin's
       // DISC24-C: the player's own card casts only into a map redrawn EVERY frame (see SELF CARD above replay), and a
       // slot whose live layers disagree with that is redrawn now - never left holding the card a frame after its rank
@@ -2095,7 +2178,7 @@ export class ShadowPass {
       } else {
         // SC1: the static cache, drawn only when the light or the static set in its reach changed
         const sigHash = this._sigOut[rank * 2], sigCount = this._sigOut[rank * 2 + 1];   // PERF-EXT3: folded above
-        const staticStale = changed || !this._slotCached[k] || this._slotSig[k * 2] !== sigHash || this._slotSig[k * 2 + 1] !== sigCount;
+        const staticStale = (this._staticCandidateRanks & (1 << rank)) !== 0;
         let matrices = false;
         if (staticStale) {
           const cand = this._candFor(rank, L, casters, farOf);
@@ -2120,9 +2203,10 @@ export class ShadowPass {
         // layers' movers were drawn with (_moversSame), over the same cache, from the same place, for the same card, a
         // redraw would write back the very texels it copied over: the faces stand as they are. (SHADOW_TUNING.moverHold
         // false: every due redraw is drawn - the schedule's pins, and the hold's oracle.)
+        // Static faces have consumed their list. Only moving casters can affect the memo or the six dynamic faces.
+        const cand = redraw ? this._candFor(rank, L, casters, farOf) : null;
+        if (cand) this._candidateQuads(rank, true);
         if (redraw && dynNear === DYN_MOVER && SHADOW_TUNING.moverHold !== false) {
-          const cand = this._candFor(rank, L, casters, farOf);
-          if (cand) this._candidateQuads(rank);   // the lists the redraw walks: a placed wood still in them can be drawn
           const same = this._moversSame(k, f, pos, far, selfNear, cand);
           if (same && !staticStale && this._slotLiveDyn[k] && !selfMoved) {
             redraw = false;
@@ -2130,8 +2214,6 @@ export class ShadowPass {
           }
         } else if (redraw) this._moverMemoN[k] = -1;   // a sway's or a body's redraw keeps no memo of what it drew
         if (redraw) {
-          const cand = this._candFor(rank, L, casters, farOf);
-          if (cand) this._candidateQuads(rank);   // PERF-SHADOW1 (a no-op when the static faces asked it above)
           this._blitSlot(k, f.bindVao, staticStale ? FACES_ALL : this._dirtyFaces(k));   // CACHE-COPY: by a draw; PERF-FACE: only the faces that hold more than the cache
           if (!matrices) pointFaceMatrices(pos, far, this.faceVP);
           for (let face = 0; face < 6; face++) {
@@ -2345,20 +2427,24 @@ export class ShadowPass {
       c.rec[c.n] = i;
       return c.n++;
     };
-    const sp = this._bSphere;
+    const sp = this._bSphere, staticRanks = live & this._staticCandidateRanks;
     for (let i = 0; i < this.count; i++) {
       const r = this.records[i];
       if (r.kind !== REC_BB) {
-        for (let ranks = this._casterMembership.ranks(r, r.bounded ? r.sphere : null); ranks; ranks &= ranks - 1) {
+        const wanted = r.dynamic ? live : staticRanks;
+        if (!wanted) continue;
+        for (let ranks = this._casterMembership.ranks(r, r.bounded ? r.sphere : null) & wanted; ranks; ranks &= ranks - 1) {
           add(31 - Math.clz32(ranks & -ranks), i);
         }
         continue;
       }
       for (let k = 0; k < nC; k++) open[k] = -1;
       for (const b of r.batches) {
-        if (!b) continue;   // the replay's first question drops it too
+        if (!b) continue;
+        const wanted = b._shDyn ? live : staticRanks;
+        if (!wanted) continue;
         const c = batchSphere(b, sp);   // none: every face takes it (and one with a NaN in it cubeKeeps keeps)
-        for (let ranks = this._casterMembership.ranks(b, c); ranks; ranks &= ranks - 1) {
+        for (let ranks = this._casterMembership.ranks(b, c) & wanted; ranks; ranks &= ranks - 1) {
           const k = 31 - Math.clz32(ranks & -ranks);
           if (b._place) quads[k] = 1;   // its quads asked if this lantern draws (_candidateQuads)
           let j = open[k];
@@ -2386,22 +2472,27 @@ export class ShadowPass {
    * placement), and one whose lists hold no placed batch has nothing to ask.
    * @param {number} rank
    */
-  _candidateQuads(rank) {
+  _candidateQuads(rank, dynamicOnly = false) {
     const cand = this._candOf[rank];
-    if (!cand || !this._candQuads[rank]) return;
+    const checkQuads = this._candQuads[rank];
+    // A cached rank was populated with movers alone; it has no static entries to remove.
+    dynamicOnly = dynamicOnly && (this._staticCandidateRanks & (1 << rank)) !== 0;
+    if (!cand || (!dynamicOnly && !checkQuads)) return;
     this._candQuads[rank] = 0;
     const lim = this._candLim, o = rank * 5, sp = this._bSphere, cube = this._cubeArgs;
     const rec = cand.rec, bb = cand.bb, counts = cand.bn;
     let w = 0;
     for (let j = 0; j < cand.n; j++) {
       const r = this.records[rec[j]];
+      if (dynamicOnly && r.kind !== REC_BB && !r.dynamic) continue;
       if (r.kind === REC_BB) {
         const list = bb[j], n = counts[j];
         const wl = Math.hypot(r.flatWind[0], r.flatWind[1]), law = windfallLawOn(r.windfall);   // the record's wind, for its quads' lean (quadRadius)
         let m = 0;
         for (let t = 0; t < n; t++) {
           const b = list[t];
-          if (b._place) {
+          if (dynamicOnly && !b._shDyn) continue;
+          if (checkQuads && b._place) {
             const c = batchSphere(b, sp);
             if (c && c[0] === c[0] && c[1] === c[1] && c[2] === c[2] && c[3] === c[3]) {
               const rad = quadRadius(r, wl, law, b);
@@ -2635,15 +2726,19 @@ export class ShadowPass {
    * units in, and float32 rounds a plane by far less at the game's coordinates (a ten-thousandth by the floating
    * origin, under a hundredth 120 km out) - so each list holds exactly what its cascade's sphere test takes, less, in
    * the two near cascades, what lies past their read reach (_sunReachFor). The replay walks its list in the records'
-   * own order and still asks every question it asked (the planes again, F5's radius, WEEDS1's height, the placements).
+   * own order. Each accepted root already passed the same planes used by its replay; sub-meshes and individual placements still test theirs.
    *
    * Every list is filled as the lanterns' are (_casterCandidates' shape: record indices and, of a billboard list, the
    * flats, counted in `bn`); discard() empties them. Answers this._sunCands, one list a cascade.
-   * @param {ArrayLike<Float32Array>} vps  this frame's cascade matrices (the far cascade's even on a frame it is held)
+   * @param {ArrayLike<Float32Array>} vps  this frame's cascade matrices
+   * @param {number} lastDrawn  outermost cascade to be redrawn this frame
    */
-  _sunCandidates(vps) {
+  _sunCandidates(vps, lastDrawn = SHADOW_CASCADES.length - 1) {
     const out = this._sunCands, planes = this._sunCandPlanes, last = SHADOW_CASCADES.length - 1;
-    for (let c = 0; c <= last; c++) { spherePlanes(vps[c], planes[c]); out[c].n = 0; }
+    for (let c = 0; c <= last; c++) {
+      out[c].n = 0;
+      if (c <= lastDrawn) spherePlanes(vps[c], planes[c]);
+    }
     const add = (c, i) => {
       const L = out[c];
       if (L.n === L.rec.length) { const g = new Int32Array(L.rec.length * 2); g.set(L.rec); L.rec = g; }
@@ -2660,7 +2755,7 @@ export class ShadowPass {
     for (let i = 0; i < this.count; i++) {
       const r = this.records[i];
       if (r.kind !== REC_BB) {
-        for (let c = last; c >= 0; c--) {
+        for (let c = lastDrawn; c >= 0; c--) {
           if (!recordVisible(planes[c], r)) break;
           if (c < last && reach && this._solidPastReach(r, this._reach[6 + c])) break;
           add(c, i);
@@ -2673,7 +2768,7 @@ export class ShadowPass {
       for (const b of r.batches) {
         if (!b) continue;
         const s = batchSphere(b, this._bSphere);
-        for (let c = last; c >= 0; c--) {
+        for (let c = lastDrawn; c >= 0; c--) {
           if (s && !sphereInPlanes(planes[c], s[0], s[1], s[2], s[3])) break;
           if (c < last && reach && this._flatPastReach(r, windRate, law, b, this._reach[6 + c])) break;
           const list = out[c];
@@ -2748,7 +2843,7 @@ export class ShadowPass {
    *    shadowCastingMode 2), so walking round a lamp swung the silhouette through a half turn. It casts in the basis it
    *    was drawn with.
    */
-  replay(f, vp, lightPos, recordBasis = false, minRadius = 0, texel = 0, filter = REPLAY_ALL, self = true, cand = null) {
+  replay(f, vp, lightPos, recordBasis = false, minRadius = 0, texel = 0, filter = REPLAY_ALL, self = true, cand = null, testedPlanes = null) {
     // WEEDS1: the height a FLAT must have to cast into this replay - the
     // global floor, or four of this cascade's texels, whichever is more.
     // A replay with no texel (the lanterns, the camera's depth image) gets
@@ -2756,20 +2851,36 @@ export class ShadowPass {
     const minFlatH = texel > 0 ? Math.max(SHADOW_FLAT_MIN_HEIGHT, texel * SHADOW_FLAT_MIN_TEXELS) : SHADOW_FLAT_MIN_HEIGHT;
     const gl = this.gl;
     const P = this.programs;
-    const planes = spherePlanes(vp, this._planes);   // EL5: this replay's frustum - a record outside it is not drawn
+    // Sun candidates already tested every root against these exact planes. A lamp's cube candidates still need the face test.
+    const planes = testedPlanes ?? spherePlanes(vp, this._planes);
     // the far cascade keeps a batch's merged run: its box takes so many cells that their runs outnumber the sub-meshes'
     const byCell = vp !== this.sunVP[SHADOW_CASCADES.length - 1];
     let vname = -1;   // PERF-VOL: the planes' name (bounds.js volumeName), asked at the first placed batch
     let draws = 0;
+    let lastBodyIndex = -2, lastBodyDraws = 0;
     let bound = null;
-    const use = (prog) => { if (bound !== prog) { gl.useProgram(prog.p); gl.uniformMatrix4fv(prog.proj, false, vp); if (!prog.viewUp) { gl.uniformMatrix4fv(prog.view, false, this._identityView); prog.viewUp = true; } bound = prog; } };   // the view is the identity for the program's whole life: sent once
+    const replayId = ++this._projectionReplay;
+    const use = (prog) => {
+      if (bound === prog) return;
+      gl.useProgram(prog.p);
+      if (prog.projectionReplay !== replayId) {
+        gl.uniformMatrix4fv(prog.proj, false, vp);
+        prog.projectionReplay = replayId;
+      }
+      if (!prog.viewUp) {
+        gl.uniformMatrix4fv(prog.view, false, this._identityView);
+        prog.viewUp = true;
+      }
+      bound = prog;
+    };
     // PERF-SHADOW1: a lantern's face walks its candidates (_casterCandidates) - every record, and every flat of a list,
     // that this face could take, in their own order - and asks each the questions below exactly as before
     const nRec = cand ? cand.n : this.count;
     for (let j = 0; j < nRec; j++) {
-      const r = this.records[cand ? cand.rec[j] : j];
+      const recordIndex = cand ? cand.rec[j] : j;
+      const r = this.records[recordIndex];
       if (filter !== REPLAY_ALL && r.kind !== REC_BB && (filter === REPLAY_STATIC || filter === REPLAY_LO) === r.dynamic && !(filter === REPLAY_LO && r.kind === REC_CHAR && r.anchored)) continue;   // SC1: the static replay skips the movers, the dynamic one the still (DISC29-E: the lo tier's is a static one; AUDIT MWNPC16-18 A3: and a body that never walks, as a flat animating in place)
-      if (r.kind !== REC_BB && !recordVisible(planes, r)) { this.stats.culled++; continue; }
+      if (!testedPlanes && r.kind !== REC_BB && !recordVisible(planes, r)) { this.stats.culled++; continue; }
       if (minRadius > 0 && r.kind !== REC_BB && r.kind !== REC_CHAR && r.bounded && r.sphere && r.sphere[3] < minRadius) { this.stats.culled++; continue; }   // F5: a small solid or terrain piece; a rig is a person
       if (r.kind === REC_MESH) {
         const mesh = r.mesh;
@@ -2793,6 +2904,21 @@ export class ShadowPass {
         // meet is the same triangles in one drawElements, and depth is a
         // per-texel minimum that no draw order can change. A culled one
         // breaks the run by itself: the next visible starts past runEnd.
+        const blocks = cells && r.staticSpheres?.cellBlocks;
+        if (blocks) {
+          const work = (r.staticSpheres.cellWork ??= { ranges: new Uint32Array(cells.length * 2), length: 0, culled: 0 });
+          visibleShadowRuns(planes, cells, r.cellSpheres, blocks, work);
+          this.stats.culled += work.culled;
+          if (work.length) {
+            bindShadowMesh(gl, P, r, use, f, vao);
+            for (let i = 0; i < work.length; i += 2) {
+              const start = work.ranges[i];
+              gl.drawElements(gl.TRIANGLES, work.ranges[i + 1] - start, gl.UNSIGNED_INT, start * 4); draws++;
+            }
+          }
+          continue;
+        }
+
         let runAt = -1, runEnd = -1;
         for (let k = 0; k < subs.length; k++) {
           if (cells ? !sphereInPlanes(planes, r.cellSpheres[k * 4], r.cellSpheres[k * 4 + 1], r.cellSpheres[k * 4 + 2], r.cellSpheres[k * 4 + 3]) : !subMeshVisible(planes, r, k)) { this.stats.culled++; continue; }
@@ -2816,10 +2942,8 @@ export class ShadowPass {
             continue;
           }
           if (!vaoBound) {
-            const prog = r.cut > 0 ? P.meshCut : P.mesh;   // AUDIT BAY A12: a fading ship's share of her depth
-            use(prog); gl.uniformMatrix4fv(prog.model, false, r.matrix);
-            if (r.cut > 0) gl.uniform1f(prog.cut, r.cut);
-            f.bindVao(vao); vaoBound = true;
+            bindShadowMesh(gl, P, r, use, f, vao);
+            vaoBound = true;
           }
           if (sm.startIndex === runEnd) { runEnd += n; continue; }
           if (runAt >= 0) { gl.drawElements(gl.TRIANGLES, runEnd - runAt, gl.UNSIGNED_INT, runAt * 4); draws++; }
@@ -2836,6 +2960,15 @@ export class ShadowPass {
         if (skin && !skin.tex) continue;
         const prog = skin ? P.body : P.char;
         if (!prog) continue;
+        // A world draw can follow the same body's explicit shadow. Each record keeps its own bounds and lamp policy.
+        if (!r.body && lastBodyDraws && recordIndex === lastBodyIndex + 1) {
+          const previous = this.records[lastBodyIndex];
+          if (previous.mesh === mesh && sameShadowMatrix(previous.matrixBits, r.matrixBits)) {
+            this.stats.bodyDuplicateDraws += lastBodyDraws;
+            continue;
+          }
+        }
+        const drawsBefore = draws;
         use(prog);
         gl.uniformMatrix4fv(prog.model, false, r.matrix);
         if (skin) { gl.uniform1f(prog.skin, skin.pairs); f.holdSkin?.(skin.tex); }
@@ -2850,21 +2983,22 @@ export class ShadowPass {
           for (const rg of mesh.ranges) {
             if (rg.hidden || !(rg.count > 0)) continue;
             if (rg.alphaCut > 0 && rg.tex && cutP) {
-              if (runAt >= 0) { gl.drawArrays(gl.TRIANGLES, runAt, runEnd - runAt); draws++; runAt = -1; runEnd = -1; }
+              if (runAt >= 0) { drawCharacterTriangles(gl, mesh, runAt, runEnd - runAt); draws++; runAt = -1; runEnd = -1; }
               use(cutP);
               gl.uniformMatrix4fv(cutP.model, false, r.matrix);
               if (skin) gl.uniform1f(cutP.skin, skin.pairs);
               gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, rg.tex);
-              gl.drawArrays(gl.TRIANGLES, rg.first, rg.count); draws++;
+              drawCharacterTriangles(gl, mesh, rg.first, rg.count); draws++;
               use(prog);   // the record's own program again for the next run (its model and skin are the program's)
               continue;
             }
             if (rg.first === runEnd) { runEnd += rg.count; continue; }
-            if (runAt >= 0) { gl.drawArrays(gl.TRIANGLES, runAt, runEnd - runAt); draws++; }
+            if (runAt >= 0) { drawCharacterTriangles(gl, mesh, runAt, runEnd - runAt); draws++; }
             runAt = rg.first; runEnd = rg.first + rg.count;
           }
-          if (runAt >= 0) { gl.drawArrays(gl.TRIANGLES, runAt, runEnd - runAt); draws++; }
-        } else { gl.drawArrays(gl.TRIANGLES, 0, mesh.count); draws++; }
+          if (runAt >= 0) { drawCharacterTriangles(gl, mesh, runAt, runEnd - runAt); draws++; }
+        } else { drawCharacterTriangles(gl, mesh, 0, mesh.count); draws++; }
+        if (r.body) { lastBodyIndex = recordIndex; lastBodyDraws = draws - drawsBefore; }
       } else if (r.kind === REC_TERRAIN) {
         const s = r.surface;
         if (!s?.vao || s._dead) continue;
@@ -2874,10 +3008,7 @@ export class ShadowPass {
         gl.drawElements(gl.TRIANGLES, s.indexCount, s.indexType ?? gl.UNSIGNED_INT, 0);
         draws++;
       } else {
-        use(P.bb);
-        if (!P.bb.texUp) { gl.uniform1i(P.bb.tex, 0); P.bb.texUp = true; }   // the sampler's unit never changes: sent once for the program's life
-        this._windUniforms(P.bb, r);   // the record's wind, sent when it differs from the last record's
-        gl.activeTexture(gl.TEXTURE0);
+        let billboardBound = false;
         let lastSway = null;
         // PERF-BASIS (2026-09-19): THE BASIS IS UPLOADED ONCE, NOT ONCE A
         // FLAT. Both vectors went up twice per batch per replay, and only
@@ -2890,8 +3021,6 @@ export class ShadowPass {
         // every frame. On a frame that is script-bound, a GL call that
         // cannot change anything is the purest kind of waste there is.
         const perBatchRight = !recordBasis && !!lightPos;
-        gl.uniform3fv(P.bb.up, recordBasis ? r.up : this._up);
-        if (!perBatchRight) gl.uniform3fv(P.bb.right, recordBasis ? r.right : this._right);
         // PERF-BASIS: and the texture bind skips its repeats, as the main
         // pass's has since PERF3 - a run of flats sharing a record bound
         // the same texture once apiece.
@@ -2917,7 +3046,7 @@ export class ShadowPass {
           if (lightPos && b.archive === SHADOW_LIGHT_FLATS) continue;   // EL6: a flame is the lantern, not its occluder
           if (lightPos && b.selfCard && !self) continue;   // DISC24-C: the player's own card, only where it is redrawn every frame
           if (b.noShadow || b.castOnly || SHADOW_NO_CAST_ARCHIVES.has(b.archive) || (b.size && b.size.h < minFlatH)) { this.stats.culled++; continue; }   // MWNPC16: a flat whose Morrowind body stands - the body casts its own shape (recordCharacter)   // F2: a thing on the ground is no standing card   // WEEDS1: ...and nothing under four texels of THIS cascade
-          if (!batchVisible(planes, b)) { this.stats.culled++; continue; }   // EL5
+          if (!testedPlanes && !batchVisible(planes, b)) { this.stats.culled++; continue; }   // EL5
           // PERF-EXT1: a pixel-wide batch passes the sphere test in every cascade and face of its pixel; asked of its
           // quads it is drawn only where one of them stands (the census's noon city: cascade 0 drew 123 flat batches a
           // frame for 7 with a tree in it, cascade 1 144 for 79). A skip here is a batch that rasterises nothing.
@@ -2942,6 +3071,15 @@ export class ShadowPass {
           const key = billboardKey(b);
           const tex = f.textures.get(key);
           if (!tex) continue;
+          if (!billboardBound) {
+            use(P.bb);
+            if (!P.bb.texUp) { gl.uniform1i(P.bb.tex, 0); P.bb.texUp = true; }   // the sampler's unit never changes: sent once for the program's life
+            this._windUniforms(P.bb, r);   // the record's wind, sent when it differs from the last record's
+            gl.activeTexture(gl.TEXTURE0);
+            gl.uniform3fv(P.bb.up, recordBasis ? r.up : this._up);
+            if (!perBatchRight) gl.uniform3fv(P.bb.right, recordBasis ? r.right : this._right);
+            billboardBound = true;
+          }
           const o = b.origin || ZERO_ORIGIN;   // AUDIT 68 S16-v-replay-origin-alloc
           // DISC29-E: a lamp's replay turns each flat to face it from the flat's OWN centre, in the vertex shader
           // (uFacePoint) - the per-batch `right` below faced it from the batch's origin, which a batch with its centres

@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { Renderer, WORLD_FRAME } from '../../src/render/renderer.js';
 import { EL_LANE } from '../../src/render/enhancedLighting.js';
+import { indexShadowCells, shadowCellBlockSide, SHADOW_CELL_BLOCK } from '../../src/render/shadowCellBlocks.js';
 import * as SB from '../../src/render/staticBatch.js'; // a namespace: on the base the columns are missing, and only their pins fail
 import { spherePlanes, sphereInPlanes, subMeshVisible } from '../../src/render/bounds.js';
 import { SHADOW_CASCADES } from '../../src/render/shadowPass.js';
@@ -391,4 +392,55 @@ test('every map keeps the same depth: in each replay of the lit town, a triangle
   t.diagnostic(`${maps} maps, ${fromColumns} drawn from the columns; ${left} triangles left out; ${covered} texels covered`);
   assert.ok(fromColumns > 10, `maps drawn from the columns (${fromColumns})`);
   assert.ok(left > 1000 && covered > 1000, 'triangles left out, and texels written');
+});
+
+test('a town shadow block keeps the exact ordered draw ranges and reduces individual sphere tests', async t => {
+  const {mesh, reps} = await townFrames();
+  const cells = mesh.shadowCells;
+  const spheres = Float32Array.from(cells.flatMap(cell => [...cell._bounds]));
+  const blocks = indexShadowCells(spheres, cells);
+  assert.ok(blocks);
+  let queries = 0, leaves = 0, total = 0, matches = 0;
+  for (const rep of reps) {
+    const planes = spherePlanes(rep.vp);
+    if (!rep.takes || rep.cascade === FAR || !touches(planes, mesh.bounds)) continue;
+    const ranges = [];
+    for (let begin = 0; begin < cells.length; begin += SHADOW_CELL_BLOCK) {
+      const side = shadowCellBlockSide(planes, blocks, begin / SHADOW_CELL_BLOCK);
+      queries++;
+      for (let i = begin; i < Math.min(begin + SHADOW_CELL_BLOCK, cells.length); i++) {
+        const visible = touches(planes, cells[i]._bounds);
+        if (side) assert.equal(side > 0, visible);
+        else leaves++;
+        total++;
+        if (!visible) continue;
+        const start = cells[i].startIndex, end = start + 3 * cells[i].primitiveCount;
+        if (ranges.length && ranges.at(-1)[1] === start) ranges.at(-1)[1] = end;
+        else ranges.push([start,end]);
+      }
+    }
+    assert.deepEqual(rep.mesh.map(([vao,count,off]) => { assert.equal(vao, mesh.shadowVao); return [off / 4,(off / 4) + count]; }), ranges);
+    matches++;
+  }
+  assert.ok(total > 0 && leaves + queries < total);
+  t.diagnostic(`maps ${matches}, cells per map ${cells.length}, individual sphere tests ${total} -> ${leaves}, block tests ${queries}; submitted ranges match in order`);
+});
+
+test('shadow block bounds preserve a tangent, a short final group, and unusual buffers', () => {
+  const spheres = new Float32Array(33 * 4);
+  const cells = Array.from({length:33}, (_, i) => ({startIndex:i * 3, primitiveCount:1}));
+  for (let i = 0; i < cells.length; i++) spheres.set([40,2,-8,3],i * 4);
+  const planes = new Float32Array(24); planes[0] = -1; planes[3] = 37;
+  const bounds = indexShadowCells(spheres,cells);
+  assert.equal(shadowCellBlockSide(planes,bounds,4),1);
+  planes[3] = 36.99;
+  assert.equal(shadowCellBlockSide(planes,bounds,4),-1);
+  spheres[32 * 4] = 3;
+  assert.equal(indexShadowCells(spheres,cells,bounds),bounds);
+  assert.equal(shadowCellBlockSide(planes,bounds,4),1);
+  cells[32].startIndex++;
+  assert.equal(indexShadowCells(spheres,cells),null);
+  cells[32].startIndex--;
+  spheres[4] = NaN;
+  assert.equal(indexShadowCells(spheres,cells),null);
 });

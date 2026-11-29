@@ -557,9 +557,16 @@ export function fitGarmentClearance(
   { clearance = 0.35, maxDistance = 3.0, maxPush = 2.5, conform = false, side = null, ease = 0 } = {},
 ) {
   if (!garment?.positions?.length || !sources?.length) return garment;
-  const surfaces = garmentFitSurfaces(sources, (batch, positions) => {
-    ctx.skinBatch(batch, ctx.skeleton, ctx.pose, ctx.mats, positions, null);
-  });
+  const poseSource = (batch, positions) => ctx.skinBatch(batch, ctx.skeleton, ctx.pose, ctx.mats, positions, null);
+  const cache = ctx.restSurfaces;
+  const surfaces = cache ? sources.flatMap(batch => {
+    let section = cache.get(batch);
+    if (!section) {
+      section = garmentFitSurfaces([batch], poseSource);
+      cache.set(batch, section);
+    }
+    return section;
+  }) : garmentFitSurfaces(sources, poseSource);
   return fitGarmentToSurfaces(garment, surfaces, { clearance, maxDistance, maxPush, conform, side, ease });
 }
 
@@ -729,16 +736,17 @@ export function fitGarmentToSurfaces(garment, surfaces,
 ) {
   if (!surfaces.length) return garment;
   const wantedSide = side === 'left' || side === 'right' ? side : null;
-  const positions = Float32Array.from(garment.positions);
+  let positions = garment.positions instanceof Float32Array ? garment.positions : Float32Array.from(garment.positions);
+  const p = [0, 0, 0];
   const best = { point: [0, 0, 0], normal: [0, 0, 0], distance2: 0, found: false, clearance, maxClearance, maxPush, conform,
     hit: { x: 0, y: 0, z: 0, wa: 0, wb: 0, wc: 0 } };
   let perGarment = neighborhoods.get(garment);
-  if (!perGarment) neighborhoods.set(garment, perGarment = new WeakMap());
   const allowed = [];
   for (const surface of surfaces) {
     if (wantedSide && surface.side && surface.side !== wantedSide) continue;
     let entries = null;
     if (surface.layout && surface.layout.step < slowPoseStep) {
+      if (!perGarment) neighborhoods.set(garment, perGarment = new WeakMap());
       entries = perGarment.get(surface.layout);
       if (!entries) perGarment.set(surface.layout, entries = []);
     }
@@ -746,7 +754,9 @@ export function fitGarmentToSurfaces(garment, surfaces,
   }
   let adjusted = 0;
   for (let i = 0; i + 2 < positions.length; i += 3) {
-    const p = [positions[i], positions[i + 1], positions[i + 2]];
+    p[0] = positions[i];
+    p[1] = positions[i + 1];
+    p[2] = positions[i + 2];
     best.found = false;
     best.distance2 = maxDistance * maxDistance;
     for (const { surface, entries } of allowed) {
@@ -767,17 +777,21 @@ export function fitGarmentToSurfaces(garment, surfaces,
       // Pants are often authored with a much larger volume than the current
       // body. Project their vertices onto the nearest body surface plus a
       // small fabric clearance instead of only pushing intersections outward.
-      const target = [0, 1, 2].map((k) => p[k] * ease + (best.point[k] + best.normal[k] * clearance) * (1 - ease));
-      if (Math.hypot(p[0] - target[0], p[1] - target[1], p[2] - target[2]) > 1e-4) {
-        positions[i] = target[0];
-        positions[i + 1] = target[1];
-        positions[i + 2] = target[2];
+      const x = p[0] * ease + (best.point[0] + best.normal[0] * clearance) * (1 - ease);
+      const y = p[1] * ease + (best.point[1] + best.normal[1] * clearance) * (1 - ease);
+      const z = p[2] * ease + (best.point[2] + best.normal[2] * clearance) * (1 - ease);
+      if (Math.hypot(p[0] - x, p[1] - y, p[2] - z) > 1e-4) {
+        if (positions === garment.positions) positions = Float32Array.from(positions);
+        positions[i] = x;
+        positions[i + 1] = y;
+        positions[i + 2] = z;
         adjusted++;
       }
       continue;
     }
     const push = clearancePush(best, signed);
     if (!push) continue;
+    if (positions === garment.positions) positions = Float32Array.from(positions);
     positions[i] += best.normal[0] * push;
     positions[i + 1] += best.normal[1] * push;
     positions[i + 2] += best.normal[2] * push;

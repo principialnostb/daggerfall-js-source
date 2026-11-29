@@ -584,16 +584,48 @@ export function createEotbBody({ count = spriteCount, urlFor = eotbSpriteUrl, de
    *  load, spread over the seconds a browser needs. PR-WW1: the lycan
    *  pair by the LIVE form (the mod builds it off the curse), and again,
    *  lycan tables alone, when the form changes (`onlyLycan`). */
+  // The active 3D rig can claim this board on every host switch. Keep the idle
+  // fallback ready and prepare its other pictures across frames while it is hidden.
+  let standby = false;
+  let standbyFrames = null;
+  let idlePending = false;
+  function warmStandby() {
+    if (!standby || idlePending || !standbyFrames) return;
+    if (typeof globalThis.requestIdleCallback !== 'function') {
+      warmStandbyPair();
+      return;
+    }
+    idlePending = true;
+    globalThis.requestIdleCallback(deadline => {
+      idlePending = false;
+      if (standby && renderer && deadline.timeRemaining() >= 4) warmStandbyPair();
+    });
+  }
+  function warmStandbyPair() {
+    for (let n = 0; n < 2 && standbyFrames; n++) {
+      const next = standbyFrames.next();
+      if (next.done) standbyFrames = null;
+      else ensure(next.value);
+    }
+  }
+  function* spritesForTables(tables, lk) {
+    for (const table of tables) {
+      for (let f = 0; f < frameCount(table); f++) {
+        for (let o = 0; o < ORIENTATIONS; o++) yield spriteFor(table, o, f, lk);
+      }
+    }
+  }
   function preload(onlyLycan = false) {
     const lk = lookNow();
     preloadedForm = lk.lycanthropyType;
-    if (!onlyLycan) preloadedLook = lk.horse;
-    for (const table of Object.keys(STATE_TABLES)) {
-      if (onlyLycan && !table.endsWith('Lycan')) continue;
-      for (let f = 0; f < frameCount(table); f++) {
-        for (let o = 0; o < ORIENTATIONS; o++) ensure(spriteFor(table, o, f, lk));
-      }
+    let tables = Object.keys(STATE_TABLES);
+    if (onlyLycan) tables = tables.filter(table => table.endsWith('Lycan'));
+    else {
+      preloadedLook = lk.horse;
+      standbyFrames = standby ? spritesForTables(tables.filter(table => table !== 'Idle'), lk) : null;
+      if (standby) tables = ['Idle'];
     }
+    for (const sprite of spritesForTables(tables, lk)) ensure(sprite);
   }
 
   // ── UpdateBillboard and its delayed twin ──────────────────────────
@@ -1026,12 +1058,18 @@ export function createEotbBody({ count = spriteCount, urlFor = eotbSpriteUrl, de
      * - `weaponRig.js` must not mention the view layer, because the
      * classic sprite path is the only path it knows.
      */
-    attach(r, playerState) {
+    attach(r, playerState, hiddenByModel = false) {
       // Re-claimed every frame by the rig that is stepping it (the
       // arm's own AUDIT 39 law, `bindArm`): the same renderer and the
       // same thunk is the same rig, and nothing is redone; a different
       // pair is another host's rig taking the body over.
-      if (r && r === renderer && playerState === attachedState) return this;
+      const becomingVisible = standby && !hiddenByModel;
+      standby = hiddenByModel;
+      if (r && r === renderer && playerState === attachedState) {
+        if (becomingVisible) preload();
+        else warmStandby();
+        return this;
+      }
       attachedState = playerState ?? null;
       clipSwing = null;   // AUDIT PRE-MERGE 0929 S1: another rig's blows count from its own start - its first is always new
       renderer = r || null;

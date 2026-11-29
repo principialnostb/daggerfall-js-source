@@ -209,7 +209,7 @@
   {
     "name": "TESA14-the-lairs-unplanned",
     "file": "src/world/tamrielRoads.js",
-    "old": "    return l && lairPlanned(pools.get(l.pick.template.mapTableData.dungeonType), lairBlockCount(l.pick.template)) ? l.pick.type : null;",
+    "old": "    return l && lairPlanned(pools.get(l.pick.template.dungeonType), l.pick.template.count) ? l.pick.type : null;",
     "new": "    return l ? l.pick.type : null;",
     "tests": [
       "test/tesa14_roads.test.js"
@@ -227,7 +227,7 @@
   {
     "name": "TESA14-the-plan-size-lost",
     "file": "src/world/tamrielRoads.js",
-    "old": "list.map((l) => [l.mapTableData?.dungeonType ?? null, lairBlockCount(l)])",
+    "old": "list.map((l) => [l.mapTableData?.dungeonType ?? null, blockCounts?.get(l) ?? lairBlockCount(l)])",
     "new": "list.map((l) => [l.mapTableData?.dungeonType ?? null, 1])",
     "tests": [
       "test/tesa14_roads.test.js"

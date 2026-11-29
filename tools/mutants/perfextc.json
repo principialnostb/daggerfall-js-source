@@ -624,8 +624,8 @@
   {
     "name": "PERF-EXT25-the-bounds-miss-a-triangles-third-corner",
     "file": "src/player/collider.js",
-    "old": "      for (let j = 0; j < 3; j++) {   // PERF-EXT25",
-    "new": "      for (let j = 0; j < 2; j++) {   // PERF-EXT25",
+    "old": "      for (let k = 0; k < 3; k++) {\n        if (v[k] < min[k]) min[k] = v[k];",
+    "new": "      const contributesBounds = indices.some((vertex, at) => vertex === i && at % 3 !== (mirrored ? 1 : 2));\n      for (let k = 0; contributesBounds && k < 3; k++) {\n        if (v[k] < min[k]) min[k] = v[k];",
     "tests": [
       "test/player/colliderkeys.test.js"
     ]

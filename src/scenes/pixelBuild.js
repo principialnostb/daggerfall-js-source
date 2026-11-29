@@ -37,18 +37,18 @@ import { flatBodies, jungleBody } from '../world/propBodies.js';   // PROP-BODIE
 import { DOOR_TYPE, GLOBAL_SCALE } from '../world/meshReader.js';
 import { isHouseSign } from '../world/houseSigns.js';   // HOUSE-SIGN: a shop's sign at a house's door does not stand
 import { doorCornersOf, doorNormalOf } from './hallBanners.js';
-import { drawnFlat } from '../characters/nudeFlats.js';
+import { drawnFlat, NUDE_FLAT_STAND_INS } from '../characters/nudeFlats.js';
 import { ecoOrigin } from '../world/ecotone.js';
 import { festivalBannerAnchors, festivalLanternsOf } from './seatFestival.js';
 import { flatBatchAabb, localAabb, transformedAabb } from '../render/frustum.js';
 import { floraSwayOf } from '../systems/wind/windDrive.js';
-import { footGroundAt, footRectsAt, modelFootParts } from './homeYards.js';
+import { PlacedYardGround, footRectsAt, modelFootParts } from './homeYards.js';
 import { FOREST_HIDDEN_LOCATION_TYPES, populatesWanderingNpcs, tamrielLandsOn } from './shared.js';
 import { standVillageShrubFlats } from '../render/villageShrubFlats.js';
 import { VillagePlantClearance } from '../world/tamriel/villagePlantClearance.js';
 import { MAX_TREE_CLEARANCE, selectVillageTrees, villageTreeLitter } from '../world/tamriel/villageTrees.js';
 import { isHelbernar, treeFloorMap, villageMargins } from '../world/tamriel/helbernar.js';
-import { landGroundSet, landsNine } from '../world/tamriel/tamrielLands.js';   // TESA-LANDS: a zone's dress of its ground
+import { landGroundSet, landKeyAt } from '../world/tamriel/tamrielLands.js';   // TESA-LANDS: a zone's dress of its ground
 import { SKYRIM_FLORA_ARCHIVE, SKYRIM_HANGING_RECORDS } from '../world/tamriel/skyrimFlora.js';   // Skyrim crossed plants + hanging moss
 import { isSkyrimMossRock, standSkyrimFlora } from '../world/tamriel/skyrimFloraMesh.js';
 import { standLandProps, landFeetOff } from '../world/lands/landProps.js';   // TESA-LANDS: and its landmarks stood, its flats off their feet
@@ -90,7 +90,7 @@ import { isWardenTown } from '../systems/wagon/wagonWarden.js';
 import { isWodShrub, rockSeatDrop, WOD_ROCK_SITES, wodLightPosition, wodLightProperties } from '../world/worldOfDaggerfall/wodLocationObjects.js';
 import { isYardTown } from '../systems/merchantYards.js';
 import { isStreetFountain } from '../world/streetFountain.js';
-import { keyResolver, StaticBatchBuilder, TOWN_SHADOW_CELL } from '../render/staticBatch.js';
+import { individualStaticDraws, keyResolver, StaticBatchBuilder, TOWN_SHADOW_CELL } from '../render/staticBatch.js';
 import { knownCriminal } from '../systems/standing.js';
 import { layoutLocationSteps, RMB_SIDE } from '../world/locationLayout.js';   // IC-STUTTER: a town laid out a block a step; SOLITUDE-RELIEF: a block's side
 import { legalRepOf } from '../systems/court.js';
@@ -184,7 +184,7 @@ export function createPixelBuild(host) {
    * @param {{ px: number, py: number, groups: Map<string, number[][]>, wild: Set<string>, natureSet: Set<number>,
    *   natureBase: (a: number) => number|undefined, tilemap: any, tilemapBytes: Uint8Array, samples: any, clipped?: boolean, houseBank?: any, bed: any, paths: any, vergeNet: any, uploadRecord: Function,
    *   uploadRecordFrame: Function, flatAnims: any, unionBox: (b: number[]) => void }} g
-   * @param {{ batches: any[], forestGroups: Map<string, any>, coverItems: any[], lptHandles: any[], lptGroups: any[] }} out
+   * @param {{ batches: any[], forestGroups: Map<string, any>, coverItems: any[], lptHandles: any[], lptGroups: any[], skyrimPlants?: any[], hangHosts?: any[] | null }} out
    */
   async function standFlatGroups(g, { batches, forestGroups, coverItems, lptHandles, lptGroups, skyrimPlants, hangHosts }) {
     const pondKey = g.px + ',' + g.py;
@@ -195,13 +195,17 @@ export function createPixelBuild(host) {
     // archive (rmbFlats.js isNatureArchive - a block's own tree is no solid thing, nor a rock of its scenery). Asked first
     // because the groups meet in the order the pixel's flats were stood, a town's fountain after a tree it stands by; each
     // at naturePicture's `plain` (the record's own: Seasons of the Iliac Bay re-skins the nature archives alone).
-    const solids = [];
+    const solids = [], solidRuns = lowPolyTrees ? new Map() : null;
     const groups = pondsOn ? pondClutterGroups(g) : g.groups;
-    for (const [k, centers] of groups) {
+    // Only Low Poly Trees' trunk-fit can consume these bodies. Actual world collision is built below.
+    if (solidRuns) for (const [k, centers] of groups) {
       const [archive, record] = k.split('_').map(Number);
       if (isNatureArchive(archive)) continue;
       const t = await getTexture(archive);
-      if (record < t.recordCount) solids.push(...flatBodies(t, archive, record, billboardSize(t, record), centers));
+      if (record >= t.recordCount) continue;
+      const size = billboardSize(t, record), start = solids.length;
+      solids.push(...flatBodies(t, archive, record, size, centers));
+      solidRuns.set(k, { t, w: size.w, h: size.h, start, end: solids.length });
     }
     for (const [k, centers] of groups) {
       await breather.breathe();   // PERF-EXT23: a flat group a breath - its texture is a cached promise, a microtask, and gave no frame back
@@ -227,17 +231,24 @@ export function createPixelBuild(host) {
         continue;
       }
       const { sib, proto: lpt, far, plain, key: rkey } = await naturePicture({ door: lowPolyTrees, seasons: host.seasonsActive ? seasons : null, renderer, uploadRecord: g.uploadRecord }, t, archive, record);
-      coverItems.push(...flatBodies(t, archive, record, plain, centers, { tree: g.natureSet.has(archive) && isTreeRecord(g.natureBase(archive), record) }));   // PROP-BODIES: the record's own, whichever picture stands
+      const propTree = g.natureSet.has(archive) && isTreeRecord(g.natureBase(archive), record);
+      const run = solidRuns?.get(k);
+      if (run && !propTree && run.t === t && run.w === plain.w && run.h === plain.h) {
+        // The trunk-fit pass only reads these bodies' foot and radius. They now enter the collision index in group order.
+        for (let j = run.start; j < run.end; j++) coverItems.push(solids[j]);
+      } else coverItems.push(...flatBodies(t, archive, record, plain, centers, { tree: propTree }));
       // Skyrim ground plants are three crossed cards (not a camera billboard); trees/rocks host hanging moss
       if (archive === SKYRIM_FLORA_ARCHIVE) {
-        skyrimPlants.push({ record, centers, size: plain });
+        skyrimPlants?.push({ record, centers, size: plain });
         if (isCoverFlat(archive, record, plain)) coverItems.push(...centers.flatMap((center) => coverProxies(center, plain, { tree: false })));
         continue;
       }
-      const base = g.natureBase(archive) ?? archive;
-      const asTree = g.natureSet.has(archive) && isTreeRecord(base, record);
-      if (g.natureSet.has(archive) && (asTree || isSkyrimMossRock(base, record))) {
-        for (const center of centers) hangHosts.push({ c: center, h: plain.h, tree: asTree });
+      if (hangHosts && g.natureSet.has(archive)) {
+        const base = g.natureBase(archive) ?? archive;
+        const asTree = isTreeRecord(base, record);
+        if (asTree || isSkyrimMossRock(base, record)) {
+          for (const center of centers) hangHosts.push({ c: center, h: plain.h, tree: asTree });
+        }
       }
       if (far) {
         lowPolyTrees.acquire(far); lptHandles.push(far);   // AUDIT LPT B5: held until the pixel goes
@@ -270,7 +281,7 @@ export function createPixelBuild(host) {
         g.unionBox(batch._box);
         batches.push(batch);
         if (g.natureSet.has(archive)) forestGroups.set(k, { batch, centers, size: far.size, scales });   // PROF4: a felled tree's batch - it falls as its far picture
-        if (isCoverFlat(archive, record, plain)) for (const c of centers) coverItems.push(...coverProxies(c, plain, { tree: g.natureSet.has(archive) && isTreeRecord(g.natureBase(archive), record) }));
+        if (isCoverFlat(archive, record, plain)) for (const c of centers) coverItems.push(...coverProxies(c, plain, { tree: propTree }));
         continue;
       }
       const shown = pondsOn ? visiblePondScenery(archive, record, centers, g.bed, g.tilemapBytes) : centers;
@@ -283,7 +294,7 @@ export function createPixelBuild(host) {
         g.unionBox(batch._box);
         batches.push(batch);
         if (g.natureSet.has(archive)) forestGroups.set(k, { batch, centers: shown, size: sib.size });   // PROF4: a felled tree's batch
-        if (isCoverFlat(archive, record, sib.size)) for (const c of centers) coverItems.push(...coverProxies(c, sib.size, { tree: g.natureSet.has(archive) && isTreeRecord(g.natureBase(archive), record) }));   // AUDIT TACT B2: a tree's trunk and crown
+        if (isCoverFlat(archive, record, sib.size)) for (const c of centers) coverItems.push(...coverProxies(c, sib.size, { tree: propTree }));   // AUDIT TACT B2: a tree's trunk and crown
         continue;
       }
       const size = plain;   // the record, uploaded (world/naturePicture.js)
@@ -295,7 +306,7 @@ export function createPixelBuild(host) {
       armFlatAnim(batch, t, archive, record, g.flatAnims, g.uploadRecordFrame);
       batches.push(batch);
       if (g.natureSet.has(archive)) forestGroups.set(k, { batch, centers: shown, size });   // PROF4: a felled tree's batch
-      if (isCoverFlat(archive, record, size)) for (const c of centers) coverItems.push(...coverProxies(c, size, { tree: g.natureSet.has(archive) && isTreeRecord(g.natureBase(archive), record) }));   // AUDIT TACT B2: a tree's trunk and crown
+      if (isCoverFlat(archive, record, size)) for (const c of centers) coverItems.push(...coverProxies(c, size, { tree: propTree }));   // AUDIT TACT B2: a tree's trunk and crown
     }
   }
   async function buildPixelNow(px, py, { roadsRetry = false } = {}) {
@@ -658,15 +669,17 @@ export function createPixelBuild(host) {
           // HOME-LOOK / HOME-YARD
           const homeKey = Number.isSafeInteger(placed.recordIndex) ? makeBuildingKey(b.x, b.y, placed.recordIndex) : null;
           if (homeKey != null) treeRoofs?.add(box[0],box[2],box[3],box[5]);
+          const fencePiece = placed.modelIdNum >= 41206 && placed.modelIdNum <= 41208;
+          const rects = homeKey != null || (plantClearance && !fencePiece) ? footRectsAt(modelFeetOf(placed.modelIdNum, cpu), local) : null;
           if (plantClearance) {
-            if (placed.modelIdNum >= 41206 && placed.modelIdNum <= 41208) {
+            if (fencePiece) {
               plantClearance.addFence(archAabb(placed.modelIdNum,cpu.positions),local);
             } else {
-              for (const [x0,z0,x1,z1] of footRectsAt(modelFeetOf(placed.modelIdNum,cpu),local))
+              for (const [x0,z0,x1,z1] of rects)
                 plantClearance.add(x0,z0,x1,z1);
             }
           }
-          if (houseBank && placed.modelIdNum >= 41206 && placed.modelIdNum <= 41208) {
+          if (houseBank && fencePiece) {
             houseBank.addFencePiece(archAabb(placed.modelIdNum, cpu.positions), local, box, blockY, tilemapBytes, readRawPond);
           }
           if (homeKey != null) {
@@ -674,8 +687,7 @@ export function createPixelBuild(host) {
             // its own place (rmbLayout.js recordAt) and the box round its models: its yard's frame and footprint
             const at = Array.isArray(placed.recordAt) ? [locLocal[0] + b.originX + placed.recordAt[0], blockY + placed.recordAt[1], locLocal[2] + b.originZ + placed.recordAt[2]] : null;
             const bd = b.dfBlock?.rmbBlock?.fldHeader?.buildingDataList?.[placed.recordIndex] ?? null;   // YARD-LINE: whether it could hold a lot of its own
-            const rects = footRectsAt(modelFeetOf(placed.modelIdNum, cpu), local);   // FB1009 HOME-FOOT: the ground its faces cover, never its box
-            const ground = footGroundAt(modelFootParts(cpu.positions, cpu.indices), local);   // WALL-TOUCH, YARD-DECK: its walls' lines and flat roofs
+            const ground = new PlacedYardGround(modelFootParts(cpu.positions, cpu.indices), local);
             if (houseBank) houseBank.add(ground, box, blockY, tilemapBytes, readRawPond);
             const f = pixelHomeFrames.get(homeKey);
             if (!f && at) pixelHomeFrames.set(homeKey, { at, box: [...box], rects, grounds: [ground], type: bd?.buildingType ?? null, faction: bd?.factionId ?? 0, parts: [[cpu, local]], terraced: isFabricDoorId(placed.modelIdNum), block: b.blockName, record: placed.recordIndex });   // AUDIT RPT1026 J2: its models (hallBanners.js wallBehind); IC-BACKYARD: its block and record, its yard's
@@ -1328,14 +1340,13 @@ export function createPixelBuild(host) {
       (a, r) => isTreeRecord(natureBase(a) ?? (a >= 505 && a <= 511 && a % 2 ? a - 1 : a), r), villageTreeLitter) : null;
     const tilemapTex = renderer.uploadTilemapTexture(tilemapBytes, TERRAIN_TILE_DIM, rootMap);
     made.tilemapTex = tilemapTex;
-    const { groups, wild: wildFlats, places } = groupFlats(flatLog, flatLog.map((f) => [f.archive, f.record]));
-    placeTrees(flatLog, flatLog.map((f) => f.archive), places);
-    const skyrimPlants = [], hangHosts = [];
+    const { groups, wild: wildFlats } = groupFlats(flatLog, null, setTreePlace);
+    const skyrimReach = landKeyAt(px, py) === 'skyrimReach';
+    const skyrimPlants = [], hangHosts = skyrimReach ? [] : null;
     await standFlatGroups({ px, py, groups, localGround, buildingAt, plantClearance, wild: wildFlats, natureSet, natureBase, tilemap, tilemapBytes, samples, bed, houseBank, paths, vergeNet, uploadRecord, uploadRecordFrame, flatAnims, unionBox },
       { batches, forestGroups, coverItems, lptHandles, lptGroups, skyrimPlants, hangHosts });
     // Crossed ground plants; HangingMoss only in the Reach (from trees, rock flats, spires)
-    const skyrimReach = landsNine(px, py)[4]?.key === 'skyrimReach';
-    if (skyrimPlants.length || (skyrimReach && (hangHosts.length || landStood?.set.props?.length))) {
+    if (skyrimPlants.length || (skyrimReach && (hangHosts?.length || landStood?.set.props?.length))) {
       // Hanging records are never cover picks, so standFlatGroups never uploads them
       if (skyrimReach && SKYRIM_HANGING_RECORDS.length) {
         const hangTex = await getTexture(SKYRIM_FLORA_ARCHIVE);
@@ -1343,7 +1354,7 @@ export function createPixelBuild(host) {
           if (hangRecord < hangTex.recordCount) uploadRecord(SKYRIM_FLORA_ARCHIVE, hangRecord);
         }
       }
-      standSkyrimFlora(skyrimPlants, skyrimReach ? hangHosts : [], skyrimReach ? landStood?.set.props : null, px, py, {
+      standSkyrimFlora(skyrimPlants, hangHosts ?? [], skyrimReach ? landStood?.set.props : null, px, py, {
         addStatic: (mesh, at, own) => addStatic(mesh, at, own),
         unionBox,
       });
@@ -1579,7 +1590,7 @@ export function createPixelBuild(host) {
       chapterHalls: pixelChapterHalls,   // CHAP7b (above)
       beach: beach ?? null,   // AUDIT LANDFORMS II H2: DFU's own blend in a location's pixel with the row on - where a gathering node asks the beach line
       meets: meets ?? null,   // ACROSS-EDGE: the meets its ground took - its ghost rows' at a restride
-      px, py, terrain, water, tilemapTex, tilemap, groundArchive, models, windmills, batches, flatAnims, texRemap, lights: pixelLights, hearths: pixelHearths, animals: pixelAnimals, springs: pixelSprings, skyBase: climate.skyBase, samples, natureCount: nature.length,
+      px, py, terrain, water, tilemapTex, tilemap, groundArchive, models, individualDraws: individualStaticDraws(models), windmills, batches, flatAnims, texRemap, lights: pixelLights, hearths: pixelHearths, animals: pixelAnimals, springs: pixelSprings, skyBase: climate.skyBase, samples, natureCount: nature.length,
       tilemapBytes, season: pixelSeason,   // GR1: the placer reads the tiles and the season (PRECIP4: the pixel's)
       _snow: snowSeen,   // PRECIP4: the snow it was built under, every season it took (the sweep's - AUDIT PRECIP HOST-6)
       // AUDIT PRECIP HOST-7: what a re-skin reads (reskinPixelNow), on the snow lane alone - its flats as logged, its blocks'
@@ -1793,21 +1804,21 @@ export function createPixelBuild(host) {
     // each flat's picture in its season: a block's read again from its list (the same flats, in the same order), a wild
     // one's by the snow at its own foot
     const lists = new Map();
-    const pics = sk.log.map((f) => {
-      if (f.planted != null) return [getNatureArchive(f.planted, pixelSeason), f.record];
-      if (f.block != null) {
+    const pics = [];
+    sk.log.forEach((f, j) => {
+      let archive = f.archive, record = f.record;
+      if (f.planted != null) archive = getNatureArchive(f.planted, pixelSeason);
+      else if (f.block != null) {
         let list = lists.get(f.block);
         if (!list) lists.set(f.block, (list = collectBlockFlats(sk.blocks[f.block].dfBlock, natureArchive, sk.blocks[f.block].opts)));
-        return [list[f.n].archive, list[f.n].record];
-      }
-      if (f.wild != null) return [getNatureArchive(f.wild, rec.flat(f.c[0], f.c[2], f.c[1] - SEA_LEVEL_M, pixelSeason)), f.record];
-      return [f.archive, f.record];
+        ({ archive, record } = list[f.n]);
+      } else if (f.wild != null) archive = getNatureArchive(f.wild, rec.flat(f.c[0], f.c[2], f.c[1] - SEA_LEVEL_M, pixelSeason));
+      if (archive !== f.archive || record !== f.record) pics[j] = [archive, record];
     });
-    const flatsTurn = pics.some((pic, j) => pic[0] !== sk.log[j].archive || pic[1] !== sk.log[j].record);
+    const flatsTurn = pics.length > 0;
     const law = `climate:${p.townClimate}.${pixelSeason}`, turns = remapLawOf(p.texRemap) !== law;
     const lawOf = (c) => (a, r) => applyClimate(a, r, c, pixelSeason);
-    // hangHosts / skyrimPlants: standFlatGroups pushes into them; without them a snow re-skin throws on every nature tree
-    const made = { mesh: undefined, batches: [], forestGroups: new Map(), coverItems: [], lptHandles: [], lptGroups: [], skyrimPlants: [], hangHosts: [] };
+    const made = { mesh: undefined, batches: [], forestGroups: new Map(), coverItems: [], lptHandles: [], lptGroups: [] };
     let traded = false;
     try {
       // THE BUILDINGS' SEASON: the table, the merge drawn through it, the homes' looks, the mills' bodies
@@ -1831,9 +1842,13 @@ export function createPixelBuild(host) {
       // THE FLATS' SEASONS: their groups stood again by the build's own law, aside
       let flats = null;
       if (flatsTurn) {
-        const { groups, wild, places } = groupFlats(sk.log, pics);
+        const trees = [];
+        const { groups, wild } = groupFlats(sk.log, pics, (tree, group, i, archive) => trees.push({ tree, group, i, archive }));
         const borderNature = new Map();
-        sk.log.forEach((f, j) => { if (f.wild != null && pics[j][0] !== natureArchive) borderNature.set(pics[j][0], f.wild); });
+        sk.log.forEach((f, j) => {
+          const archive = pics[j]?.[0] ?? f.archive;
+          if (f.wild != null && archive !== natureArchive) borderNature.set(archive, f.wild);
+        });
         const natureSet = new Set([natureArchive, ...borderNature.keys()]);
         const natureBase = (a) => (a === natureArchive ? sk.climate.natureArchive : borderNature.get(a));
         if (await host.seasonsReady) await seasons.onTerrainInstantiated();   // SIB1: as the build asks it, before its batches take their material
@@ -1848,7 +1863,7 @@ export function createPixelBuild(host) {
           if (i) await breather.breathe();
           collider.cover.fill(cover, items.slice(i, i + COVER_SLICE));
         }
-        flats = { places, seasonsGen, box, cover };
+        flats = { trees, seasonsGen, box, cover };
       }
       if (table !== p.texRemap) table = await reskinRemap(p.texRemap, law, lawOf, pipeline, table);   // what the standing table was asked meanwhile (a yard's, a farm's) - nothing is awaited past it
       if (built.get(key) !== p) return false;
@@ -1871,7 +1886,7 @@ export function createPixelBuild(host) {
         const forestGroups = new Map();
         for (const [k, g] of p.forest.groups) if (!sk.forest.has(k)) forestGroups.set(k, g);   // the jungle's stand as they stood
         for (const [k, g] of made.forestGroups) forestGroups.set(k, g);
-        placeTrees(sk.log, pics.map((pic) => pic[0]), flats.places);
+        for (const { tree, group, i, archive } of flats.trees) setTreePlace(tree, group, i, archive);
         p.forest = { base: sk.climate.natureArchive, archive: natureArchive, trees: sk.trees.filter((t) => forestGroups.has(t.group)), groups: forestGroups };
         const sunk = new Set();
         for (const [k, g] of made.forestGroups) g.centers.forEach((c, i) => { if (FELLED.has(c)) sunk.add(`${k}#${i}`); });
@@ -1887,7 +1902,7 @@ export function createPixelBuild(host) {
         sk.forest = new Set(made.forestGroups.keys());
         seatFlora(p, renderer);   // FLORA-GROUND, THE RINGS: the new pictures drawn on the ground the pixel draws (scenes/floraSeat.js)
       }
-      sk.log.forEach((f, j) => { f.archive = pics[j][0]; f.record = pics[j][1]; });
+      pics.forEach(([archive, record], j) => { sk.log[j].archive = archive; sk.log[j].record = record; });
       host.gatherHost?.restandAt(px, py);   // PROF4: a felled tree's stump in its season
       return true;
     } finally {
@@ -1909,21 +1924,35 @@ export function createPixelBuild(host) {
  * where the figure did), its centres the flats' own in the log's order; `pics[j]` flat j's picture now. Answers the groups,
  * the wild flats' marks (`${group}#${i}`, LPT1 - DFU's terrain variety is theirs, a location's flat takes none) and each
  * flat's place, [group, index].
- * @param {Array<{ c: number[], wild?: number, block?: number, yaw?: number }>} log @param {Array<number[]>} pics
+ * With a tree visitor only tree placements are reported. Pictures omitted from a seasonal override keep the logged picture.
+ * @param {Array<{ c: number[], archive?: number, record?: number, tree?: any, wild?: number, block?: number, yaw?: number }>} log
+ * @param {Array<number[]> | null} pics
+ * @param {((tree: any, group: string, i: number, archive: number) => void) | null} [visitTree]
  */
-export function groupFlats(log, pics) {
-  const groups = new Map(), wild = new Set(), places = new Array(log.length);
+export function groupFlats(log, pics, visitTree = null) {
+  const groups = new Map(), wild = new Set(), places = visitTree ? null : new Array(log.length);
   for (let j = 0; j < log.length; j++) {
-    const [archive, record] = drawnFlat(pics[j][0], pics[j][1]);
-    const k = `${archive}_${record}`;
-    let g = groups.get(k);
-    if (!g) groups.set(k, (g = []));
-    places[j] = [k, g.length];
-    if (log[j].wild != null) wild.add(`${k}#${g.length}`);
-    const { c, block, yaw } = log[j];
-    g.push(block != null ? markStreetLanternCenter(archive, record, c, yaw) : c);
+    const f = log[j], pic = pics?.[j];
+    const sourceArchive = pic ? pic[0] : f.archive;
+    let archive = sourceArchive, record = pic ? pic[1] : f.record, key = `${archive}_${record}`;
+    if (Object.hasOwn(NUDE_FLAT_STAND_INS, key)) {
+      [archive, record] = drawnFlat(archive, record);
+      key = `${archive}_${record}`;
+    }
+    let centers = groups.get(key);
+    if (!centers) groups.set(key, centers = []);
+    const i = centers.length;
+    if (places) places[j] = [key, i];
+    else if (f.tree) visitTree(f.tree, key, i, sourceArchive);
+    if (f.wild != null) wild.add(`${key}#${i}`);
+    centers.push(f.block != null ? markStreetLanternCenter(archive, record, f.c, f.yaw) : f.c);
   }
   return { groups, wild, places };
+}
+function setTreePlace(tree, group, i, archive) {
+  tree.group = group;
+  tree.i = i;
+  tree.archive = archive;
 }
 /** AUDIT PRECIP HOST-7: each logged tree's group, place and archive (`archives[j]`, flat j's) as it stands - PROF4's
  *  `${group}#${i}`, where a felled tree is sunk.
@@ -1931,7 +1960,7 @@ export function groupFlats(log, pics) {
 export function placeTrees(log, archives, places) {
   for (let j = 0; j < log.length; j++) {
     const t = log[j].tree;
-    if (t) { t.group = places[j][0]; t.i = places[j][1]; t.archive = archives[j]; }
+    if (t) setTreePlace(t, places[j][0], places[j][1], archives[j]);
   }
 }
 /** AUDIT PRECIP HOST-7: two climate tables that swap every picture alike. */

@@ -254,8 +254,8 @@
   {
     "name": "PP-the-frame-matrices-never-noted",
     "file": "src/render/renderer.js",
-    "old": "    noteFrameMatrices(this, proj, view);",
-    "new": "    void noteFrameMatrices;",
+    "old": "    this._meshFrameMatrices = noteFrameMatrices(this, proj, view);",
+    "new": "    this._meshFrameMatrices = null;",
     "tests": [
       "test/render/depthprepass.test.js"
     ]

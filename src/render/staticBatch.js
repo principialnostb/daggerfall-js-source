@@ -147,6 +147,18 @@ export function shadowCells(positions, indices, size) {
 /** LA-AUDIT A1: the dungeon's cell side - under a third of a block (RDB_SIDE, 51.2), about a dungeon light's reach. */
 export const SHADOW_CELL_SIZE = 16;
 
+/** Return the individually submitted placements of a finished batch, in draw order.
+ * Entries stay shared with the full placement list so remaps and gate/mill meshes remain live. */
+export function individualStaticDraws(placements) {
+  const firstMerged = placements.findIndex((entry) => entry._batched);
+  if (firstMerged < 0) return placements;
+  const draws = placements.slice(0, firstMerged);
+  for (let i = firstMerged + 1; i < placements.length; i++) {
+    if (!placements[i]._batched) draws.push(placements[i]);
+  }
+  return draws;
+}
+
 export class StaticBatchBuilder {
   /** @param {{ shadowCell?: number, shadowColumns?: number, viewCell?: number, pieces?: boolean, windows?: ((archive: number, record: number) => boolean) | null }} [opts] shadowCell: LA-AUDIT A1's cell side; 0 (the default)
    *  builds no cells. shadowColumns: a town pixel's shadow cells instead, columns of this side (shadowColumnSteps); 0
@@ -320,6 +332,7 @@ export class StaticBatchBuilder {
     } else if (this.shadowColumns > 0) {
       const columns = yield* shadowColumnSteps(positions, indices, this.shadowColumns);
       if (columns) {
+        merged.cullTownMaterials = true;
         merged.shadowIndices = columns.indices;
         merged.shadowCells = columns.cells;
       }

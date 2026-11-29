@@ -13,7 +13,19 @@
 //
 // The transform is a pure function over the html so the test can run
 // it without Vite and assert the tokens on the page ARE the skin's.
-import { readFileSync, readdirSync } from 'node:fs';
+import {
+  closeSync,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { ENHANCED_TOKENS, ENHANCED_FONTS_URL } from '../src/ui/enhanced/enhancedStyle.js';
 import { PIXELIFY_FIVE_FACE } from '../src/ui/pixelifyFive.js'; // TERMS1: the documents take the five from its home
@@ -84,19 +96,130 @@ export function countTests(dir = 'test', read = (p) => readFileSync(p, 'utf8')) 
  *  so a scratch file or the build's own stamp cannot inflate it.
  *  NO-GIT (2026-10-10, Dudey's dev serve from a downloaded zip: "fatal: not a git repository" - the landing page an
  *  Internal server error): a tree with no git counts every .js under src/ instead - the zip's own files. */
-export function countSrcLines(read = (p) => readFileSync(p, 'utf8')) {
-  let files;
+function sourceFiles(root = '.') {
   try {
-    files = execFileSync('git', ['ls-files', 'src'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).split(
-      '\n',
-    );
+    // A NUL list also preserves tracked names containing whitespace or non-ASCII characters.
+    return execFileSync('git', ['ls-files', '-z', '--', 'src'], {
+      cwd: root,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+      .split('\0')
+      .filter((f) => f.endsWith('.js'));
   } catch {
-    files = readdirSync('src', { recursive: true }).map((f) => `src/${String(f).replace(/\\/g, '/')}`);
+    return readdirSync(join(root, 'src'), { recursive: true })
+      .filter((f) => f.endsWith('.js'))
+      .map((f) => 'src/' + f.replaceAll('\\', '/'));
   }
-  files = files.filter((f) => f.endsWith('.js'));
+}
+
+export function countSrcLines(read = (p) => readFileSync(p, 'utf8')) {
+  const files = sourceFiles();
   let n = 0;
-  for (const f of files) n += read(f).split('\n').length - 1;
+  for (const f of files) {
+    try {
+      n += read(f).split('\n').length - 1;
+    } catch (error) {
+      // A tracked file can be deleted from the working tree before it is staged.
+      if (error.code !== 'ENOENT') throw error;
+    }
+  }
   return n;
+}
+
+// These are the four line terminators in the existing /^test\(/gm definition.
+const testStart = Buffer.from('test(');
+function countLedgerBytes(bytes, isTest) {
+  let value = 0;
+  if (!isTest) {
+    for (let i = 0; i < bytes.length; i++) if (bytes[i] === 10) value++;
+    return value;
+  }
+  for (let i = bytes.indexOf(testStart); i >= 0; i = bytes.indexOf(testStart, i + testStart.length)) {
+    const last = bytes[i - 1];
+    if (
+      i === 0 ||
+      last === 10 ||
+      last === 13 ||
+      ((last === 0xa8 || last === 0xa9) && bytes[i - 2] === 0x80 && bytes[i - 3] === 0xe2)
+    )
+      value++;
+  }
+  return value;
+}
+
+// A dev page can be reloaded while files or the Git index change. Enumerate the
+// actual inputs each time; only open a file when its filesystem identity changes.
+// Persist the per-file counts in Vite's local cache so a restart also shares them.
+export function devLandingLedger(root, cacheDir, onRead = undefined) {
+  let scratch;
+  function fileBytes(fd, size) {
+    scratch ??= Buffer.allocUnsafe(256 * 1024);
+    if (size < scratch.length && readSync(fd, scratch, 0, size + 1, 0) === size) return scratch.subarray(0, size);
+    // Positional reads leave the offset at zero even if the file changed size during enumeration.
+    return readFileSync(fd);
+  }
+  const file = cacheDir && resolve(root, cacheDir, 'landing-ledger-v1.json');
+  let previous = new Map();
+  if (file) {
+    try {
+      const saved = JSON.parse(readFileSync(file, 'utf8'));
+      if (saved.root === root) previous = new Map(saved.entries);
+    } catch {
+      /* A new cache or interrupted optional cache write starts with the actual tree. */
+    }
+  }
+  return () => {
+    const current = new Map();
+    let changed = false;
+    function count(path, isTest) {
+      const full = join(root, path);
+      const old = previous.get(path);
+      if (old && Number.isSafeInteger(old[4]) && old[4] >= 0) {
+        const stat = statSync(full, { throwIfNoEntry: false });
+        if (!stat) return 0;
+        if (old[0] === stat.mtimeMs && old[1] === stat.ctimeMs && old[2] === stat.size && old[3] === stat.ino) {
+          current.set(path, old);
+          return old[4];
+        }
+      }
+      let fd;
+      try {
+        fd = openSync(full, 'r');
+        // Obtain both the stamp and the content from the same opened file, including on a cold cache.
+        const stat = fstatSync(fd);
+        const bytes = fileBytes(fd, stat.size);
+        onRead?.(bytes.length);
+        const value = countLedgerBytes(bytes, isTest);
+        current.set(path, [stat.mtimeMs, stat.ctimeMs, stat.size, stat.ino, value]);
+        changed = true;
+        return value;
+      } catch (error) {
+        if (error.code === 'ENOENT') return 0;
+        throw error;
+      } finally {
+        if (fd !== undefined) closeSync(fd);
+      }
+    }
+    let tests = 0,
+      lines = 0;
+    for (const path of readdirSync(join(root, 'test'), { recursive: true })) {
+      if (path.endsWith('.test.js')) tests += count('test/' + path, true);
+    }
+    for (const path of sourceFiles(root)) lines += count(path, false);
+    if (file && (changed || previous.size !== current.size)) {
+      try {
+        mkdirSync(resolve(root, cacheDir), { recursive: true });
+        const temp = file + '.' + process.pid + '.tmp';
+        writeFileSync(temp, JSON.stringify({ root, entries: [...current] }));
+        renameSync(temp, file);
+      } catch {
+        /* Read-only projects still keep correct in-memory counts. */
+      }
+    }
+    previous = current;
+    return { tests, lines };
+  };
 }
 
 /** The figures as the page shows them: grouped digits, no decimals. */
@@ -291,6 +414,7 @@ export function transformDocument(html, { tokens = ENHANCED_TOKENS, fonts = LAND
 }
 
 export function landingHtml() {
+  let ledger;
   return {
     name: 'landing-html',
     transformIndexHtml: {
@@ -302,12 +426,11 @@ export function landingHtml() {
         // BUILD ONLY for the stamp, as build-tag-meta is: on a dev serve
         // src/buildTag.js holds whatever the last build left behind, and
         // a page that names a commit it was not built from is a lie.
-        return transformLanding(html, {
-          sha: ctx.server ? '' : readBuildSha(),
-          // Counted fresh on every serve and build: they are true whenever
-          // they are counted, unlike the sha, which is true only of a build.
-          stats: { tests: countTests(), lines: countSrcLines() },
-        });
+        if (ctx.server) {
+          ledger ??= devLandingLedger(ctx.server.config?.root ?? process.cwd(), ctx.server.config?.cacheDir);
+          return transformLanding(html, { stats: ledger() });
+        }
+        return transformLanding(html, { sha: readBuildSha(), stats: { tests: countTests(), lines: countSrcLines() } });
       },
     },
   };

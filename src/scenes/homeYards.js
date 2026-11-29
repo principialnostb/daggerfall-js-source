@@ -421,25 +421,64 @@ export function modelFootParts(positions, indices, cell = YARD_FOOT_CELL) {
   if (cell === YARD_FOOT_CELL) footParts.set(positions, parts);
   return parts;
 }
+const pixelOrigin = Object.freeze([0, 0, 0]);
+
 /** FB1009 HOME-FOOT: a model's ground (modelFootRects) where its placement `m` (column-major) stands it - each rect's box
  *  in m's frame, exact for a quarter turn (every Daggerfall building's), the box round it for any other. */
-export function footRectsAt(rects, m) {
+export function footRectsAt(rects, m, origin = pixelOrigin) {
   return (rects ?? []).map(([rx0, rz0, rx1, rz1, y]) => {
     const b = transformedAabb([rx0, y ?? 0, rz0, rx1, y ?? 0, rz1], m);
-    return y == null ? [b[0], b[2], b[3], b[5]] : [b[0], b[2], b[3], b[5], b[1]];   // YARD-DECK: a deck keeps its height
+    const rect = [b[0] - origin[0], b[2] - origin[2], b[3] - origin[0], b[5] - origin[2]];
+    if (y != null) rect.push(b[1] - origin[1]);
+    return rect;
   });
 }
-/** WALL-TOUCH: plan lines [ax, az, bx, bz, plane] where `m` stands them. */
-const footLinesAt = (lines, m) => lines.map(([ax, az, bx, bz, l]) => [m[0] * ax + m[8] * az + m[12], m[2] * ax + m[10] * az + m[14], m[0] * bx + m[8] * bz + m[12], m[2] * bx + m[10] * bz + m[14], l]);
-/** WALL-TOUCH, YARD-DECK: one model's ground in parts (modelFootParts) where its placement `m` stands it - a home frame's
- *  `grounds` (scenes/pixelBuild.js). */
-export function footGroundAt(parts, m) {
+
+function footLinesAt(lines, m, origin) {
+  return lines.map(([ax, az, bx, bz, plane]) => [
+    m[0] * ax + m[8] * az + m[12] - origin[0], m[2] * ax + m[10] * az + m[14] - origin[2],
+    m[0] * bx + m[8] * bz + m[12] - origin[0], m[2] * bx + m[10] * bz + m[14] - origin[2], plane,
+  ]);
+}
+
+function footSidesAt(sides, m, origin) {
+  return sides.map(([ax, az, bx, bz, low, high]) => [
+    m[0] * ax + m[8] * az + m[12] - origin[0], m[2] * ax + m[10] * az + m[14] - origin[2],
+    m[0] * bx + m[8] * bz + m[12] - origin[0], m[2] * bx + m[10] * bz + m[14] - origin[2],
+    m[5] * low + m[13] - origin[1], m[5] * high + m[13] - origin[1],
+  ]);
+}
+
+function relativeSides(sides, origin) {
+  return sides.map(([ax, az, bx, bz, low, high]) =>
+    [ax - origin[0], az - origin[2], bx - origin[0], bz - origin[2], low - origin[1], high - origin[1]]);
+}
+
+export function footGroundAt(parts, m, origin = pixelOrigin, pixelSides = null) {
   return {
-    loose: footRectsAt(parts.loose, m), solid: footRectsAt(parts.solid, m), decks: footRectsAt(parts.decks, m),
-    walls: footLinesAt(parts.walls, m), storeys: parts.storeys.map(([y, ls]) => [m[5] * y + m[13], footLinesAt(ls, m)]),
-    cover: footRectsAt(parts.cover, m),
-    sides: parts.sides.map(([ax, az, bx, bz, y0, y1]) => [...footLinesAt([[ax, az, bx, bz]], m)[0].slice(0, 4), m[5] * y0 + m[13], m[5] * y1 + m[13]]),
+    loose: footRectsAt(parts.loose, m, origin), solid: footRectsAt(parts.solid, m, origin), decks: footRectsAt(parts.decks, m, origin),
+    walls: footLinesAt(parts.walls, m, origin), storeys: parts.storeys.map(([y, ls]) => [m[5] * y + m[13] - origin[1], footLinesAt(ls, m, origin)]),
+    cover: footRectsAt(parts.cover, m, origin),
+    sides: pixelSides ? relativeSides(pixelSides, origin) : footSidesAt(parts.sides, m, origin),
   };
+}
+
+/** The placement is fixed for the life of its pixel. A wet bank needs only the sides.
+ * A visited yard gets its detail directly in the lot's frame. */
+export class PlacedYardGround {
+  constructor(parts, matrix) {
+    this.parts = parts;
+    this.matrix = matrix;
+    this.bankSides = null;
+  }
+
+  get sides() {
+    return this.bankSides ??= footSidesAt(this.parts.sides, this.matrix, pixelOrigin);
+  }
+
+  inLot(origin) {
+    return footGroundAt(this.parts, this.matrix, origin, this.bankSides);
+  }
 }
 
 /**
@@ -458,10 +497,10 @@ export function yardLot(origin, box, margin = YARD_MARGIN, rects = null, frame =
   const walls = known ? rects.map(from) : [house];
   // WALL-TOUCH, YARD-DECK: each model's ground in parts (footGroundAt) - none known, meeting the house is in it
   const lines = (ls) => ls.map((l) => [l[0] - origin[0], l[1] - origin[2], l[2] - origin[0], l[3] - origin[2], l[4]]);
-  const grounds = known && frame?.grounds?.length ? frame.grounds.map((g) => ({
+  const grounds = known && frame?.grounds?.length ? frame.grounds.map((g) => g instanceof PlacedYardGround ? g.inLot(origin) : ({
     loose: g.loose.map(from), solid: g.solid.map(from), decks: g.decks.map((r) => [...from(r), r[4] - origin[1]]),
     walls: lines(g.walls), storeys: g.storeys.map(([y, ls]) => [y - origin[1], lines(ls)]), cover: g.cover.map(from),
-    sides: g.sides.map((l) => [l[0] - origin[0], l[1] - origin[2], l[2] - origin[0], l[3] - origin[2], l[4] - origin[1], l[5] - origin[1]]),
+    sides: relativeSides(g.sides, origin),
   })) : null;
   return { house, walls, ...(grounds ? { grounds, loose: [] } : {}), lot: [house[0] - margin, house[1] - margin, house[2] + margin, house[3] + margin], y: box[1] - origin[1], top: box[4] - origin[1] };
 }
@@ -1159,9 +1198,10 @@ export function createHomeYards(deps) {
     if (!home || home.own !== true || home.hall || y.lot.turn || y.lot.alone) return out;
     const o = originOf(y);
     for (const y2 of yards.values()) {
-      if (y2 === y || y2.mapId !== y.mapId || y2.lot.turn || y2.lot.alone) continue;
+      if (y2 === y || y2.mapId !== y.mapId) continue;
       const h2 = deps.homes?.homeAt?.(y2.mapId, y2.bk) ?? null;
       if (h2?.own !== true || h2.hall) continue;
+      if (y2.lot.turn || y2.lot.alone) continue;
       const o2 = originOf(y2), dx = o2[0] - o[0], dz = o2[2] - o[2];
       const shift = (r) => [r[0] + dx, r[1] + dz, r[2] + dx, r[3] + dz];
       const lot = shift(y2.lot.lot);

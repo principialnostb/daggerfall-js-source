@@ -24,8 +24,14 @@ export const MOD_GROUPS = Object.freeze([
   {id:'animations', title:'Анимации персонажа', description:'Единый профиль движения. ReAnimation и OpenMW дополняют друг друга; порядок применения сохраняется.'},
   {id:'bodies', title:'Тела и руки', description:'Общая связка тел, кожи, рук и перчаток. Компоненты включаются вместе.'},
 ]);
+// Nested add-ons own their files before their parent. Classify against the same
+// immutable catalog for every lookup, including paths with no known owner.
+const packFolders = [...MOD_PACKS]
+  .sort((a, b) => b.folder.length - a.folder.length)
+  .map(pack => ({ pack, marker: '/mods/' + pack.folder.toLowerCase() + '/' }));
 export const packForPath = path => {
-  const normalized=String(path).replaceAll('\\','/').toLowerCase();
-  // Nested add-ons own their files before the parent pack.
-  return [...MOD_PACKS].sort((a,b)=>b.folder.length-a.folder.length).find(p=>normalized.includes('/mods/'+p.folder.toLowerCase()+'/'));
+  const normalized = String(path).replaceAll('\\', '/').toLowerCase();
+  for (const { pack, marker } of packFolders) {
+    if (normalized.includes(marker)) return pack;
+  }
 };

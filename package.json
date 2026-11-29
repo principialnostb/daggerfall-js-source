@@ -57,6 +57,7 @@
     "dist:install": "node tools/buildCleanDesktop.mjs --with-resources"
   },
   "devDependencies": {
+    "@parcel/watcher": "2.6.0",
     "acorn": "^8.18.0",
     "esbuild": "^0.28.1",
     "eslint": "^10.10.0",

@@ -395,28 +395,21 @@ export class SnowCoverage {
       const pixels = masks[i];
       if (!pixels || pixels.length !== SNOW_MASK_BYTES)
         throw new Error('A winter surface-mask asset has an invalid size.');
-      const full = [];
-      for (let j = 0; j < MASK_RECORDS; j++) {
-        let all = true;
-        const o = j * MASK_PIXELS;
-        for (let k = 0; k < MASK_PIXELS; k++)
-          if (pixels[o + k] !== 255) {
-            all = false;
-            break;
-          }
-        full.push(all);
-      }
-      const roads = new Map();
-      for (const record of ROAD_RECORDS) roads.set(record, roadDistanceField(pixels, record));
-      this.archives.set(archive, { pixels, full, roads });
+      this.archives.set(archive, { pixels, full: [], roads: new Map() });
     });
   }
 
   /** RoadDistance(archive, tile, u, v): tile widths from the road's bare edge, Infinity off a road record. */
   roadDistance(archive, tile, u, v) {
     const a = this.archives.get(archive);
-    const field = a?.roads.get(tile >> 2);
-    if (!field) return Infinity;
+    const record = tile >> 2;
+    if (!a) return Infinity;
+    let field = a.roads.get(record);
+    if (!field) {
+      if (!ROAD_RECORDS.includes(record)) return Infinity;
+      field = roadDistanceField(a.pixels, record);
+      a.roads.set(record, field);
+    }
     const x = turnX(tile, u, v),
       y = f32(1 - turnY(tile, u, v));
     const cx = clamp01(x),
@@ -464,7 +457,13 @@ export class SnowCoverage {
   isFullySnowCovered(archive, tile) {
     const record = tile >> 2;
     const a = this.archives.get(archive);
-    return !!a && record >= 0 && record < MASK_RECORDS && a.full[record];
+    if (!a || record < 0 || record >= MASK_RECORDS) return false;
+    const cached = a.full[record];
+    if (cached !== undefined) return cached;
+    const start = record * MASK_PIXELS, end = start + MASK_PIXELS;
+    let k = start;
+    while (k < end && a.pixels[k] === 255) k++;
+    return (a.full[record] = k === end);
   }
   /** IsFullySnowCovered for every TileMap byte of one archive at once - 1 where the byte's record is snow edge to edge,
    *  null for none of the masks' archives (AUDIT ENVIRONS P6: a tile's 16,384 texels read off one table). */
@@ -602,6 +601,7 @@ export function rasterizeTrack(
  *  scratch) or null when the move is a whole mask or more (the caller fills it). */
 export function scrollMask(pixels, scratch, res, dx, dz) {
   if (Math.abs(dx) >= res || Math.abs(dz) >= res) return null;
+  scratch ??= new Uint8Array(pixels.length); // Every output byte is written, including both exposed edges.
   const lead = dx < 0 ? -dx : 0;
   const span = res - Math.abs(dx);
   for (let i = 0; i < res; i++) {

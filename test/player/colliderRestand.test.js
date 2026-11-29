@@ -84,3 +84,24 @@ test('restand of a held key, or with no filing standing, is removeBucket then ad
   c.restand('lift', BOX.positions, BOX.indices, null);
   assert.ok(!c._held.has('lift'));
 });
+
+test('mesh placements share indexed corners only inside the same placement', () => {
+  const indexed = new Collider(), soup = new Collider();
+  const matrix = [1.125, 0, 0.25, 0, 0, 0.9, 0, 0, 0.25, 0, -0.7, 0, 0.123456789, 1, -2.125, 1];
+  const ids = [...BOX.indices];
+  const soupPositions = ids.flatMap(i => Array.from(BOX.positions.subarray(i * 3, i * 3 + 3)));
+  const soupIndices = ids.map((unused, i) => i);
+  const marks = ids.filter((unused, i) => i % 3 === 0).map((unused, i) => i % 2);
+  indexed.addMesh('place', BOX.positions, ids, matrix, null, null, false, marks);
+  soup.addMesh('place', soupPositions, soupIndices, matrix, null, null, false, marks);
+  const indexedBucket = indexed._buckets.get('place'), soupBucket = soup._buckets.get('place');
+  assert.equal(new Set(indexedBucket.tris.flat()).size, BOX.positions.length / 3);
+  assert.equal(new Set(soupBucket.tris.flat()).size, ids.length);
+  for (const prop of ['tris', 'part', 'sight', 'yLo', 'yHi', 'min', 'max', 'grid']) assert.deepEqual(indexedBucket[prop], soupBucket[prop]);
+  assert.deepEqual(answers(indexed), answers(soup));
+  const moved = [...matrix]; moved[12] += 3;
+  const first = indexedBucket.tris[0][0];
+  indexed.addMesh('place', BOX.positions, ids, moved);
+  assert.notEqual(indexedBucket.tris[ids.length / 3][0], first);
+  assert.equal(indexedBucket.tris[ids.length / 3][0][0], first[0] + 3);
+});

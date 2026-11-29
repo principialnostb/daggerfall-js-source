@@ -25,6 +25,7 @@
 // (net/wire.js validLookItem: equipSlot + material), so `outfitOfItems` reads the same three slots off it.
 // ═══════════════════════════════════════════════════════════════════
 
+import { prepareArmorBase } from './layeredArmorBase.js';
 import manifest from '../../../vendor/layered-armor/manifest.json' with { type: 'json' };
 import cloakManifest from '../../../vendor/layered-armor/cloak/manifest.json' with { type: 'json' };
 import { drawnPiece } from '../../net/appearanceLaw.js'; // APPEARANCES: a worn piece's look
@@ -359,7 +360,16 @@ const HOODFIX_STRIPS = IN_BROWSER
     )
   : {};
 
-const SLOT_RGB = { head: [255, 0, 0], top: [0, 255, 0], legs: [0, 0, 255] };
+function armorBaseRecipe(pieces) {
+  const metal = [], trim = [];
+  for (const slot of ['head', 'top', 'legs']) {
+    const part = pieces?.[slot];
+    const name = part?.[0] === 'p' ? METALS[Number(part.slice(1))] : null;
+    metal.push(name ? 2 + METALS.indexOf(name) : 0);
+    trim.push(name ? (manifest.trim[name] === 'cuffs' ? 10 : 9) : 0);
+  }
+  return { tiles: manifest.tiles.length, metal, trim, clean: !!pieces?.weapon };
+}
 
 /** LAYERED-GEAR: the skin card's picture of a body in plain leather, front on and standing (the idle's front frame,
  *  15-0: a strip with no plate piece is the picture itself), or null outside a browser build. */
@@ -636,26 +646,14 @@ export function applyHoodFix(out, fs, pieces, dye, skip = null) {
  */
 export function composeStrip(strip, code, cloak = null, weapon = null) {
   const pieces = outfitPieces(code);
-  const plate = pieces
-    ? Object.entries({ head: pieces.head, top: pieces.top, legs: pieces.legs }).filter(([, p]) => p[0] === 'p')
-    : [];
-  const tilesN = manifest.tiles.length;
-  const w = plate.length && strip.width % tilesN === 0 ? strip.width / tilesN : strip.width;
-  const h = strip.height,
-    sw = strip.width,
-    src = strip.data;
-  const out = new Uint8Array(w * h * 4);
-  for (let y = 0; y < h; y++) out.set(src.subarray(y * sw * 4, (y * sw + w) * 4), y * w * 4);
-  const res =
-    /** @type {{width:number,height:number,data:Uint8Array,held?:Uint8Array,shield?:Uint8Array,provisional?:boolean}} */ ({
-      width: w,
-      height: h,
-      data: out,
-    });
+  return finishArmor(prepareArmorBase(strip, armorBaseRecipe(pieces)), pieces, cloak, weapon);
+}
+
+function finishArmor(res, pieces, cloak, weapon) {
+  const { width: w, height: h, data: out } = res;
   const held = pieces?.weapon ?? null,
     shield = pieces?.shield ?? null;
   const hand = weapon && (held || shield) && weapon.mask.length === w * h ? weapon : null;
-  if (held) dropLoneArt(res); // AUDIT: the art's own specks (female 9-2, male 8-4) - not the loose's dotted string
   const takeOut = held === '0' || (held && held.slice(0, 2) !== 'wh'); // the art's hammer goes
   const finish = () => {
     if (hand && takeOut) removeWeapon(res, hand.mask, hand.fr.fill, hand.from ?? null);
@@ -713,29 +711,6 @@ export function composeStrip(strip, code, cloak = null, weapon = null) {
       );
     return drawn ? padFrame(res, drawn.spill) : res; // LAYERED-SHIELD: a shield past the canvas widens it
   };
-  if (w === sw) return finish();
-  for (const [slot, p] of plate) {
-    const metal = METALS[Number(p.slice(1))] ?? 'steel';
-    const mt = 2 + METALS.indexOf(metal),
-      tt = manifest.trim[metal] === 'cuffs' ? 10 : 9;
-    const [r, g, b] = SLOT_RGB[slot];
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const s = (y * sw + w + x) * 4; // tile 1, the slot map
-        if (src[s + 3] === 0 || src[s] !== r || src[s + 1] !== g || src[s + 2] !== b) continue;
-        const o = (y * w + x) * 4;
-        for (const tile of [mt, tt]) {
-          const q = (y * sw + tile * w + x) * 4;
-          if (src[q + 3]) {
-            out[o] = src[q];
-            out[o + 1] = src[q + 1];
-            out[o + 2] = src[q + 2];
-            out[o + 3] = src[q + 3];
-          }
-        }
-      }
-    }
-  }
   return finish();
 }
 
@@ -743,27 +718,6 @@ export function composeStrip(strip, code, cloak = null, weapon = null) {
 const unionOf = (a, b) => (a && b ? a.map((v, i) => v | b[i]) : (a ?? b));
 /** LAYERED-GLOW: the weapon's own px of a composed picture, 1 each (top row first) - those its drawing changed (`was`
  *  the picture before it), or for the art's own hammer the mask's px the cloak left as they were. */
-/** AUDIT: an opaque px of the art with none other within 2 px - a speck the art left in the air - cleared. In place. */
-function dropLoneArt(img) {
-  const { width: w, height: h, data: d } = img,
-    lone = [];
-  for (let y = 0; y < h; y++)
-    for (let x = 0; x < w; x++) {
-      if (!d[(y * w + x) * 4 + 3]) continue;
-      let near = false;
-      for (let dy = -2; dy <= 2 && !near; dy++)
-        for (let dx = -2; dx <= 2; dx++) {
-          const X = x + dx,
-            Y = y + dy;
-          if ((dx || dy) && X >= 0 && Y >= 0 && X < w && Y < h && d[(Y * w + X) * 4 + 3]) {
-            near = true;
-            break;
-          }
-        }
-      if (!near) lone.push((y * w + x) * 4);
-    }
-  for (const k of lone) d.fill(0, k, k + 4);
-}
 /** LAYERED-DUAL: a pair's second weapon's px in a held mask, 2: those the line's weapon did not draw over (`two` the
  *  picture before it). In place. */
 function markOff(held, now, two) {
@@ -817,6 +771,7 @@ export async function decodeLayered(
     hoodFixUrlOf = (k) => HOODFIX_STRIPS[k],
     weaponUrlOf = (k) => STRIPS[k],
     picture = null,
+    basePicture = null,
     heldArt = loadHeldPicture,
     shieldArt = loadShieldPicture,
   } = {},
@@ -831,7 +786,8 @@ export async function decodeLayered(
       if (!res?.ok) throw new Error(`${u}: ${res?.status}`);
       return decodePng(new Uint8Array(await res.arrayBuffer()));
     });
-  const strip = await pictureOf(url);
+  const pieces = outfitPieces(code), recipe = armorBaseRecipe(pieces);
+  const base = basePicture ? await basePicture(url, recipe) : prepareArmorBase(await pictureOf(url), recipe);
   let cloak = null;
   if (outfitPieces(code)?.cloak != null) {
     const cu = cloakUrlOf(`${body}/${rf}`);
@@ -856,8 +812,7 @@ export async function decodeLayered(
     }
   }
   // LAYERED-WEAPONS: the frame's rig, for a code that changes what the hands hold; without it the art draws as it is
-  const pieces = outfitPieces(code),
-    fr = pieces?.weapon || pieces?.shield ? weaponRigOf(body, rf, pieces.top[0]) : null;
+  const fr = pieces?.weapon || pieces?.shield ? weaponRigOf(body, rf, pieces.top[0]) : null;
   let weapon = null,
     provisional = false;
   if (fr) {
@@ -905,7 +860,7 @@ export async function decodeLayered(
         const img = await decodeLayered(
           `LA:${body}:${combo}:${sg[0]}:${pieces.head}${pieces.top}${pieces.legs}@0`,
           decodePng,
-          { fetchUrl, urlOf, cloakUrlOf, hoodFixUrlOf, weaponUrlOf, picture: pictureOf, heldArt, shieldArt },
+          { fetchUrl, urlOf, cloakUrlOf, hoodFixUrlOf, weaponUrlOf, picture: pictureOf, basePicture, heldArt, shieldArt },
         );
         weapon.graft = {
           img,
@@ -925,7 +880,7 @@ export async function decodeLayered(
             : await decodeLayered(
                 `LA:${body}:${combo}:${sd[0]}:${pieces.head}${pieces.top}${pieces.legs}@0`,
                 decodePng,
-                { fetchUrl, urlOf, cloakUrlOf, hoodFixUrlOf, weaponUrlOf, picture: pictureOf, heldArt, shieldArt },
+                { fetchUrl, urlOf, cloakUrlOf, hoodFixUrlOf, weaponUrlOf, picture: pictureOf, basePicture, heldArt, shieldArt },
               );
         weapon.donor = { img, at: [sd[1], sd[2]], within: Array.isArray(sd[3]) ? sd[3] : null };
       } catch {
@@ -942,7 +897,7 @@ export async function decodeLayered(
     )
       provisional = true;
   }
-  const res = composeStrip(strip, code, cloak, weapon),
+  const res = finishArmor(base, pieces, cloak, weapon),
     loose = Math.floor(Number(rf.split('-')[0]) / 5) === 4;
   // the loose's bow as a clean chest draws it, where this chest's render ghosts it (LOOSE_BOW_FROM)
   const fams = combo.split('_'),

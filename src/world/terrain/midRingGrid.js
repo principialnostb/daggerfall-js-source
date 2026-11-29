@@ -142,7 +142,7 @@ export function farFieldCell(woods, cx, cy, cell = FAR_CELL, seaByte = 0, climat
  * climate (`clim`, FAR_CLIMATE_ASK where the reader `climateAt` answers none) and RELIEF-PEAKS its vertex's ground (`ground`,
  * world units - farFieldCell's; `relief` the Landforms row). `rows` a band [j0, j1) of the field's rows (a worker answers
  * it a band at a time); `cellAt` a cell's answer (farFieldCell, or a worker's kept copy).
- * @param {{ woods: any, baseCX: number, baseCY: number, radius?: number, cell?: number, seaByte?: number, rows?: ?[number, number], climateAt?: ?((x: number, y: number) => number), relief?: boolean, cellAt?: (cx: number, cy: number) => number[] }} o
+ * @param {{ woods: any, baseCX: number, baseCY: number, radius?: number, cell?: number, seaByte?: number, rows?: ?[number, number], cols?: ?[number, number], climateAt?: ?((x: number, y: number) => number), relief?: boolean, cellAt?: (cx: number, cy: number) => number[] }} o
  * @returns {{ high: Uint8Array, low: Uint8Array, clim: Uint8Array, ground: Float32Array }}
  */
 export function buildFarFieldBytes({
@@ -153,20 +153,22 @@ export function buildFarFieldBytes({
   cell = FAR_CELL,
   seaByte = 0,
   rows = null,
+  cols = null,
   climateAt = null,
   relief = false,
   cellAt = (cx, cy) => farFieldCell(woods, cx, cy, cell, seaByte, climateAt, relief),
 }) {
   const side = farFieldSide(radius),
-    [j0, j1] = rows ?? [0, side];
-  const high = new Uint8Array((j1 - j0) * side),
-    low = new Uint8Array((j1 - j0) * side),
-    clim = new Uint8Array((j1 - j0) * side),
-    ground = new Float32Array((j1 - j0) * side);
+    [j0, j1] = rows ?? [0, side],
+    [i0, i1] = cols ?? [0, side], width = i1 - i0;
+  const high = new Uint8Array((j1 - j0) * width),
+    low = new Uint8Array((j1 - j0) * width),
+    clim = new Uint8Array((j1 - j0) * width),
+    ground = new Float32Array((j1 - j0) * width);
   for (let j = j0; j < j1; j++) {
-    for (let i = 0; i < side; i++) {
+    for (let i = i0; i < i1; i++) {
       const [m, n, c, g] = cellAt(baseCX - radius + i, baseCY - radius + j),
-        o = (j - j0) * side + i;
+        o = (j - j0) * width + i - i0;
       high[o] = m;
       low[o] = n;
       clim[o] = c;

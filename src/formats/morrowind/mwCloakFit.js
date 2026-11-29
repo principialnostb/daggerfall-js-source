@@ -37,7 +37,7 @@
 // Pure over an assembly: the cloak's batch and the gear's sources are REPLACED, never written into (a source may be its
 // parsed batch's own array), and the live pose's positions are re-placed at once.
 import { GRAPH_ROOT } from './mwSkin.js';
-import { placeAtBone, placeNormalsAtBone } from './mwFirstPerson.js';
+import { placeAtBone, placeNormalsAtBone } from './mwBonePlacement.js';
 
 /** Units the cloak keeps behind what it covers, and gear keeps from the cloak. */
 export const CLOAK_CLEARANCE = 1;
@@ -350,6 +350,10 @@ export function posePiecePositions(assembly, pose, requests) {
  * sheet's FRONT (the largest y, the layer nearest the body where it folds) and BACK, and the triangle each came from.
  */
 export function cloakSheet(positions, indices) {
+  return buildCloakSheet(positions, indices, 'both');
+}
+
+function buildCloakSheet(positions, indices, mode) {
   const cells = new Map();
   // Keep the original integer height-field for compatibility, but also index the actual
   // projected triangles by unit cell. The integer raster alone has holes: a point can be
@@ -372,15 +376,18 @@ export function cloakSheet(positions, indices) {
       cz = positions[c + 2];
     const d = (bx - ax) * (cz - az) - (cx - ax) * (bz - az);
     if (Math.abs(d) < 1e-9) continue; // edge-on in (x, z): its neighbours carry the sheet
-    const tri = { t, ax, ay, az, bx, by, bz, cx, cy, cz, d };
-    for (let i = Math.floor(Math.min(ax, bx, cx)); i <= Math.floor(Math.max(ax, bx, cx)); i++) {
-      for (let j = Math.floor(Math.min(az, bz, cz)); j <= Math.floor(Math.max(az, bz, cz)); j++) {
-        const k = bucketKey(i, j);
-        const list = triangleCells.get(k);
-        if (list) list.push(tri);
-        else triangleCells.set(k, [tri]);
+    if (mode !== 'raster') {
+      const tri = { t, ax, ay, az, bx, by, bz, cx, cy, cz, d };
+      for (let i = Math.floor(Math.min(ax, bx, cx)); i <= Math.floor(Math.max(ax, bx, cx)); i++) {
+        for (let j = Math.floor(Math.min(az, bz, cz)); j <= Math.floor(Math.max(az, bz, cz)); j++) {
+          const k = bucketKey(i, j);
+          const list = triangleCells.get(k);
+          if (list) list.push(tri);
+          else triangleCells.set(k, [tri]);
+        }
       }
     }
+    if (mode === 'exact') continue;
     for (let i = Math.ceil(Math.min(ax, bx, cx) - 0.5); i <= Math.floor(Math.max(ax, bx, cx) + 0.5); i++) {
       for (let j = Math.ceil(Math.min(az, bz, cz) - 0.5); j <= Math.floor(Math.max(az, bz, cz) + 0.5); j++) {
         const wa = ((bx - i) * (cz - j) - (cx - i) * (bz - j)) / d;
@@ -407,7 +414,7 @@ export function cloakSheet(positions, indices) {
   }
   // Query the true projected triangles at the body's exact (x,z), rather than rounding
   // to a lattice point first. Folded sheets retain both the foremost and rearmost layer.
-  cells.at = (x, z) => {
+  cells.at = (x, z, result) => {
     const list = triangleCells.get(bucketKey(Math.floor(x), Math.floor(z)));
     if (!list) return null;
     let front = null,
@@ -430,7 +437,13 @@ export function cloakSheet(positions, indices) {
         backTri = t;
       }
     }
-    return front == null ? null : { front, frontTri, back, backTri };
+    if (front == null) return null;
+    if (!result) return { front, frontTri, back, backTri };
+    result.front = front;
+    result.frontTri = frontTri;
+    result.back = back;
+    result.backTri = backTri;
+    return result;
   };
   return cells;
 }
@@ -790,6 +803,18 @@ function* fitCloakSteps(
 }
 
 /** Area-weighted vertex normals, a welded group one normal (`rep`, weldOf's), unit length, the winding's way. */
+export function applyPreparedCloakFit(assembly, { fit, changes }) {
+  for (const { index, positions, normals } of changes) {
+    const piece = assembly.pieces[index];
+    piece.batch = { ...piece.batch, positions, normals };
+    if (assembly.pose && assembly.mats) {
+      assembly.fns.skinBatch(piece.batch, assembly.skeleton, assembly.pose, assembly.mats,
+        piece.positions, piece.normals ?? null);
+    }
+  }
+  return fit;
+}
+
 function vertexNormals(positions, indices, rep) {
   const N = new Float64Array(positions.length);
   for (let t = 0; t < indices.length; t += 3) {
@@ -926,7 +951,8 @@ export function fitStowedGear(
   const cloaks = assembly.pieces.filter((p) => p.kind === 'skinned' && isCloak(p));
   if (!cloaks.length) return null;
   const rest = poseOf(assembly);
-  const sheets = cloaks.map((c) => cloakSheet(rest.place(c), c.indices));
+  let sheets;
+  const cloakSheets = () => sheets ??= cloaks.map(c => buildCloakSheet(rest.place(c), c.indices, 'exact'));
   const seatPelt = compressPelt && cloaks.some(c => /^Wolf_/.test(c.batch?.name ?? ''));
   const front = (surfaces, x, z) => {
     let y = null;
@@ -938,7 +964,7 @@ export function fitStowedGear(
   };
   const back = (x, z) => {
     let y = null;
-    for (const s of sheets) {
+    for (const s of cloakSheets()) {
       const c = s.at(x, z);
       if (c && (y == null || c.back < y)) y = c.back;
     }
@@ -1052,8 +1078,8 @@ export function fitStowedGear(
     } else {
       // under it: the least whole degree forward that keeps every piece in front of the sheet's front
       const surfaces = stableHip && pieces.some(stableHip)
-        ? sheets.concat(leaningCloakSheets(assembly, cloaks, ref, at))
-        : sheets;
+        ? cloakSheets().concat(leaningCloakSheets(assembly, cloaks, ref, at))
+        : cloakSheets();
       const clearAt = (set, deg) =>
         each(set, deg, (x, y, z) => {
           const s = front(surfaces, x, z);

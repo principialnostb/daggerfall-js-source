@@ -20,8 +20,8 @@
   {
     "name": "MWNPC1-untouched-weight-zero",
     "file": "src/formats/morrowind/mwGpuSkin.js",
-    "old": "          infW[v * SKIN_MAX_INFLUENCES] = 1;",
-    "new": "          infW[v * SKIN_MAX_INFLUENCES] = 0;",
+    "old": "          infW[v * k8] = 1;",
+    "new": "          infW[v * k8] = 0;",
     "tests": [
       "test/formats/morrowind/mwnpc1_gpuskin.test.js"
     ]
@@ -65,7 +65,7 @@
   {
     "name": "MWNPC1-post-identity",
     "file": "src/formats/morrowind/mwGpuSkin.js",
-    "old": "      putEntry(pal, r.post, skinPost(skin, skeleton, pose));",
+    "old": "      putEntry(pal, r.post, rowPost(r, skin, skeleton, pose));",
     "new": "      putEntry(pal, r.post, IDENTITY);",
     "tests": [
       "test/formats/morrowind/mwnpc1_gpuskin.test.js"
@@ -101,8 +101,8 @@
   {
     "name": "MWNPC1-stream-post-lost",
     "file": "src/formats/morrowind/mwGpuSkin.js",
-    "old": "      out[o++] = r.postE[v];",
-    "new": "      out[o++] = 0;",
+    "old": "    out[o++] = r.postE[stride ? v : 0];",
+    "new": "    out[o++] = 0;",
     "tests": [
       "test/formats/morrowind/mwnpc1_gpuskin.test.js"
     ]
@@ -164,7 +164,7 @@
   {
     "name": "MWNPC1-box-over-cpu-fold",
     "file": "src/formats/morrowind/mwGpuSkin.js",
-    "old": "  if (assembly.cpuSkinned === false) assembly.bounds = skinBoxes(layout, pal);",
+    "old": "  if (!exactBounds && assembly.cpuSkinned === false) assembly.bounds = skinBoxes(layout, pal);",
     "new": "  assembly.bounds = skinBoxes(layout, pal);",
     "tests": [
       "test/formats/morrowind/mwnpc1_gpuskin.test.js"

@@ -259,3 +259,32 @@ test('the dense pelt compresses under stowed gear without changing its bone moun
   arm.pieces.pop();
   assert.ok(state.pressedVertices > 0, 'the mounted shield presses the dense pelt');
 });
+
+test('pelt panel links preserve vertex order on ties and isolate the cloth of each wearer', () => {
+  // Six hide vertices are equidistant from the first tuft, including two copies
+  // of its right-hand candidate. Index order decides which four get a link.
+  const hide = [-1,0,80, 1,0,80, 0,0,81, 0,0,79, 1,3,80, -1,4,80];
+  const tuft = [0,0,80, 1,0,80, 3,0,85];
+  const piece = (name, points) => ({
+    slot: 'cloak (wolf_pelt_cloak)', kind: 'skinned', indices: Uint16Array.from([0,1,2]),
+    batch: { name, positions: Float32Array.from(points) },
+  });
+  const pieces = [piece('Wolf_Back_Panel', hide), piece('Wolf_Back_Locks', tuft)];
+  const a = createWolfPeltMotion(pieces), b = createWolfPeltMotion(pieces);
+  for (const layer of a.layers) {
+    for (let i = 0; i < layer.base.length; i += 3) {
+      const sorted = Array.from({ length: hide.length / 3 }, (_, v) => ({
+        offset: v * 3, d: (layer.base[i] - hide[v * 3]) ** 2 + (layer.base[i + 2] - hide[v * 3 + 2]) ** 2,
+      })).sort((a, b) => a.d - b.d || a.offset - b.offset).slice(0, 4);
+      const sum = sorted.reduce((s, p) => s + 1 / (p.d + .05), 0);
+      const at = i / 3 * 4;
+      assert.deepEqual(layer.linkOffsets.slice(at, at + 4), Uint32Array.from(sorted.map(p => p.offset)));
+      assert.deepEqual(layer.linkWeights.slice(at, at + 4), Float32Array.from(sorted.map(p => 1 / (p.d + .05) / sum)));
+    }
+  }
+  assert.deepEqual([...a.layers[1].linkOffsets.slice(0, 4)], [0, 3, 6, 9]);
+  a.proxy.clothPhysics.pos[0] = 99;
+  a.layers[1].linkWeights[0] = 0;
+  assert.equal(b.proxy.clothPhysics.pos[0], -1);
+  assert.equal(b.layers[1].linkWeights[0], .25);
+});

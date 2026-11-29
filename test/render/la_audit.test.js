@@ -122,7 +122,7 @@ test('LA-AUDIT A1: THE LEVEL\'S SHADOW CELLS - the batch\'s triangles again, sor
   calls.length = 0;
   r.destroyMesh(mesh);
   assert.deepEqual(calls.filter((c) => c[0] === 'deleteVertexArray').map((c) => c[1]), [mesh.vao, mesh.shadowVao]);
-  assert.match(rd('src/scenes/dungeonContext.js'), /const staticBuilder = new StaticBatchBuilder\(\{ shadowCell: SHADOW_CELL_SIZE \}\);/);
+  assert.match(rd('src/scenes/dungeonContext.js'), /const staticBuilder = new StaticBatchBuilder\(\{ shadowCell: SHADOW_CELL_SIZE(?:, [^}]+)? \}\);/);
 });
 
 test('LA-AUDIT A1: A FACE DRAWS THE CELLS IT CAN SEE - a lamp in one room of a two-room level redraws its six faces from the cells\' buffer and never touches the other room, where the texture sub-meshes (each across both rooms) drew both rooms six times; the lit pass still draws the sub-meshes; a recentre carries the cells\' spheres (mutants: the replay by sub-mesh; the cells\' VAO not bound; a cell never culled; the spheres left behind)', () => {
@@ -376,7 +376,7 @@ test('LA-AUDIT C1: THE FLOATING ORIGIN\'S SHIFT MOVES THE STAMP - a billboard ca
   const sent = () => { calls.length = 0; r.drawBillboards([batch], new Float32Array([1, 0, 0]), new Float32Array([0, 1, 0])); return new Set(calls.filter((c) => /^uniform/.test(c[0])).map((c) => c[1])); };
   sent();
   const second = sent();
-  assert.ok(!second.has('uCasterOf') && !second.has('uContactParams') && second.size < 8, `a second call sends its own: ${[...second].join(', ')}`);
+  assert.deepEqual([...second].sort(), ['uRight', 'uUp', 'uFlatWind', 'uWindfallSway', 'uWindfallAxis', 'uSpectral', 'uConceal', 'uTreeLighting', 'uNpcPixelBlock'].sort(), `a second call sends its own: ${[...second].join(', ')}`);
   const s0 = r._frameStamp;
   r.shadowOriginShift([-819.2, 0, 0]);
   assert.equal(r._frameStamp, s0 + 1);
@@ -453,4 +453,117 @@ test('LA-AUDIT F6: SHADOW_GLSL DRIVEN, NOT READ - sunShadowTap over the real cas
     assert.ok(a.length > 0 && a.every((v) => Number.isFinite(v)));
     assert.deepEqual(a, b, `${one ? 'casterShadowOne' : 'casterShadowAt'}: the compare is the word's far's, not the range's`);
   }
+});
+
+
+test('static shadow bounds survive slot reuse only for the same mesh, matrix and origin', () => {
+  const renderer = new Renderer(recordingGl().canvas);
+  renderer.setLightingLane(EL_LANE);
+  const pass = renderer.shadows;
+  const model = twoRooms();
+  const mesh = renderer.createMesh(model);
+  const other = renderer.createMesh(model);
+  const matrix = I.slice();
+  const cell = mesh.shadowCells[0];
+  const local = cell._bounds;
+  let reads = 0;
+  Object.defineProperty(cell, '_bounds', { get() { reads++; return local; } });
+  function record(m = mesh) {
+    pass.discard();
+    pass.recordMesh(m, matrix, null);
+  }
+  function snapshot() {
+    const r = pass.records[0];
+    return [r.sphere.slice(), r.subSpheres.slice(), r.cellSpheres.slice()];
+  }
+  record();
+  const expected = snapshot();
+  record();
+  assert.equal(reads, 1);
+  assert.deepEqual(snapshot(), expected);
+  matrix[12] = 0.00001;
+  record();
+  assert.equal(reads, 2);
+  record(other);
+  record();
+  assert.equal(reads, 3);
+  pass.shiftOrigin([16, 0, 0]);
+  matrix[12] += 16;
+  record();
+  assert.equal(reads, 4);
+  const afterShift = snapshot();
+  record(other);
+  record();
+  assert.deepEqual(snapshot(), afterShift);
+  const changed = model.positions.map(x => x + 2);
+  renderer.updateMeshVertices(mesh, changed, model.normals);
+  record();
+  assert.notDeepEqual(snapshot()[0], afterShift[0]);
+});
+
+test('moving a static batch between draw slots retains one set of world spheres and frees it when the batch leaves', (t) => {
+  const builder = new StaticBatchBuilder({ shadowCell: 8 });
+  const triangle = { positions: new Float32Array([0,0,0, 1,0,0, 0,0,1]), normals: new Float32Array(9),
+    uvs: new Float32Array(6), indices: new Uint32Array([0,1,2]), subMeshes: [{textureArchive:0,textureRecord:0,startIndex:0,primitiveCount:1}] };
+  for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++) {
+    const matrix = I.slice();
+    matrix[12] = x*8; matrix[14] = z*8;
+    builder.add(triangle, matrix, () => `${z%4}_${x}`);
+  }
+  const model = builder.finish();
+  function run(indexed) {
+    const renderer = new Renderer(recordingGl().canvas);
+    renderer.setLightingLane(EL_LANE);
+    const sp = renderer.shadows, mesh = renderer.createMesh(model), small = renderer.createMesh(triangle);
+    mesh.staticShadowBounds = indexed;
+    let reads = 0;
+    for (const cell of mesh.shadowCells) {
+      const local = cell._bounds;
+      Object.defineProperty(cell, '_bounds', { get() { reads++; return local; } });
+    }
+    // Count variable-sized record storage and any additional matrix/root arrays owned by the optimisation.
+    const bytes = () => {
+      let n = 0;
+      for (const r of sp.records) n += r.subSpheres.byteLength + r.cellSpheres.byteLength;
+      for (const e of sp._staticSpheres.values()) n += e.subs.byteLength + e.cells.byteLength + e.sphere.byteLength + e.matrix.byteLength;
+      return n;
+    };
+    const tape = [], poses = [];
+    for (let frame = 0; frame < 48; frame++) {
+      for (let slot = 0; slot < 48; slot++) sp.recordMesh(slot === frame ? mesh : small, I, null);
+      const r = sp.records[frame];
+      tape.push([r.sphere.slice(), r.subSpheres.slice(0, mesh.subMeshes.length*4), r.cellSpheres.slice(0, mesh.shadowCells.length*4)]);
+      sp.discard();
+    }
+    const retained = bytes(), cellReads = reads;
+    // Two simultaneous placements remain independent when an origin shift moves their pending draws.
+    const moved = I.slice(); moved[12] = 79;
+    sp.recordMesh(mesh, I, null);
+    sp.recordMesh(mesh, moved, null);
+    sp.shiftOrigin([-819.2, 2, 409.6]);
+    for (let i = 0; i < 2; i++) {
+      const r = sp.records[i];
+      poses.push([r.sphere.slice(), r.subSpheres.slice(0, mesh.subMeshes.length*4), r.cellSpheres.slice(0, mesh.shadowCells.length*4)]);
+    }
+    sp.discard();
+    sp.recordMesh(small, I, null);
+    sp.discard();
+    assert.equal(sp._staticSpheres.size, 0, 'a mesh missing for a recording leaves the cache');
+    sp.recordMesh(mesh, I, null);
+    renderer.setLightingLane(null);
+    assert.equal(sp._staticSpheres.size, 0, 'switching lighting off releases the scene immediately');
+    renderer.setLightingLane(EL_LANE);
+    sp.recordMesh(mesh, I, null);
+    renderer.destroyMesh(mesh);
+    sp.discard();
+    assert.equal(sp._staticSpheres.size, 0, 'the discarded mesh has no retained bounds entry');
+    return { tape, poses, retained, cellReads };
+  }
+  const old = run(false), next = run(true);
+  assert.deepEqual(next.tape, old.tape);
+  assert.deepEqual(next.poses, old.poses);
+  assert.equal(old.cellReads, 48 * model.shadowCells.length);
+  assert.equal(next.cellReads, model.shadowCells.length);
+  assert.ok(next.retained < old.retained * 0.1);
+  t.diagnostic(`48 synthetic draw-order changes, ${model.subMeshes.length} submeshes, ${model.shadowCells.length} cells: retained scratch bytes ${old.retained} → ${next.retained}, source cell reads ${old.cellReads} → ${next.cellReads}; all transformed bounds matched`);
 });

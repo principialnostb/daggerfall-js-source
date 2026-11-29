@@ -383,8 +383,8 @@
   {
     "name": "AUDIT-NAME1-F2-bounds-not-kept",
     "file": "src/player/collider.js",
-    "old": "          if (v[k] < bucket.min[k]) bucket.min[k] = v[k];",
-    "new": "          if (false) bucket.min[k] = v[k];",
+    "old": "        if (v[k] < min[k]) min[k] = v[k];",
+    "new": "        if (false) min[k] = v[k];",
     "tests": [
       "test/net/name1_bubbles.test.js"
     ]

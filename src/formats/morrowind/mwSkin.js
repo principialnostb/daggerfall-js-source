@@ -363,6 +363,7 @@ export const GRAPH_ROOT = -1;
  *  ancestors; composition and rounding are identical to the full walk. */
 export function skeletonSpaceMatrices(skeleton, pose, skeletonRoot, refs = null) {
   const out = new Map();
+  let localAffine;
   function matOf(ref) {
     if (out.has(ref)) return out.get(ref);
     let m;
@@ -371,7 +372,10 @@ export function skeletonSpaceMatrices(skeleton, pose, skeletonRoot, refs = null)
     } else {
       const node = skeleton.nodes.get(ref);
       const local = pose.get(ref) ?? node.rest;
-      m = affineMul(matOf(node.parent), affineOfTransform(local));
+      const parent = matOf(node.parent);
+      // The local rotation is rounded to Float32 before composition. Only world matrices escape this walk.
+      localAffine = affineOfTransform(local, localAffine);
+      m = affineMulInto(parent, localAffine, { a: new Float32Array(9), t: [0, 0, 0] });
     }
     out.set(ref, m);
     return m;
@@ -416,6 +420,7 @@ function skinScratch(batch, n) {
     acc: new Float32Array(n * 12),
     wsum: new Float32Array(n),
     touched: new Uint8Array(n),
+    unitRows: [],
     collapse: new Float32Array(12),
     composed: new Float32Array(12),
     boneMat: { a: new Float32Array(9), t: [0, 0, 0] },
@@ -477,6 +482,10 @@ export function skinPost(skin, skeleton, pose) {
  */
 const rigidSkins = new WeakSet();
 
+export function isRigidBatchSkin(batch) {
+  return rigidSkins.has(batch.skin);
+}
+
 /** Use one affine for a mesh whose single bone fully owns every vertex. */
 export function enableRigidBatchSkin(batch) {
   const bones = batch.skin?.bones, count = batch.positions.length / 3;
@@ -509,6 +518,32 @@ function skinRigidBatch(batch, skelMats, post, positionsOut, normalsOut) {
     const length = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
     normalsOut[i] = nx / length; normalsOut[i + 1] = ny / length; normalsOut[i + 2] = nz / length;
   }
+}
+
+// The same float32 addition and post-transform apply to both a unit bone and a blend.
+function composeSkinRows(acc, o, post, composed) {
+  const pa = post.a, pt = post.t;
+  for (let c = 0; c < 3; c++) {           // three columns of acc's 3x3
+    const x = acc[o + c]; const y = acc[o + 3 + c]; const z = acc[o + 6 + c];
+    composed[c] = pa[0] * x + pa[1] * y + pa[2] * z;
+    composed[3 + c] = pa[3] * x + pa[4] * y + pa[5] * z;
+    composed[6 + c] = pa[6] * x + pa[7] * y + pa[8] * z;
+  }
+  const tx = acc[o + 9]; const ty = acc[o + 10]; const tz = acc[o + 11];
+  composed[9] = pa[0] * tx + pa[1] * ty + pa[2] * tz + pt[0];
+  composed[10] = pa[3] * tx + pa[4] * ty + pa[5] * tz + pt[1];
+  composed[11] = pa[6] * tx + pa[7] * ty + pa[8] * tz + pt[2];
+  return composed;
+}
+
+const TOUCHED_EMPTY = 1, UNIT_WEIGHT = 2, BLENDED = 3;
+
+function unitRowsForPose(sc, boneIndex, m, post) {
+  const row = sc.unitRows[boneIndex] ??= { bound: new Float32Array(12), posed: new Float32Array(12) };
+  row.bound.set(m.a);
+  row.bound.set(m.t, 9);
+  composeSkinRows(row.bound, 0, post, row.posed);
+  return row;
 }
 
 export function skinBatch(batch, skeleton, pose, skelMats, positionsOut, normalsOut) {
@@ -556,22 +591,40 @@ export function skinBatch(batch, skeleton, pose, skelMats, positionsOut, normals
   // the rule 40 verification). Faithful, and ugly on purpose: papering
   // it over with bind pose would hide exactly the data problem the
   // missing-bone note names.
-  for (const bone of skin.bones) {
+  for (let j = 0; j < skin.bones.length; j++) {
+    const bone = skin.bones[j];
     if (bone.ref == null) {
-      for (let k = 0; k < bone.indices.length; k++) touched[bone.indices[k]] = 1;
+      for (const v of bone.indices) if (!touched[v]) touched[v] = TOUCHED_EMPTY;
       continue;
     }
     const m = affineMulInto(skelMats.get(bone.ref), bone.invBind, boneMat);
+    let unit = null;
     for (let k = 0; k < bone.indices.length; k++) {
       const v = bone.indices[k];
       const w = bone.weights[k];
+      const state = touched[v];
+      if (w === 0) {
+        if (!state) touched[v] = TOUCHED_EMPTY;
+        continue;
+      }
+      if (state < UNIT_WEIGHT && w === 1) {
+        unit ??= unitRowsForPose(sc, j, m, post);
+        touched[v] = UNIT_WEIGHT;
+        // A unit vertex needs no weight sum. Use its existing slot for the bone index.
+        wsum[v] = j;
+        continue;
+      }
       const o = v * 12;
+      if (state === UNIT_WEIGHT) {
+        acc.set(sc.unitRows[wsum[v]].bound, o);
+        wsum[v] = 1;
+      }
+      touched[v] = BLENDED;
       for (let i = 0; i < 9; i++) acc[o + i] += m.a[i] * w;
       acc[o + 9] += m.t[0] * w;
       acc[o + 10] += m.t[1] * w;
       acc[o + 11] += m.t[2] * w;
       wsum[v] += w;
-      touched[v] = 1;
     }
   }
   const collapse = sc.collapse;
@@ -583,26 +636,12 @@ export function skinBatch(batch, skeleton, pose, skelMats, positionsOut, normals
   // collapse row is that same law on a zero accumulator: post.a*0 +
   // post.t, which is why it stays post.t verbatim.
   const composed = sc.composed;
-  const pa = post.a;
-  const pt = post.t;
-  const composePost = (o) => {
-    for (let c = 0; c < 3; c++) {           // three columns of acc's 3x3
-      const x = acc[o + c]; const y = acc[o + 3 + c]; const z = acc[o + 6 + c];
-      composed[c] = pa[0] * x + pa[1] * y + pa[2] * z;
-      composed[3 + c] = pa[3] * x + pa[4] * y + pa[5] * z;
-      composed[6 + c] = pa[6] * x + pa[7] * y + pa[8] * z;
-    }
-    const tx = acc[o + 9]; const ty = acc[o + 10]; const tz = acc[o + 11];
-    composed[9] = pa[0] * tx + pa[1] * ty + pa[2] * tz + pt[0];
-    composed[10] = pa[3] * tx + pa[4] * ty + pa[5] * tz + pt[1];
-    composed[11] = pa[6] * tx + pa[7] * ty + pa[8] * tz + pt[2];
-    return composed;
-  };
   for (let v = 0; v < n; v++) {
     const o = v * 12;
     // An untouched vertex keeps its authored position; a touched one
     // with no surviving weight takes the zero-accumulator collapse.
-    const a = wsum[v] > 0 ? composePost(o) : touched[v] ? collapse : null;
+    const a = touched[v] === UNIT_WEIGHT ? sc.unitRows[wsum[v]].posed
+      : wsum[v] > 0 ? composeSkinRows(acc, o, post, composed) : touched[v] ? collapse : null;
     const x = batch.positions[v * 3];
     const y = batch.positions[v * 3 + 1];
     const z = batch.positions[v * 3 + 2];

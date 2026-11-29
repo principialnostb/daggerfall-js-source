@@ -281,6 +281,84 @@ test('PERF-SHADOW1: A WOOD IS ASKED OF ITS QUADS ONCE A LANTERN, NOT ONCE A FACE
   assert.ok(base.faces >= 4 * 6 * 5, `the lanterns drew their faces every frame (${base.faces})`);
   assert.ok(base.walks >= 4 * 6 * 4, `the base walked the wood's placements from every face (${base.walks} in four frames)`);
   assert.equal(now.walks, 0, `now no face walks them: one cube query a lantern misses the grid (${now.walks})`);
-  assert.ok(base.binds >= 4 * 6 * 4, `the base bound the flats' program in every face (${base.binds})`);
+  assert.equal(base.binds, 0, 'an unculled list with no drawable quads leaves the program alone');
   assert.equal(now.binds, 0, `now a lantern whose lists are empty binds none (${now.binds})`);
+});
+
+test('six dynamic faces share a filtered caster list after the static depth is ready', t => {
+  function trace(keepStatic) {
+    const townScene = town(91, { sun:true, steady:true, prepass:true, crowd:80 });
+    const sp = townScene.r.shadows, classify = sp._candidateQuads.bind(sp), replay = sp.replay.bind(sp);
+    if (keepStatic) sp._candidateQuads = rank => classify(rank);
+    let dynamicFaces = 0, candidates = 0, staticEntries = 0;
+    sp.replay = (...args) => {
+      const list = args[8];
+      if (args[6] === 2 && list) {
+        dynamicFaces++;
+        for (let i = 0; i < list.n; i++) {
+          const record = sp.records[list.rec[i]];
+          if (record.kind !== 2) {
+            candidates++;
+            if (!record.dynamic) staticEntries++;
+          } else {
+            for (let j = 0; j < list.bn[i]; j++) {
+              candidates++;
+              if (!list.bb[i][j]._shDyn) staticEntries++;
+            }
+          }
+        }
+      }
+      return replay(...args);
+    };
+    const frames = [];
+    for (let i = 0; i < 8; i++) {
+      if (i === 4) townScene.lights[0] += 5;
+      frames.push(townScene.frame().shadow);
+    }
+    return {frames, dynamicFaces, candidates, staticEntries};
+  }
+  const previous = trace(true), current = trace(false);
+  assert.ok(previous.dynamicFaces > 6 && previous.staticEntries > 0);
+  assert.equal(current.dynamicFaces, previous.dynamicFaces);
+  assert.equal(current.staticEntries, 0);
+  assert.equal(current.candidates, previous.candidates - previous.staticEntries);
+  assert.deepEqual(current.frames, previous.frames);
+  t.diagnostic(JSON.stringify({faces:current.dynamicFaces, candidatesBefore:previous.candidates, candidatesAfter:current.candidates, draws:current.frames.flat().length}));
+});
+
+test('cached point lights collect only movers while newly invalidated lights retain static geometry', () => {
+  function trace(prepass) {
+    const { r, frame, lights, batches } = town(3142, { sun: true, steady: true, prepass, crowd: 100 });
+    const fixed = lights.slice(), setLights = r.setPointLights.bind(r);
+    r.setPointLights = (_lights, colors) => setLights(fixed, colors);
+    const sp = r.shadows, collect = sp._casterCandidates.bind(sp);
+    let reused = 0, mixed = 0;
+    sp._casterCandidates = (...args) => {
+      const out = collect(...args);
+      const mask = sp._staticCandidateRanks;
+      if (mask && mask !== (1 << args[1].length) - 1) mixed++;
+      for (let rank = 0; rank < out.length; rank++) {
+        const list = out[rank];
+        if (!list || !list.n || (mask & (1 << rank))) continue;
+        reused++;
+        for (let i = 0; i < list.n; i++) {
+          const rec = sp.records[list.rec[i]];
+          if (rec.kind !== 2) assert.ok(rec.dynamic);
+          else for (let j = 0; j < list.bn[i]; j++) assert.ok(list.bb[i][j]._shDyn);
+        }
+      }
+      return out;
+    };
+    const draws = [];
+    for (let i = 0; i < 12; i++) {
+      if (i === 5) { fixed[0] += 1; fixed[3] *= 1.4; }
+      if (i === 8) batches[0].noShadow = true;
+      draws.push(frame().shadow);
+    }
+    return { draws, reused, mixed };
+  }
+  const reference = trace(false), candidate = trace(true);
+  assert.ok(candidate.reused > 0);
+  assert.ok(candidate.mixed > 0);
+  assert.deepEqual(candidate.draws, reference.draws);
 });

@@ -1,3 +1,4 @@
+import { addClipKeyTimes } from '../formats/morrowind/mwPackedClipKeys.js';
 import { loadGroundLootModel, THIRD_PERSON_HORIZONTAL_SCALE, THIRD_PERSON_HEIGHT_SCALE } from '../render/mwGroundLoot.js';
 import { itemOwnStyle } from '../systems/item/itemAppearanceKey.js';
 import { stepFittingCloth } from '../render/fittingCloth.js';
@@ -10,15 +11,15 @@ import { modResourceGlob } from '../systems/enhancedModResources.js';
 import { isWolfCloakSlot } from '../characters/ownModels/wolfCloak.js';
 import { createWolfPeltMotion, stepWolfPeltMotion } from '../formats/morrowind/mwWolfPeltMotion.js';
 import { HAIR_SWATCHES, hairColorMips, hairMaterialCanTint } from '../characters/hairColor.js';
-import { prepareHairGeometry, prepareHairTints } from '../characters/hairPreparationClient.js';
+import { prepareHairGeometry, prepareHairTints, prepareCloakFit, prepareReachBounds } from '../characters/hairPreparationClient.js';
 import { activeAppearanceIdentity, appearanceEditorEnabled } from '../characters/activeAppearance.js';
 import { getBodyMorphs, setAppearanceIdentity } from '../characters/bodyMorphs.js';
 import { setPlayerBusyProbe } from '../characters/playerBuildHold.js';   // LOAD-STALL 3
 import { texturedPartBytes } from '../formats/morrowind/mwGarmentMaterials.js';
-import { fitThighPlates, fitTrousersUnderGreaves, isGreavesPanel, tuckTrouserCuffs } from '../formats/morrowind/mwBootFit.js';
 import { modDiagnostics } from '../systems/modDiagnostics.js';   // Use the Morrowind rig's camera and animation rules from mwFirstPerson.js and mwAnim.js. The first-person pass
 // has its own projection and depth buffer. Composite it after the world so nearby walls cannot clip the weapon.
 
+import { createIdleReachMeasure } from './weapon/idleReach.js';
 import { createReachSweeps } from './weapon/reachSweeps.js';
 import { lookAt, multiply, ortho, perspective, transformPoint, trs, wrapAngle } from '../world/mat4.js';
 import { ClimbPose, POSE } from '../player/climb/climbPose.js';   // The climb's limbs, in the world; TWO-HANDS: its limb law (LIMB_TAU) eases the mirror's compositions
@@ -39,9 +40,10 @@ import { accumRootRef, buildSkeleton, GRAPH_ROOT } from '../formats/morrowind/mw
 import { nodeTransformOf } from '../formats/morrowind/mwCharacter.js';
 import { normalizeBsaPath } from '../formats/morrowind/mwBsaFile.js';
 import { parseNif } from '../formats/morrowind/mwNifFile.js';
-import { flattenNif } from '../formats/morrowind/mwNifMesh.js';
+import { bindRigClip } from '../formats/morrowind/mwRigClip.js';
+import { flattenNif, markSharedPartNif } from '../formats/morrowind/mwNifMesh.js';
 import {
-  assembleFirstPersonArm, poseAssembly, armPieceRows, clipReport, clipUnionBounds, clipUnionBoundsSliced, sweepShadowOf, clipSweepTimes, distinctReachTimes, bindPartsInto,
+  assembleFirstPersonArm, poseAssembly, armPieceRows, clipUnionBoundsSliced, sweepShadowOf, clipSweepTimes, distinctReachTimes, bindPartsInto,
   armReport, armMeshPaths, bodyParts,
   weaponRecords, dfWeaponToMw, dfWeaponShape, pickWeaponRecord, weaponAttachBone, MW_WEAPON_TYPE,
   ammoTypeFor, arrowAttachBone, ARROW_FALLBACK_NODE, reloadsItself, shootsRatherThanSwings,
@@ -79,11 +81,12 @@ import { WEAPONS } from '../characters/weapons.js';
 import { materialName } from '../systems/item/itemInfo.js';
 import { modelLookFor } from '../systems/modelLookSource.js';   // The player's own 3D look of a piece (a leaf)
 import { ARMOR_MATERIAL } from '../systems/armorMaterials.js';
-import { composeWornArmor, composeWornModest, shadowSkinRows, fpWornAdds, mwArmorRecords, mwClothingRecord, CLOTHING_NAME, werewolfRobeOf, firstPersonPartGroup } from '../formats/morrowind/mwItemMap.js';   // The robe and its first-person ladder; NUDE-FLATS: the upper weld
-import { showNudity } from '../characters/nudeFlats.js';   // Show Nudity, the weld's switch
-import { getPref } from '../systems/uiPrefs.js';   // The Steel Helm switch, read where the worn set is composed
-import { skinMips, skinUseOf, skinUseKey } from '../characters/werewolfSkin.js';   // The werewolf's skin, a law over its own textures
-import { correctTexturePath, correctActorModelPath, wrapModes, warningImage, decodeTextureImage } from '../formats/morrowind/mwTexture.js';
+import { composeWornArmor, composeWornModest, shadowSkinRows, fpWornAdds, mwArmorRecords, mwClothingRecord, CLOTHING_NAME, werewolfRobeOf, firstPersonPartGroup } from '../formats/morrowind/mwItemMap.js';   // WEREWOLF1: the robe and its first-person ladder; NUDE-FLATS: the upper weld
+import { fitThighPlates, fitTrousersUnderGreaves, isGreavesPanel, tuckTrouserCuffs } from '../formats/morrowind/mwBootFit.js';
+import { showNudity } from '../characters/nudeFlats.js';   // NUDE-FLATS: Show Nudity, the weld's switch
+import { getPref } from '../systems/uiPrefs.js';   // MW-STEEL1: the Steel Helm switch, read where the worn set is composed
+import { skinMips, skinUseOf, skinUseKey } from '../characters/werewolfSkin.js';   // SHADOW-FANG: the werewolf's skin, a law over its own textures
+import { correctTexturePath, correctActorModelPath, normalizeVfsPath, wrapModes, warningImage, decodeTextureImage } from '../formats/morrowind/mwTexture.js';
 import { ddsAtMost } from '../formats/morrowind/mwDdsFile.js';
 
 // Robert's Bodies Based Gauntlets (Pherim): use its finger/hand geometry as a temporary
@@ -333,6 +336,50 @@ function betterBeastBytes(url, rawBytes, stems) {
   return bytes;
 }
 const betterBodiesTextureBytes = new Map();
+const pairedHandSources = new WeakMap();
+const comparedHandSources = new WeakMap();
+
+function sameDdsBytes(a, b) {
+  if (a.byteLength !== b.byteLength) return false;
+  if (a.buffer === b.buffer && a.byteOffset === b.byteOffset) return true;
+  let i = 0;
+  if (a.byteOffset % 4 === 0 && b.byteOffset % 4 === 0) {
+    const length = Math.floor(a.byteLength / 4);
+    const left = new Uint32Array(a.buffer, a.byteOffset, length);
+    const right = new Uint32Array(b.buffer, b.byteOffset, length);
+    for (let word = 0; word < length; word++) if (left[word] !== right[word]) return false;
+    i = length * 4;
+  }
+  for (; i < a.byteLength; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function registeredHandNames(bytes) {
+  let names = pairedHandSources.get(bytes);
+  if (!names) pairedHandSources.set(bytes, names = new Map());
+  return names;
+}
+
+// Both public material names remain resolvable when the two packs supply the same DDS.
+export function registerBetterHandsTextures(archives, bodyPath, body, handPath, hand) {
+  let checked = comparedHandSources.get(body);
+  if (!checked) comparedHandSources.set(body, checked = new WeakMap());
+  let equal = checked.get(hand);
+  if (equal === undefined) {
+    equal = sameDdsBytes(body, hand);
+    checked.set(hand, equal);
+  }
+  const arms = registeredHandNames(body), hands = registeredHandNames(hand);
+  const bodyName = normalizeVfsPath(bodyPath), handName = normalizeVfsPath(handPath);
+  const armId = arms.get(bodyName) ?? (equal ? hands.get(handName) : null) ?? {};
+  arms.set(bodyName, armId);
+  hands.set(handName, equal ? armId : hands.get(handName) ?? {});
+  registerBetterBodiesRaceTexture(archives, bodyPath, body);
+  registerBetterBodiesRaceTexture(archives, handPath, hand);
+}
+
+// The return-route experiment opts in before this module loads. Normal play keeps RGBA.
+const compactCharacterTextures = globalThis.__pgCompactCharacterTextures === true;
 const betterBodiesTextureBasename = (path) => String(path || '')
   .replaceAll(String.fromCharCode(92), '/').split('/').pop().toLowerCase();
 const BETTER_BODIES_FEMALE_SKIN_TONES = Object.freeze({
@@ -341,11 +388,11 @@ const BETTER_BODIES_FEMALE_SKIN_TONES = Object.freeze({
   no: [1.00, 0.98, 0.94], or: [0.70, 0.88, 0.62],
   rg: [0.92, 0.70, 0.54], we: [0.96, 0.82, 0.66],
 });
+const femaleSkinToneOf = textureFile => /b[bnu]_skinf_(br|de|he|im|no|or|rg|we)\.(?:dds|tga|targa|bmp)$/i.exec(   // NUDITY-SYNC: the variant names; the HD skins (h*) are coloured per race by their own authors
+    String(textureFile || '').replaceAll(String.fromCharCode(92), '/'))?.[1]?.toLowerCase();
 function tintBetterBodiesFemaleSkin(image, textureFile) {
-  const match = /b[bnu]_skinf_(br|de|he|im|no|or|rg|we)\.(?:dds|tga|targa|bmp)$/i.exec(   // The variant names; the HD skins (h*) are coloured per race by their own authors
-    String(textureFile || '').replaceAll(String.fromCharCode(92), '/'));
-  if (!match || !image?.mips?.length) return image;
-  const raceKey = match[1].toLowerCase();
+  const raceKey = femaleSkinToneOf(textureFile);
+  if (!raceKey || !image?.mips?.length) return image;
   const tone = BETTER_BODIES_FEMALE_SKIN_TONES[raceKey];
   if (!tone || raceKey === 'no') return image;
   for (const mip of image.mips) {
@@ -362,11 +409,18 @@ function tintBetterBodiesFemaleSkin(image, textureFile) {
 }
 /** Registers the skin's bytes under its basename; answers whether they CHANGED (BB-ONCE: the same file's bytes again -
  *  a view of the buffer the fetch memo already holds - keep the decoded picture). */
-function registerBetterBodiesRaceTexture(archives, texturePath, textureBytes) {
+export function registerBetterBodiesRaceTexture(archives, texturePath, textureBytes) {
   const basename = betterBodiesTextureBasename(texturePath);
   const prev = betterBodiesTextureBytes.get(basename);
   const changed = !prev || prev.buffer !== textureBytes.buffer || prev.byteOffset !== textureBytes.byteOffset || prev.byteLength !== textureBytes.byteLength;
   betterBodiesTextureBytes.set(basename, textureBytes);
+  if (changed) {
+    if (prev) uncutTextureSources.delete(prev.buffer);
+    uncutTextureSources.delete(textureBytes.buffer);
+    for (const cache of [TEXTURE_CACHE, PENDING_TEXTURES]) {
+      for (const key of cache.keys()) if (key.toLowerCase().endsWith(basename)) cache.delete(key);
+    }
+  }
   let adapter = archives.find((archive) => archive.__betterBodiesRaceTexture);
   if (!adapter) {
     adapter = {
@@ -381,14 +435,14 @@ function registerBetterBodiesRaceTexture(archives, texturePath, textureBytes) {
   return changed;
 }
 
-import { decodeTextureOffThread } from '../formats/morrowind/mwTextureClient.js';   // The preload's decodes, in the pool
-import { diffuseAt, emissiveAt } from '../formats/morrowind/mwNifMesh.js';   // The emission the pass has always resolved and never read
-import { fpLightingOn } from './fpsWeapon.js';   // The first-person lighting switch, shared with the classic sprite it stands in for
-import { createParticleSystem, packParticleQuads, particleDrawState, affineOfTransform, affineMul, affineApply, affineScale } from '../formats/morrowind/mwParticles.js';   // The torch's flame, and any other particle system a part carries
+import { decodeTextureOffThread, prioritizeTextureDecode } from '../formats/morrowind/mwTextureClient.js';   // MW-TEXTHREAD: the preload's decodes, in the pool
+import { diffuseAt, emissiveAt } from '../formats/morrowind/mwNifMesh.js';   // MWT2: the emission the pass has always resolved and never read
+import { fpLightingOn } from './fpsWeapon.js';   // MAC-P: the first-person lighting switch, shared with the classic sprite it stands in for
+import { createParticleSystem, packParticleQuads, particleDrawState, affineOfTransform, affineMul, affineApply, affineScale } from '../formats/morrowind/mwParticles.js';   // MAC-Q: the torch's flame, and any other particle system a part carries
 import { boneSourcesFor, resolveHolsterParts, holsterPartPaths, holsterHidden, HOLSTER_SLOTS } from '../systems/weaponSheathing.js';   // WS1
-import { fitCloakOver, fitCloakDuringBuild, fitStowedGear, followCloak, posePiecePositions, CLOAK_STILL_POSES, CLOAK_ANIMATED_FIT_POSES, HIP_PITCH_LIMIT, CLOAK_PUSH_LIMIT, SLUNG_MOVE_LIMIT } from '../formats/morrowind/mwCloakFit.js';   // MW-CLOAK1: the cloak over what the body wears, stowed gear against it; AUDIT MW-CLOAK: and going with it
+import { fitCloakOver, applyPreparedCloakFit, fitStowedGear, followCloak, posePiecePositions, CLOAK_STILL_POSES, CLOAK_ANIMATED_FIT_POSES, HIP_PITCH_LIMIT, CLOAK_PUSH_LIMIT, SLUNG_MOVE_LIMIT } from '../formats/morrowind/mwCloakFit.js';   // MW-CLOAK1: the cloak over what the body wears, stowed gear against it; AUDIT MW-CLOAK: and going with it
 import { createCloakPhysics, stepCloakPhysics, poseSolvedCloth, resolveCloakShieldContact, releaseCloakShieldContact } from '../formats/morrowind/mwCloakPhysics.js';
-import { cloakColliders, cloakGearDue } from '../formats/morrowind/mwCloakColliders.js';   // CLOAK-CONTACT
+import { cloakColliders, foldClothPoseBounds, cloakGearDue } from '../formats/morrowind/mwCloakColliders.js';   // CLOAK-CONTACT
 import { isCloakSlot, ownCloakFor, isOutfitSlot, isSimplyCloakModel } from '../characters/ownModels/ownClothingModels.js';   // MW-CLOAK1; AUDIT MW-CLOAK: and its picture; AUDIT MW-FOLK1: an outfit's add, by its label
 import { injectSkeletonNodes } from '../formats/morrowind/mwSkin.js';   // The dry injection the holster's bone probe runs
 // THE HELD SHEET - the pose deltas over the idle, the paper piece
@@ -396,29 +450,29 @@ import { injectSkeletonNodes } from '../formats/morrowind/mwSkin.js';   // The d
 import { deltaTracks, heldSampler, paperPiece, refreshPaperSource, projectPaperCorners, normaliseHeldPose, HELD_POSE_DEFAULT } from './heldPose.js';
 import { farthestVertexIndex, posedVertex, viewOffsetOf, worldPointOf } from './rigMuzzle.js';   // Where the barrel ends, off the posed piece
 import { firstPersonLens, stepAxePlacement, axeReadyHold } from './weapon/axeViewPlacement.js';
-import { armKickMatrix } from './gun/gunFeel.js';   // The gun's recoil and reload, as one pose over the viewmodel
-import { rifleStanceStep } from './gun/rifleStance.js';   // A long gun held in the hands - the low ready, the aim
-import { applyGunStance } from './gun/gunHold.js';   // The hold by the gun's kind - the rifle's or the pistol's
-import { createHipLantern, HIP_LANTERN_HEIGHT } from '../systems/lanternSwing.js';   // The one swing law both bodies feed (BODY-MOTION: its rider moved there); HT-WAIST-SIZE: the one height they hang
-import { createBodyWeight } from '../characters/bodyMotion/bodyWeight.js';   // The trunk's answer to the body's mass and acceleration
-import { createBodyMotion, motionWord } from '../characters/bodyMotion/bodyMotion.js';   // The third-person body's gait, carry and blows
-import { shieldGuardStance, carriesShield, isHandShieldSlot, shieldBashHold } from './shieldGuard.js';   // The fists behind a shield - the stance, the bash
-import { createLeftArmLayer, leftArmPlan, leftArmModeOf, loopWindow } from './leftArmLayer.js';   // The shield's and the free hand's arm over the clip, by weight
-import { guardMovementGroup, armedUpperPlan, fistStanceType } from './guardLocomotion.js';   // The stance's legs, the armed upper body
-import { createLowerBodyLayer, lowerBodyBones, upperBodyBones, withMirrorLocomotion } from './lowerBodyLayer.js';   // The legs under a blow keep the stride (rule 26)
-import { settleIdle, createTurnGate, blendSourceOf, createMoveGrace, carriesBlend } from './idleSettle.js';   // A stop lands the idle where its legs are quiet
-import { createFpInertia } from './fpInertia.js';   // The first-person hands carry weight
-import { createLoopSeam } from './loopSeam.js';   // A loop's stop carried to its start
-import { hitResponse } from './hitResponse.js';   // The striking arm's hitstop
-import { BLOW_FLOW, CALM, holdFor, calmBlowPlan, driftRate, recoverRate, poseKindOf, blowBlendSeconds, blendWeightAt, flowStyle, createVariantCycle, bashesNow, stopsMoving, stopWeightAt } from './blowFlow.js';   // The window after a blow, the blends; MW-PACE2: the player's calm pace; SHIELD-BASH: in turn
-import { spinePitchFactor, spineAimSlot } from './spineAim.js';   // The third-person body's ranged aim follows the look
-import { vfxOf, createVfx, vfxCapacity, vfxTextures } from '../formats/morrowind/mwVfx.js';   // An effect mesh, running
-import { spellFxPlan } from '../formats/morrowind/mwSpellFx.js';   // Which visuals a spell wears
-import { effectSchool } from '../systems/spellcost.js';   // A family the mapping does not name is drawn as its school
-import { createVfxGpu } from '../render/vfxGpu.js';   // An effect's streams on the GPU
-import { validCastRate } from '../systems/castSpeed.js';   // The rate a cast is handed, made safe
-import { skinLayout, skinSamePieces, packSkinStream, writeSkinPalette, skinnedVertex, restreamMovedRows } from '../formats/morrowind/mwGpuSkin.js';   // The third body's skin, on the GPU
-import { pageParam } from '../systems/pageQuery.js';   // The GPU skin's bisect door
+import { armKickMatrix } from './gun/gunFeel.js';   // MW-GUN-FEEL: the gun's recoil and reload, as one pose over the viewmodel
+import { rifleStanceStep } from './gun/rifleStance.js';   // RIFLE-STANCE: a long gun held in the hands - the low ready, the aim
+import { applyGunStance } from './gun/gunHold.js';   // PISTOL-STANCE: the hold by the gun's kind - the rifle's or the pistol's
+import { createHipLantern, HIP_LANTERN_HEIGHT } from '../systems/lanternSwing.js';   // HT-WAIST: the one swing law both bodies feed (BODY-MOTION: its rider moved there); HT-WAIST-SIZE: the one height they hang
+import { createBodyWeight } from '../characters/bodyMotion/bodyWeight.js';   // BODY-WEIGHT: the trunk's answer to the body's mass and acceleration
+import { createBodyMotion, motionWord } from '../characters/bodyMotion/bodyMotion.js';   // BODY-MOTION: the third-person body's gait, carry and blows
+import { shieldGuardStance, carriesShield, isHandShieldSlot, shieldBashHold } from './shieldGuard.js';   // SHIELD-GUARD: the fists behind a shield - the stance, the bash
+import { createLeftArmLayer, leftArmPlan, leftArmModeOf, loopWindow } from './leftArmLayer.js';   // LEFT-ARM: the shield's and the free hand's arm over the clip, by weight
+import { guardMovementGroup, armedUpperPlan, fistStanceType } from './guardLocomotion.js';   // SHIELD-RUN-LEGS: the stance's legs, the armed upper body
+import { createLowerBodyLayer, lowerBodyBones, upperBodyBones, withMirrorLocomotion } from './lowerBodyLayer.js';   // LOWER-BODY: the legs under a blow keep the stride (rule 26)
+import { settleIdle, createTurnGate, blendSourceOf, createMoveGrace, carriesBlend } from './idleSettle.js';   // IDLE-SETTLE: a stop lands the idle where its legs are quiet
+import { createFpInertia } from './fpInertia.js';   // FP-INERTIA: the first-person hands carry weight
+import { createLoopSeam } from './loopSeam.js';   // LOOP-SEAM: a loop's stop carried to its start
+import { hitResponse } from './hitResponse.js';   // HIT-RESPONSE: the striking arm's hitstop
+import { BLOW_FLOW, CALM, holdFor, calmBlowPlan, driftRate, recoverRate, poseKindOf, blowBlendSeconds, blendWeightAt, flowStyle, createVariantCycle, bashesNow, stopsMoving, stopWeightAt } from './blowFlow.js';   // BLOW-FLOW: the window after a blow, the blends; MW-PACE2: the player's calm pace; SHIELD-BASH: in turn
+import { spinePitchFactor, spineAimSlot } from './spineAim.js';   // BOW-AIM: the third-person body's ranged aim follows the look
+import { vfxOf, createVfx, vfxCapacity, vfxTextures } from '../formats/morrowind/mwVfx.js';   // MW-SPELLFX1: an effect mesh, running
+import { spellFxPlan } from '../formats/morrowind/mwSpellFx.js';   // MW-SPELLFX1: which visuals a spell wears
+import { effectSchool } from '../systems/spellcost.js';   // MW-SPELLFX1: a family the mapping does not name is drawn as its school
+import { createVfxGpu } from '../render/vfxGpu.js';   // MW-SPELLFX1: an effect's streams on the GPU
+import { validCastRate } from '../systems/castSpeed.js';   // CAST-SPEED: the rate a cast is handed, made safe
+import { skinLayout, morphSkinLayout, skinSamePieces, packSkinStream, writeSkinPalette, skinnedVertex, restreamMovedRows } from '../formats/morrowind/mwGpuSkin.js';   // MWNPC1: the third body's skin, on the GPU
+import { pageParam } from '../systems/pageQuery.js';   // MWNPC1: the GPU skin's bisect door
 import { t } from '../systems/textManager.js';   // L10N4: AUDIT MW-FOLK1's note in the player's language
 
 // MW-LOAD (2026-09-08, Mac: "improve the load time when Morrowind assets
@@ -598,11 +652,33 @@ function findLoaded(archives, path) {
  *  has. Without a generation there is no memo to fill, and
  *  collectArmTextures decodes as before. */
 /** The largest texture a pixelated or distant body samples. A body's own memo key carries it (textureGen), so a capped
- *  body and a full one never share a picture. */
+ *  body and a full one resolve their own mip levels. */
 export const CHAR_TEXTURE_MAX = 1024;
 const TEXTURE_CAP = /#tex(\d+)$/;
 /** The texture memo's generation for a body capped at `max` (null or 0: the full file). */
 export const textureGen = (gen, max) => (gen !== null && max > 0 ? `${gen}#tex${max}` : gen);
+// A capped request that still reads the complete file can share its decode with the full-size body.
+let uncutTextureSources = new WeakMap();
+function uncutTextureSlot(arc, raw, bytes, gen, file, path) {
+  if (gen == null || !raw?.buffer || typeof WeakRef !== 'function') return null;
+  const pair = arc.__betterBodiesRaceTexture && path.endsWith('.dds') ? pairedHandSources.get(raw)?.get(path) : null;
+  if (bytes !== raw && !pair) return null;
+  const race = femaleSkinToneOf(file);
+  if (race && race !== 'no') return null; // The synchronous collector may tint these pixels in place.
+  // External archives can refill one scratch buffer. Only stable owners may intern across role keys.
+  const owner = arc.__betterBodiesRaceTexture ? betterBodiesTextureBytes : arc.immutableEntryOwner;
+  if (!owner || (typeof owner !== 'object' && typeof owner !== 'function')) return null;
+  const source = pair ?? raw.buffer;
+  let owners = uncutTextureSources.get(source);
+  if (!owners) uncutTextureSources.set(source, owners = new WeakMap());
+  let slots = owners.get(owner);
+  if (!slots) owners.set(owner, slots = new Map());
+  const generation = bytes === raw ? String(gen).replace(TEXTURE_CAP, '') : String(gen);
+  const key = pair ? generation : JSON.stringify([generation, path, raw.byteOffset, raw.byteLength]);
+  let slot = slots.get(key);
+  if (!slot) slots.set(key, slot = { image: null, decode: null });
+  return slot;
+}
 const textureCapOf = (gen) => Number((typeof gen === 'string' && TEXTURE_CAP.exec(gen)?.[1]) || 0);
 /** A texture's bytes as its body reads them: a DDS cut to the generation's cap, anything else as it is. */
 const cappedTexture = (path, bytes, gen) => {
@@ -614,7 +690,8 @@ const CLOTH_COLOUR_TEXTURE_MAX = 256;
 const colourBytes = (path, bytes) => (/\.dds$/i.test(path) ? ddsAtMost(bytes, CLOTH_COLOUR_TEXTURE_MAX) : bytes);
 /** The rig's texture generation: the build's, with the body's cap. */
 const texGenOf = (token, gen) => token?.catalog?.texGen ?? gen;
-export async function preloadArmTextures(pieces, archives, gen = null, urgent = false) {   // `urgent` - the player's rig, ahead of the NPCs' in the pool
+export async function preloadArmTextures(pieces, archives, gen = null, urgent = false) {   // LOAD-STALL 3: `urgent` - the player's rig, ahead of the NPCs' in the pool
+  const requestedGeneration = memoGen;
   const paths = [];
   const want = [];   // [file, path] - the memo is keyed by the file the piece names
   const seen = new Set();
@@ -629,23 +706,53 @@ export async function preloadArmTextures(pieces, archives, gen = null, urgent = 
     want.push([file, path]);
   }
   await loadFromArchives(archives, paths, urgent);
-  if (gen === null) return;
-  await Promise.all(want.map(async ([file, path]) => {
+  if (gen === null || requestedGeneration !== memoGen) return;
+  await Promise.all(want.map(([file, path]) => {
     const key = `${gen}:${file}`;
+    if (TEXTURE_CACHE.has(key)) return;
+    const pending = PENDING_TEXTURES.get(key);
+    if (pending) {
+      if (urgent) prioritizeTextureDecode(pending.decode);
+      return pending.done;
+    }
     const arc = archives.find((a) => a.has(path));
     if (!arc || (typeof arc.loaded === 'function' && !arc.loaded(path))) return;   // collectArmTextures says why
-    let image;
-    try { image = await decodeTextureOffThread(path, cappedTexture(path, arc.get(path), gen), { urgent }); } catch (err) {
-      // THE DECODER'S REFUSAL IS KEPT TOO. The
-      // decoder is pure, so the same bytes refuse again on any thread;
-      // left unkept, collectArmTextures decoded the whole file a second
-      // time, on the frame's thread, to learn what the pool had already
-      // said. Kept in collectArmTextures' own words. Anything else (no
-      // decoderError) is not the file's answer and stays its to find.
-      if (err?.decoderError && !TEXTURE_CACHE.has(key)) TEXTURE_CACHE.set(key, { ok: false, path, error: err.message, image: warningImage() });
-      return;
-    }
-    if (!TEXTURE_CACHE.has(key)) TEXTURE_CACHE.set(key, { ok: true, path, image });
+    // Every body waiting for this generation and authored texture shares one mip chain.
+    // Replacing a skin or the data generation detaches its old job before it can publish.
+    const job = { decode: null, done: null };
+    PENDING_TEXTURES.set(key, job);
+    job.done = (async () => {
+      let shared = null;
+      try {
+        const raw = arc.get(path), bytes = cappedTexture(path, raw, gen);
+        shared = uncutTextureSlot(arc, raw, bytes, gen, file, path);
+        let image = shared?.image?.deref();
+        if (!image) {
+          job.decode = shared?.decode ?? decodeTextureOffThread(path, bytes, { urgent, compactOpaque: compactCharacterTextures });
+          if (shared) {
+            if (urgent && shared.decode) prioritizeTextureDecode(job.decode);
+            shared.decode = job.decode;
+          }
+          image = await job.decode;
+          if (shared) {
+            const collected = shared.image?.deref();
+            if (collected) image = collected;
+            else shared.image = new WeakRef(image);
+          }
+        }
+        if (PENDING_TEXTURES.get(key) === job && !TEXTURE_CACHE.has(key)) TEXTURE_CACHE.set(key, { ok: true, path, image });
+      } catch (err) {
+        if (err?.decoderError && PENDING_TEXTURES.get(key) === job && !TEXTURE_CACHE.has(key)) {
+          TEXTURE_CACHE.set(key, { ok: false, path, error: err.message, image: warningImage() });
+        }
+      } finally {
+        if (shared && shared.decode === job.decode) shared.decode = null;
+        if (PENDING_TEXTURES.get(key) === job) PENDING_TEXTURES.delete(key);
+      }
+      // An older body's synchronous collector also needs the replacement pixels.
+      return PENDING_TEXTURES.get(key)?.done;
+    })();
+    return job.done;
   }));
 }
 
@@ -860,15 +967,7 @@ export function animationWindowHasMotion(source, state, skeleton) {
       ...original, translations: original.translations ?? { keys: [] }, scales: original.scales ?? { keys: [] },
     };
     const times = new Set(sampleTimes);
-    const addKeys = (keys) => {
-      for (const key of keys ?? []) {
-        if (Number.isFinite(key?.time) && key.time >= start && key.time <= state.stopTime) times.add(key.time);
-      }
-    };
-    addKeys(track.rotationKeys);
-    for (const group of track.xyzRotations ?? []) addKeys(group?.keys);
-    addKeys(track.translations?.keys);
-    addKeys(track.scales?.keys);
+    addClipKeyTimes(times, track, start, state.stopTime);
     const orderedTimes = [...times].sort((a, b) => a - b);
     let baseline = null;
     try {
@@ -1148,10 +1247,8 @@ export function armReach(eye, unionBounds) {
 }
 
 /**
- * PACK THE ASSEMBLY for drawCharacter's vertex stream: 9 floats per
- * vertex, [pos.xyz, colour.rgb, normal.xyz], NON-INDEXED, because
- * drawCharacter issues drawArrays (renderer.js:"gl.drawArrays(gl.TRIANGLES, 0, mesh.count)"). The MW readers hand
- * back indexed triangles, so the indices are expanded here.
+ * Pack indexed NIF triangles into the CPU vertex stream: position, colour and normal per corner.
+ * The renderer submits its triangle ranges via renderer.js:"drawCharacterTriangles(gl, mesh, 0, mesh.count)".
  *
  * MW-SMOOTH (2026-10-09, Mac: "Can we also enable smooth shading for the
  * morrowind models?"): A PIECE'S OWN NORMALS, when its mesh authored them.
@@ -1179,11 +1276,12 @@ export function armReach(eye, unionBounds) {
  * as "the mirror is wrong". drawCharacter disables back-face culling
  * (renderer.js:"const gl = canvas.getContext"), so the winding costs nothing else.
  */
-export function packFpArm(pieces, out = null) {
+export function packFpArm(pieces, out = null, poseOnly = false) {
+  const stride = poseOnly ? 6 : FP_FLOATS;
   let tris = 0;
   for (const p of pieces) tris += (p.indices ? p.indices.length : 0) / 3;
-  const buf = out && out.packed && out.packed.length === tris * 3 * FP_FLOATS
-    ? out.packed : new Float32Array(tris * 3 * FP_FLOATS);
+  const buf = out && out.packed && out.packed.length === tris * 3 * stride
+    ? out.packed : new Float32Array(tris * 3 * stride);
   // PERF-RIG1 (2026-09-21): THE FRAME PATH MINTS NOTHING PER VERTEX. This
   // ran every frame for the arm, the body and every peer's body, and per
   // CORNER it built `[a, b, c]` to index, and took an `[r, g, b]` from
@@ -1204,7 +1302,9 @@ export function packFpArm(pieces, out = null) {
   // a fresh array threw that identity away every frame and made the
   // caller keep the first. When the pieces are the ones `out` was packed
   // from, the same range objects come back, untouched.
-  const ranges = sameRanges(out, pieces) ? out.ranges : [];
+  const ranges = sameRanges(out, pieces, poseOnly) ? out.ranges : [];
+  let rangeIndex = 0;
+  let materialsChanged = false;
   const rebuild = ranges.length === 0;
   let o = 0;
   let first = 0;
@@ -1235,18 +1335,30 @@ export function packFpArm(pieces, out = null) {
       for (let k = 0; k < 3; k++) {
         const v = k === 0 ? a : k === 1 ? b : c;
         buf[o++] = pos[v]; buf[o++] = pos[v + 1]; buf[o++] = pos[v + 2];
-        buf[o++] = lanes[l]; buf[o++] = lanes[l + 1]; buf[o++] = lanes[l + 2];
+        if (!poseOnly) { buf[o++] = lanes[l]; buf[o++] = lanes[l + 1]; buf[o++] = lanes[l + 2]; }
         if (nrm && !zeroAt(nrm, v)) { buf[o++] = nrm[v]; buf[o++] = nrm[v + 1]; buf[o++] = nrm[v + 2]; } else { buf[o++] = nx; buf[o++] = ny; buf[o++] = nz; }
-        buf[o++] = lanes[l + 3]; buf[o++] = lanes[l + 4];
-        buf[o++] = lanes[l + 5]; buf[o++] = lanes[l + 6]; buf[o++] = lanes[l + 7];
-        l += LANE_FLOATS;
+        if (!poseOnly) {
+          buf[o++] = lanes[l + 3]; buf[o++] = lanes[l + 4];
+          buf[o++] = lanes[l + 5]; buf[o++] = lanes[l + 6]; buf[o++] = lanes[l + 7];
+          l += LANE_FLOATS;
+        }
       }
     }
     const count = (idx.length / 3) * 3;
     if (rebuild) ranges.push({ first, count, slot: p.slot, piece: p, textureFile: textured ? p.material.textureFile : null, tex: null, hidden: false });
+    if (poseOnly) {
+      const range = ranges[rangeIndex++];
+      range.poseMaterial = textured ? p.material : null;
+      if (range.lanes !== lanes) { range.lanes = lanes; materialsChanged = true; }
+    }
     first += count;
   }
-  return { packed: buf, ranges };
+  if (!poseOnly) return { packed: buf, ranges };
+  if (!out) out = {};
+  out.packed = buf;
+  out.ranges = ranges;
+  out.materialsChanged = materialsChanged;
+  return out;
 }
 
 /** Vertex `v`'s normal (its first float's index) is zero - no direction to light by. */
@@ -1257,13 +1369,35 @@ const zeroAt = (n, v) => n[v] === 0 && n[v + 1] === 0 && n[v + 2] === 0;
  *  colour laws and kept on the piece until the arrays they were read from
  *  change identity (a rebuilt wardrobe hands the piece new ones). */
 const LANE_FLOATS = 8;
-export function pieceLanes(p) {   // Exported - the GPU skin's stream reads its static floats through this one home
+export function pieceLanes(p, firstCorners = null) {
   const idx = p.indices, uvs = p.uvs || null, cols = p.colors || null, mat = p.material || null;
   const have = p._packLanes;
-  if (have && have.idx === idx && have.uvs === uvs && have.cols === cols && have.mat === mat) return have.lanes;
-  const lanes = new Float32Array(idx.length * LANE_FLOATS);
+  if (have && have.idx === idx && have.uvs === uvs && have.cols === cols && have.mat === mat) {
+    // A full CPU cache serves both representations. The GPU packs unique vertices
+    // in first-use order, which is stable for this authored index buffer.
+    if (!have.compact || firstCorners) return have.lanes;
+    if (idx.length % 3 === 0) {
+      const lanes = new Float32Array(idx.length * LANE_FLOATS);
+      const offsets = new Map();
+      for (let i = 0; i < idx.length; i++) {
+        const vertex = idx[i];
+        let offset = offsets.get(vertex);
+        if (offset === undefined) {
+          offset = offsets.size * LANE_FLOATS;
+          offsets.set(vertex, offset);
+        }
+        for (let k = 0; k < LANE_FLOATS; k++) lanes[i * LANE_FLOATS + k] = have.lanes[offset + k];
+      }
+      have.lanes = lanes;
+      have.compact = false;
+      return lanes;
+    }
+  }
+  const count = firstCorners?.length ?? idx.length;
+  const lanes = new Float32Array(count * LANE_FLOATS);
   let l = 0;
-  for (let i = 0; i < idx.length; i++) {
+  for (let j = 0; j < count; j++) {
+    const i = firstCorners ? firstCorners[j] : j;
     const vi = idx[i] * 2;
     const [dr, dg, db] = diffuseAt(mat, cols, idx[i]);
     lanes[l++] = dr; lanes[l++] = dg; lanes[l++] = db;
@@ -1272,14 +1406,16 @@ export function pieceLanes(p) {   // Exported - the GPU skin's stream reads its 
     const [er, eg, eb] = emissiveAt(mat, cols, idx[i]);
     lanes[l++] = er; lanes[l++] = eg; lanes[l++] = eb;
   }
-  p._packLanes = { idx, uvs, cols, mat, lanes };
+  p._packLanes = { idx, uvs, cols, mat, lanes, compact: !!firstCorners };
   return lanes;
 }
+// Only suppliers with vertex-invariant material lanes opt into this packing order.
+pieceLanes.indexed = pieceLanes;
 
 /** True when `out.ranges` is the range list of exactly these
  *  pieces - one range per drawable piece, in order, on the same piece
  *  objects - so the frame can hand the same objects back. */
-function sameRanges(out, pieces) {
+function sameRanges(out, pieces, poseOnly = false) {
   const r = out && out.ranges;
   if (!r) return false;
   let k = 0;
@@ -1287,6 +1423,10 @@ function sameRanges(out, pieces) {
     if (!p.positions || !p.indices) continue;
     const range = r[k++];
     if (!range || range.piece !== p || range.count !== (p.indices.length / 3) * 3) return false;
+    if (poseOnly) {
+      const material = p.uvs && p.material?.textureFile ? p.material : null;
+      if (range.poseMaterial !== material || range.textureFile !== (material?.textureFile ?? null)) return false;
+    }
   }
   return k === r.length;
 }
@@ -1417,6 +1557,7 @@ export function portraitWindow(ranges, model, bodyBox) {
 function parseNifOnce(bytes, cache = parseNifOnce.cache) {
   if (cache.has(bytes)) return cache.get(bytes);
   const nif = parseNif(bytes);
+  markSharedPartNif(nif);
   cache.set(bytes, nif);
   parseNifOnce.parses++;   // The parses the memo could not answer - the pins' count of the one parse a mesh
   return nif;
@@ -1431,7 +1572,7 @@ export const nifParseCount = () => parseNifOnce.parses;
  * MESH'S BYTES, FOR EVERY BODY. Every build copied each part's bytes out of its archive (`.slice()`) and parsed the
  * copy - a fresh copy a build, so parseNifOnce's memo (keyed by the bytes) never met the same mesh twice, and every
  * body re-parsed every mesh it wore: the player's on each equip, each peer's, and a crowd of NPCs wearing the same
- * dozen body parts. A mesh's bytes are copied ONCE per archive now and handed to every build that asks, so the memo
+ * dozen body parts. A mesh now uses one stable view per archive generation (a private copy for shared archive slabs), so the memo
  * answers the second body from the first's parse (a parsed NIF is read, never written - mwFirstPerson.js
  * assembleFirstPersonArm's note). Keyed by the archive object and the path (a whole-buffer archive answers a fresh
  * view each `get`; a lazy one its cached bytes - both key the same), the copy is kept per archive while it lives, the
@@ -1476,6 +1617,22 @@ export function releaseCharacterTexture(renderer, tex) {
   return true;
 }
 
+// Keep the browser's dynamic module request off subsequent rig builds. Each consumer
+// still reads the current archive generation, settings and plugin list from that module.
+function lazyRigModule(load) {
+  let pending;
+  return () => {
+    pending ??= load().catch(error => {
+      pending = undefined;
+      throw error;
+    });
+    return pending;
+  };
+}
+
+const loadRigDataSource = lazyRigModule(() => import('../scenes/dataSource.js'));
+const loadRigModData = lazyRigModule(() => import('../systems/bundledMorrowindMods.js'));
+
 /** The masters in their load order. */
 const ESM_MASTERS = Object.freeze(['morrowind.esm', 'tribunal.esm', 'bloodmoon.esm']);
 /**
@@ -1494,7 +1651,7 @@ async function morrowindRecordLoadOrder(d) {
   const userMods = stored.filter((n) => !masters.includes(n));
   let bundled = [];
   try {
-    const mods = await import('../systems/bundledMorrowindMods.js');
+    const mods = await loadRigModData();
     bundled = mods.bundledMorrowindPluginNames();
   } catch {}
   return esmLoadOrder([...masters, ...bundled, ...userMods]);
@@ -1508,16 +1665,23 @@ export function esmLoadOrder(names) {
 }
 
 export const NIF_COPY_CAP = 384;
-const NIF_COPIES = new WeakMap();   // archive -> Map(path -> bytes), insertion-ordered: the oldest first
+const NIF_COPIES = new WeakMap();   // archive generation -> Map(path -> bytes), insertion-ordered: the oldest first
 export function nifBytes(arc, path) {
   if (!arc) return undefined;
-  let m = NIF_COPIES.get(arc);
-  if (!m) NIF_COPIES.set(arc, (m = new Map()));
+  const owner = arc.immutableEntryOwner ?? arc;
+  let m = NIF_COPIES.get(owner);
+  if (!m) NIF_COPIES.set(owner, (m = new Map()));
   let b = m.get(path);
   if (b) { m.delete(path); m.set(path, b); return b; }
   const src = arc.get(path);
   if (!src) return src;
-  b = src.slice();
+  // The archive and the rig may share a complete immutable file allocation. The view has
+  // its own identity so the bounded memo also bounds parseNifOnce's weak parse keys.
+  // A view into a whole BSA, a pooled slice or a third-party adapter still gets a private copy.
+  const standalone = owner !== arc && src instanceof Uint8Array && src.buffer instanceof ArrayBuffer
+    && src.byteOffset === 0 && src.byteLength === src.buffer.byteLength;
+  if (standalone) b = new Uint8Array(src.buffer);
+  else b = src instanceof Uint8Array ? new Uint8Array(src) : src.slice();
   m.set(path, b);
   if (m.size > NIF_COPY_CAP) m.delete(m.keys().next().value);
   return b;
@@ -1535,12 +1699,18 @@ function skeletonHasBone(skeletonBytes, name) {
  *  same bytes, so the holster resolves against the skeleton the
  *  assembly will build. */
 function boneProbe(skeletonBytes, boneSources) {
-  let skel = null;
-  try {
-    skel = buildSkeleton(parseNifOnce(skeletonBytes));
-    for (const src of boneSources ?? []) { try { injectSkeletonNodes(skel, parseNifOnce(src.bytes)); } catch { /* the assembly notes it */ } }
-  } catch { skel = null; }
-  return (name) => !!skel && skel.byName.has(String(name).toLowerCase());
+  let skeleton;
+  return (name) => {
+    if (skeleton === undefined) {
+      try {
+        skeleton = buildSkeleton(parseNifOnce(skeletonBytes));
+        for (const src of boneSources ?? []) {
+          try { injectSkeletonNodes(skeleton, parseNifOnce(src.bytes)); } catch { /* the assembly reports invalid addons */ }
+        }
+      } catch { skeleton = null; }
+    }
+    return !!skeleton && skeleton.byName.has(String(name).toLowerCase());
+  };
 }
 
 /**
@@ -1579,31 +1749,94 @@ function boneProbe(skeletonBytes, boneSources) {
 /** See the walk memo in buildFpArm. Bounded by the handful of
  *  esm files a data set carries, times three record kinds. */
 const ESM_WALK_CACHE = new Map();
-// The .kf ANIMATION-SOURCE parse memo. clipReport parses a whole
-// keyframe file and matches its tracks by NAME; for one skeleton path
-// in one data generation the answer cannot change, and with the body
-// following the equip table it was re-parsed on every swap, twice per
-// rig. The cached result is read-only downstream - every build wraps
-// it in its own source object and mints fresh clip states.
+// KF keyframes belong to the resolved file. Matching their tracks to named bones belongs to the rig.
 const CLIP_REPORT_CACHE = new Map();
-async function cachedClipReport(gen, skeletonPath, name, bytesOf, skeleton) {
-  if (gen === null || gen === undefined) return clipReport({ kfBytes: bytesOf(), skeleton, group: FP_IDLE_BASE });
-  const key = `${gen}:${skeletonPath}:${name}`;
-  let hit = CLIP_REPORT_CACHE.get(key);
-  if (hit === undefined) {
-    hit = clipReport({ kfBytes: bytesOf(), skeleton, group: FP_IDLE_BASE });
-    CLIP_REPORT_CACHE.set(key, hit);
-    try { return await hit; }
-    catch (error) {
-      if (CLIP_REPORT_CACHE.get(key) === hit) CLIP_REPORT_CACHE.delete(key);
-      throw error;
-    }
-  }
-  return hit;
+function cachedClipReport(gen, skeletonPath, name, owner, bytesOf, skeleton) {
+  const cache = gen != null && gen === memoGen ? CLIP_REPORT_CACHE : null;
+  return bindRigClip(cache, owner, name, bytesOf, skeletonPath, skeleton);
 }
 // Decoded-texture memo, same generation key - a steel cuirass's
 // texture does not change because a gauntlet did.
 const TEXTURE_CACHE = new Map();
+// Optional proving-ground snapshot. Count whole backing stores once, including shared mip views.
+export function characterTextureCacheMemory(observedBacking = new Set()) {
+  const stores = new Map(), compact = new Set();
+  for (const [key, entry] of TEXTURE_CACHE) {
+    const policy = textureCapOf(key.slice(0, key.lastIndexOf(':'))) > 0 ? 2 : 1;
+    for (const level of entry.image?.mips ?? []) {
+      const pixels = level.rgb ?? level.rgba;
+      if (!ArrayBuffer.isView(pixels)) continue;
+      const buffer = pixels.buffer;
+      if (level.rgb) compact.add(buffer);
+      stores.set(buffer, (stores.get(buffer) ?? 0) | policy);
+    }
+  }
+  const count = () => ({ backingStores: 0, bytes: 0 });
+  const totals = () => ({ ...count(), fullOnly: count(), cappedOnly: count(), both: count() });
+  const all = totals(), represented = totals(), outsideObservedRanges = totals();
+  for (const [buffer, policy] of stores) {
+    const group = policy === 3 ? 'both' : policy === 2 ? 'cappedOnly' : 'fullOnly';
+    const coverage = observedBacking.has(buffer) ? represented : outsideObservedRanges;
+    for (const part of [all, all[group], coverage, coverage[group]]) {
+      part.backingStores++;
+      part.bytes += buffer.byteLength;
+    }
+  }
+  let savedBytes = 0, outsideSavedBytes = 0;
+  for (const buffer of compact) {
+    const alphaBytes = buffer.byteLength / 3;
+    savedBytes += alphaBytes;
+    if (!observedBacking.has(buffer)) outsideSavedBytes += alphaBytes;
+  }
+  return { all, represented, outsideObservedRanges, opaqueStorage: { savedBytes, outsideSavedBytes } };
+}
+// Count decoded DDS levels that occur in both a full and a shorter image at the same resolved path.
+// Only explicit RGBA buffers are examined. A compatibility getter might allocate an expanded image.
+export function characterTextureMipOverlap() {
+  const paths = new Map(), fullPaths = new Set(), cappedPaths = new Set();
+  const namesByImage = new Map();
+  for (const [key, entry] of TEXTURE_CACHE) {
+    if (!entry.ok || !entry.path || !entry.image?.mips?.length) continue;
+    const capped = textureCapOf(key.slice(0, key.lastIndexOf(':'))) > 0;
+    (capped ? cappedPaths : fullPaths).add(entry.path);
+    let names = namesByImage.get(entry.image);
+    if (!names) namesByImage.set(entry.image, names = new Set());
+    names.add(entry.path);
+    if (!/\.dds$/i.test(entry.path)) continue;
+    const matches = paths.get(entry.path) ?? { full: new Set(), capped: new Set() };
+    paths.set(entry.path, matches);
+    (capped ? matches.capped : matches.full).add(entry.image);
+  }
+  const data = level => Object.getOwnPropertyDescriptor(level, 'rgba')?.value;
+  const same = (a, b) => {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  };
+  const repeated = new Set(), files = new Set();
+  let bytes = 0;
+  for (const [path, { full, capped }] of paths) {
+    for (const smaller of capped) for (const larger of full) {
+      const skip = larger.mips.length - smaller.mips.length;
+      if (skip <= 0) continue;
+      for (let i = 0; i < smaller.mips.length; i++) {
+        const low = smaller.mips[i], high = larger.mips[skip + i];
+        if (low.width !== high.width || low.height !== high.height) continue;
+        const a = data(low), b = data(high);
+        if (!ArrayBuffer.isView(a) || !ArrayBuffer.isView(b) || a.buffer === b.buffer ||
+            a.byteLength !== a.buffer.byteLength || repeated.has(a.buffer) || !same(a, b)) continue;
+        repeated.add(a.buffer);
+        bytes += a.byteLength;
+        files.add(path);
+      }
+    }
+  }
+  const sharedImagePaths = [...namesByImage.values()].filter(names => names.size > 1).map(names => [...names].sort());
+  return { files: [...files], levels: repeated.size, bytes,
+    ...(sharedImagePaths.length ? { sharedImagePaths } : {}),
+    residentPaths: { full: [...fullPaths].sort(), capped: [...cappedPaths].sort() } };
+}
+const PENDING_TEXTURES = new Map();
 const reportedMaterials = new Set();
 function noteMaterialIssue(model, slot, file, message) {
   const key = JSON.stringify([model, slot, file, message]);
@@ -1843,8 +2076,9 @@ function adoptMemoGeneration(genOf) {
   const gen = JSON.stringify([genOf(), modResourceSignature()]);
   if (gen !== memoGen) {
     memoGen = gen;
-    for (const m of [ESM_WALK_CACHE, CLIP_REPORT_CACHE, TEXTURE_CACHE, FACE_MATCH_CACHE, CLOT_COLOUR_CACHE, ITEM_ICON_CACHE, HEAD_PORTRAIT_CACHE, REACH_CACHE, ESM_MERGE_CACHE]) m.clear();
-    headCatalog = null;   // And the catalogue the portraits read
+    uncutTextureSources = new WeakMap();
+    for (const m of [ESM_WALK_CACHE, CLIP_REPORT_CACHE, TEXTURE_CACHE, PENDING_TEXTURES, FACE_MATCH_CACHE, CLOT_COLOUR_CACHE, ITEM_ICON_CACHE, HEAD_PORTRAIT_CACHE, REACH_CACHE, ESM_MERGE_CACHE]) m.clear();
+    headCatalog = null;   // PORTRAIT3D: and the catalogue the portraits read
   }
   return gen;
 }
@@ -2040,8 +2274,12 @@ export function fpWeaponKey(item, hasAmmo) {
   // WEREWOLF1 (AUDIT D3): THE CLAWS ARE THE EMPTY HAND. V4 hands a transformed player's rig the wereclaws
   // (lycanthropy.js WERECLAWS_ITEM, material 0) - to a Morrowind arm that is hand-to-hand, the bare fist - and keyed
   // as "Iron" they were a weapon swap on every transformation (the equip replayed on a body about to be replaced).
-  const hand = item && (item.werecreatureClaws || isHandWraps(item)) ? null : item;   // The empty hand too - only a glow on the fists
-  return `${dfWeaponToMw(hand, WEAPONS)}:${hand ? materialName(hand) : ''}:${hasAmmo ? 1 : 0}:${dfWeaponShape(hand, WEAPONS) ?? ''}${itemOwnStyle(hand) ? `:${itemOwnStyle(hand)}` : ''}${modelLookFor(hand) ? `:${modelLookFor(hand)}` : ''}`;   // A chosen record is another weapon
+  const hand = item && (item.werecreatureClaws || isHandWraps(item)) ? null : item;   // HAND-WRAPS: the empty hand too - only a glow on the fists
+  const type = dfWeaponToMw(hand, WEAPONS);
+  const pick = modelLookFor(hand);
+  // Only a resolved ammunition mesh changes the drawing, even if the pack contains arrows for another weapon.
+  const drawsAmmo = hasAmmo && ammoTypeFor(type) !== MW_WEAPON_TYPE.None && (pick || !ownWeaponModelFor(hand));
+  return `${type}:${hand ? materialName(hand) : ''}:${drawsAmmo ? 1 : 0}:${dfWeaponShape(hand, WEAPONS) ?? ''}${itemOwnStyle(hand) ? `:${itemOwnStyle(hand)}` : ''}${pick ? `:${pick}` : ''}`;   // MODEL-LOOKS: a chosen record is another weapon
 }
 /** The key of the empty hand - what the arm holds with the Hand Wraps on, or nothing. */
 const EMPTY_HAND_KEY = fpWeaponKey(null, false);
@@ -2275,23 +2513,22 @@ export function hangHipLight(arm) {
  *  A beast's TAIL and a carried SHIELD are no part of what the cloak covers - each swings on its own through the pose,
  *  and a bulge fitted at rest round either would stand where it no longer is. A body with no cloak answers nulls and
  *  is not touched. Answers `{ cloak, gear, follow, notes }`. */
-function fittingOptions(arm, underSlots) {
-  if (!underSlots || arm.pieces.some(p => isWolfCloakSlot(p.slot))) return null;
-  return {
-    isCloak: p => isCloakSlot(p.slot),
-    isUnder: p => underSlots.has(p.slot) && p.slot !== 'tail' && !/^shield\b/.test(p.slot),
-    poses: vanillaAnimatedCloaksEnabled() || simplyAnimatedCloaksEnabled() ? CLOAK_ANIMATED_FIT_POSES : CLOAK_STILL_POSES,
-  };
+export function fitThirdPersonCloak(arm, underSlots) {
+  const options = cloakBodyOptions(arm, underSlots);
+  return fitCloakGear(arm, underSlots, options ? fitCloakOver(arm, options) : null);
 }
 
-async function fitUnpublishedCloak(arm, underSlots) {
-  const options = fittingOptions(arm, underSlots);
-  const cloak = options ? await fitCloakDuringBuild(arm, options) : null;
-  return fitThirdPersonCloak(arm, underSlots, cloak);
+const isCloakPiece = piece => isCloakSlot(piece.slot);
+const cloakCovers = (underSlots, slot) => underSlots.has(slot) && slot !== 'tail' && !/^shield\b/.test(slot);
+
+function cloakBodyOptions(arm, underSlots) {
+  if (!underSlots || !arm.pieces.some(isCloakPiece) || arm.pieces.some(p => isWolfCloakSlot(p.slot))) return null;
+  return { isCloak: isCloakPiece, isUnder: p => cloakCovers(underSlots, p.slot),
+    poses: vanillaAnimatedCloaksEnabled() || simplyAnimatedCloaksEnabled() ? CLOAK_ANIMATED_FIT_POSES : CLOAK_STILL_POSES };
 }
 
-export function fitThirdPersonCloak(arm, underSlots, prepared = undefined) {
-  const isCloak = (p) => isCloakSlot(p.slot);
+function fitCloakGear(arm, underSlots, cloak) {
+  const isCloak = isCloakPiece;
   // Hip-mounted one-handed sheaths need a stable, one-time clearance fit,
   // but must not be continuously rotated by followCloak as the cloth animates.
   const hipSheathBones = new Set([
@@ -2308,16 +2545,13 @@ export function fitThirdPersonCloak(arm, underSlots, prepared = undefined) {
   // The hand-held shield remains excluded by its distinct `shield` slot.
   const isGear = (p) => HOLSTER_SLOTS.includes(p.slot) || /^shield-back\b/i.test(p.slot ?? '');
   const isFollowGear = (p) => isGear(p) && !isHipSheath(p) && !/^shield-back\b/i.test(p.slot ?? '');   // SHIELD-SEAT: the seated shield presses the cloth, it is not held clear of it
-  const covered = (slot) => underSlots.has(slot) && slot !== 'tail' && !/^shield\b/.test(slot);
-  const options = prepared === undefined ? fittingOptions(arm, underSlots) : null;
-  const cloak = options ? fitCloakOver(arm, options) : prepared ?? null;
   // Give the back-mounted shield a real air gap from the torso, not just the
   // cloak's one-unit clearance. fitStowedGear moves rigid slung pieces along -Y
   // until they clear the cloak; the larger clearance is isolated to this call
   // so ordinary holsters keep their existing fit.
   const hasBackShield = arm.pieces.some((p) => /^shield-back\b/i.test(p.slot ?? ''));
   const compressPelt = vanillaAnimatedCloaksEnabled() && arm.pieces.some(p => isWolfCloakSlot(p.slot));
-  const gear = fitStowedGear(arm, { isCloak, isGear, stableHip: isHipSheath, compressPelt, shieldClearance: hasBackShield ? 1.5 : undefined, pressed: vanillaAnimatedCloaksEnabled() || simplyAnimatedCloaksEnabled(), isUnder: (p) => (underSlots ? covered(p.slot) : !/^(shield\b|tail$)/.test(p.slot ?? '')) });   // SHIELD-SEAT: animated cloth is pressed under the shield, the shield stops short of the body
+  const gear = fitStowedGear(arm, { isCloak, isGear, stableHip: isHipSheath, compressPelt, shieldClearance: hasBackShield ? 1.5 : undefined, pressed: vanillaAnimatedCloaksEnabled() || simplyAnimatedCloaksEnabled(), isUnder: (p) => (underSlots ? cloakCovers(underSlots, p.slot) : !/^(shield\b|tail$)/.test(p.slot ?? '')) });   // SHIELD-SEAT: animated cloth is pressed under the shield, the shield stops short of the body
   const follow = compressPelt ? null : followCloak(arm, { isCloak, isGear: isFollowGear });
   const notes = (gear ?? []).filter((r) => r.how === 'unresolved').map((r) => (r.slung
     ? `holster @ ${r.bone}: over the cloak it would hang more than ${SLUNG_MOVE_LIMIT} units off the back - it hangs as it was`
@@ -2751,7 +2985,7 @@ export function bareHeadRows(rows, worn, pieces, werewolf = false) {
  */
 async function buildTpBody({
   race, female, beast, faceIndex, faceMatch, weapon, hasAmmo, worn, archives, parts, allWeapons, find, gen = null, texGen = gen,
-  appearanceHeadId = null, appearanceHairId = null, hairColor = null, remoteBodySkin = null, remoteCosmetics = false,
+  appearanceHeadId = null, appearanceHairId = null, hairColor = null, remoteBodySkin = null, remoteCosmetics = false, buildCurrent,
   torch = false, allLights = [],   // MW-D51
   sheathing = true, ammoCount = null,   // WS1: the holster, and the quiver's count (null: a full quiver when there is ammunition)
   hipLight = false,   // HT-WAIST: a lit lantern at the waist
@@ -2822,9 +3056,7 @@ async function buildTpBody({
         const stems = asset.textures.map((tex) => { const stem = tex.name.replace(/\.dds$/, ''); return [stem, 'b3' + stem.slice(2)]; });
         const bytes = betterBeastBytes(asset.model, rawBytes, stems);
         stems.forEach(([, own], k) => {
-          if (registerBetterBodiesRaceTexture(archives, `textures/${own}.dds`, skins[k])) {   // BB-ONCE: only when the bytes moved
-            for (const key of TEXTURE_CACHE.keys()) if (String(key).toLowerCase().endsWith(own + '.dds')) TEXTURE_CACHE.delete(key);
-          }
+          registerBetterBodiesRaceTexture(archives, `textures/${own}.dds`, skins[k]);
         });
         betterBodiesPart = { slot: 'betterBodies', bones: [], bytes, uvEdits: [], hideSlots: worn.shadows, texturePath: null };
         console.info('[Better Bodies] beast body loaded', { raceKey: asset.raceKey, female, underwear: asset.underwear, skins: asset.textures.length });
@@ -2854,17 +3086,11 @@ async function buildTpBody({
           `bb_skin${genderKey}_${asset.geometryRaceKey}`,
           asset.runtimeTextureStem,   // NUDITY-SYNC: the variant's own name, which no other archive answers
         );
-        const textureChanged = registerBetterBodiesRaceTexture(archives, asset.texturePath, textureBytes);
+        registerBetterBodiesRaceTexture(archives, asset.texturePath, textureBytes);
         betterBodiesPart = {
           slot: 'betterBodies', bones: [], bytes, uvEdits, hideSlots: worn.shadows,
           texturePath: asset.texturePath,
         };
-        const basename = betterBodiesTextureBasename(asset.texturePath);
-        if (textureChanged) {   // BB-ONCE: the decoded skin is dropped only when its bytes moved - not on every equip
-          for (const key of TEXTURE_CACHE.keys()) {
-            if (String(key).toLowerCase().endsWith(basename)) TEXTURE_CACHE.delete(key);
-          }
-        }
         console.info('[Better Bodies] race/sex body asset loaded', {
           raceKey: asset.raceKey, female, modelBytes: bytes.byteLength,
           textureBytes: textureBytes.byteLength, uvEdits: uvEdits.length,
@@ -2953,21 +3179,23 @@ async function buildTpBody({
     const boneSourcePaths = werewolf ? [] : boneSourcesFor(TP_BASE_MODEL, skeletonPath, archives);
     await loadFromArchives(archives, [...boneSourcePaths, ...holsterPartPaths({ weaponModel: resolvedWeapon.weaponInfo?.model })], urgent);
     const boneSources = boneSourcePaths.map((path) => ({ name: path, bytes: nifBytes(find(path), path) })).filter((b) => b.bytes);
+    const hasSheathingBone = boneProbe(skeletonBytes, boneSources);
     const resolvedHolster = sheathing
       ? resolveHolsterParts({
         mwType: resolvedWeapon.mwType, weaponModel: resolvedWeapon.weaponInfo?.model,
         weaponBytes: resolvedWeapon.parts.find((p) => p.slot === 'weapon')?.bytes ?? null,
         ammo: resolvedWeapon.arrowInfo ? { bytes: resolvedWeapon.parts.find((p) => p.slot === 'arrow')?.bytes ?? null, type: resolvedWeapon.arrowInfo.type } : null,
         ammoCount: ammoCount ?? (hasAmmo ? Number.MAX_SAFE_INTEGER : 0),
-        find, hasBone: boneProbe(skeletonBytes, boneSources), parseNif: parseNifOnce,
+        find, hasBone: hasSheathingBone, parseNif: parseNifOnce,
       })
       : { parts: [], info: null, notes: [] };
     partBytes.push(...resolvedHolster.parts);
     // HT-WAIST: the lantern at the waist, at THIS rig's pelvis - the third-person body alone - asked of the
     // skeleton AS IT WILL BE (the addons joined), as the holster is.
-    const resolvedHip = resolveHipLanternPart({ hipLight, allLights, find, skeletonBytes, has: archiveHas(archives), hasBone: boneProbe(skeletonBytes, boneSources) });
+    const resolvedHip = resolveHipLanternPart({ hipLight, allLights, find, skeletonBytes, has: archiveHas(archives), hasBone: hasSheathingBone });
     partBytes.push(...resolvedHip.parts);
 
+    if (!buildCurrent()) return { ok: false, stage: 'build', error: 'superseded third-person rig' };
     let arm = await assembleFirstPersonArm({ skeletonBytes, parts: partBytes, boneSources, parseNif: parseNifOnce, offWeaponBone: true });   // MWNPC3: one parse a mesh, every body; TWO-HANDS AUDIT: the left hand's weapon bone
     const hasBoundCloak = (built) => {
       if (!built?.ok) return false;
@@ -3040,6 +3268,7 @@ async function buildTpBody({
             });
           }
         }
+        if (!buildCurrent()) return { ok: false, stage: 'build', error: 'superseded third-person rig' };
         const fallbackArm = await assembleFirstPersonArm({ skeletonBytes, parts: fallbackParts, boneSources, parseNif: parseNifOnce, offWeaponBone: true });
         if (fallbackArm.ok && hasBoundCloak({ ok: true, arm: fallbackArm })) {
           arm = fallbackArm;
@@ -3133,6 +3362,7 @@ async function buildTpBody({
       const revivedBody = betterBodiesPart && bareLegs.size;
       const retryParts = revivedBody ? partBytes.map((row) => row === betterBodiesPart
         ? { ...row, hideSlots: row.hideSlots.filter((slot) => !bareLegs.has(slot)) } : row) : partBytes;
+      if (!buildCurrent()) return { ok: false, stage: 'build', error: 'superseded third-person rig' };
       const again = back.length || revivedBody ? await assembleFirstPersonArm({ skeletonBytes, parts: [...retryParts, ...back], boneSources, parseNif: parseNifOnce, offWeaponBone: true }) : null;
       if (again?.ok) {
         arm = again;
@@ -3150,12 +3380,21 @@ async function buildTpBody({
     if (fitTrousersUnderGreaves(arm, arm.legWear)) poseAssembly(arm);
     hangHipLight(arm);   // HT-WAIST: the hook and the anchor, once, on the assembled skeleton
     const cloakUnderRows = [...skinRows, ...worn.adds, ...(betterBodiesPart ? [{ slot: 'betterBodies' }] : [])];
-    const cloakFit = await fitUnpublishedCloak(arm, new Set(cloakUnderRows.map((row) => row.slot)));   // MW-CLOAK1
+    if (!buildCurrent()) return { ok: false, stage: 'build', error: 'superseded third-person rig' };
+    const underSlots = new Set(cloakUnderRows.map(row => row.slot));
+    const fitOptions = cloakBodyOptions(arm, underSlots);
+    let cloth = null;
+    if (fitOptions) {
+      const prepared = await prepareCloakFit(arm, fitOptions);
+      if (!buildCurrent()) return { ok: false, stage: 'build', error: 'superseded third-person rig' };
+      cloth = applyPreparedCloakFit(arm, prepared);
+    }
+    const cloakFit = fitCloakGear(arm, underSlots, cloth);
     // The layered heavy pelt owns one shared cage, not five disconnected cloth
     // solvers. It is animated only by the Vanilla Animated setting.
     if (vanillaAnimatedCloaksEnabled()) {
       arm.wolfPeltMotion = createWolfPeltMotion(arm.pieces);
-      arm.wolfPeltUnderSlots = new Set(cloakUnderRows.map((row) => row.slot));
+      arm.wolfPeltUnderSlots = underSlots;
     }
     // Both animated modes share the same bounded secondary-cloth solver, but
     // retain their own source mesh and bind path. Vanilla Animated uses the classic
@@ -3243,6 +3482,7 @@ async function buildTpBody({
       for (const p of pendingSet) {
         const key = texGen + ':' + p.material.textureFile;
         TEXTURE_CACHE.delete(key);
+        PENDING_TEXTURES.delete(key);
       }
       await preloadArmTextures(pendingSet, archives, texGen, true);
       for (const [file,entry] of collectArmTextures(pendingSet, archives, texGen)) {
@@ -3267,9 +3507,11 @@ async function buildTpBody({
     // MW-LOAD: covers cachedClipReport's bytesOf below - the .kf
     // animation sources, read synchronously inside the callback.
     await loadFromArchives(archives, sourcePaths, urgent);
+    if (!buildCurrent()) return { ok: false, stage: 'build', error: 'superseded third-person rig' };
     const sources = [];
     for (const p of sourcePaths) {
-      const one = await cachedClipReport(gen, skeletonPath, p, () => find(p).get(p).slice(), arm.skeleton);
+      const archive = find(p);
+      const one = await cachedClipReport(gen, skeletonPath, p, archive.immutableEntryOwner ?? archive, () => archive.get(p), arm.skeleton);
       if (!one.ok) return { ok: false, stage: 'clip', error: `${p}: ${one.error}`, notes: missing, rows };
       sources.push({
         name: p, keys: one.keys, groups: one.groups, groupSet: new Set(one.groups),
@@ -3288,7 +3530,7 @@ async function buildTpBody({
         walk?.head?.model ?? walk?.head?.id ?? '', walk?.hair?.model ?? walk?.hair?.id ?? ''].join('|');
       const selectedDynamicAssets = selectOpenMWDynamicAnimationVariants(dynamicAssets, seed);
       for (const asset of selectedDynamicAssets) {
-        const report = await cachedClipReport(gen, skeletonPath, asset.name, () => asset.bytes, arm.skeleton);
+        const report = await cachedClipReport(gen, skeletonPath, asset.name, asset.bytes, () => asset.bytes, arm.skeleton);
         logAnimationDiagnostic(`odar|${skeletonPath}|${asset.name}`, {
           family: 'openmw-dynamic-third-person', rig: skeletonPath, file: asset.name,
           targetGroup: asset.targetGroup, ok: !!report.ok, error: report.ok ? null : report.error,
@@ -3338,7 +3580,7 @@ async function buildTpBody({
     if (!werewolf && !beast) {
       const walkAssets = await loadWalkAnimationAssets({ female, shield: carriesShield({ ok: arm.ok, arm }) });
       for (const asset of walkAssets) {
-        const report = await cachedClipReport(gen, skeletonPath, asset.name, () => asset.bytes, arm.skeleton);
+        const report = await cachedClipReport(gen, skeletonPath, asset.name, asset.bytes, () => asset.bytes, arm.skeleton);
         if (asset.animationOverhaul || asset.family === 'all') {
           logAnimationDiagnostic(`mao|${skeletonPath}|${asset.name}`, {
             family: 'morrowind-animation-overhaul', rig: skeletonPath, file: asset.name,
@@ -3387,7 +3629,7 @@ async function buildTpBody({
       let nextHitGroup = 1;
       let nextDeathGroup = 1;
       for (const asset of assets) {
-        const report = await cachedClipReport(gen, skeletonPath, asset.name, () => asset.bytes, arm.skeleton);
+        const report = await cachedClipReport(gen, skeletonPath, asset.name, asset.bytes, () => asset.bytes, arm.skeleton);
         logAnimationDiagnostic(`hit|${skeletonPath}|${asset.name}`, {
           family: 'hit-reactions-v2', rig: skeletonPath, file: asset.name,
           ok: !!report.ok, error: report.ok ? null : report.error,
@@ -3469,7 +3711,7 @@ async function buildTpBody({
       leftArm: blendMaskBones(arm.skeleton),   // MW-D51: rule 25's LeftArm mask on THIS skeleton
       rows,
       notes: [...missing, ...resolvedWeapon.notes, ...resolvedTorch.notes, ...resolvedHip.notes, ...resolvedHolster.notes, ...cloakFit.notes, ...(arm.notes || [])],   // MW-CLOAK1: and the cloak's
-      pieces: armPieceRows(arm.pieces).length,
+      pieces: arm.pieces.length,
       // MW-D24: the live weapon swap re-resolves against THIS skeleton's
       // bones, exactly as the arm's swap does against its own.
       skeletonBytes,
@@ -3491,7 +3733,7 @@ async function buildTpBody({
 async function buildCreatureBody({ creature, flies = false, swims = false, glides = false, deps = null }) {
   const ids = [].concat(creature).map((c) => String(c || '').toLowerCase());   // the candidates, in the match's order (characters/creatureBodies.js)
   try {
-    const d = deps || await import('../scenes/dataSource.js');
+    const d = deps || await loadRigDataSource();
     const archives = await d.loadMorrowindArchives();
     if (!archives.length) return { ok: false, stage: 'data', error: 'no Morrowind .bsa attached' };
 
@@ -3548,7 +3790,8 @@ async function buildCreatureBody({ creature, flies = false, swims = false, glide
     await loadFromArchives(archives, sourcePaths);
     const sources = [];
     for (const p of sourcePaths) {
-      const one = await cachedClipReport(gen, modelPath, p, () => find(p).get(p).slice(), arm.skeleton);
+      const archive = find(p);
+      const one = await cachedClipReport(gen, modelPath, p, archive.immutableEntryOwner ?? archive, () => archive.get(p), arm.skeleton);
       if (!one.ok) return { ok: false, stage: 'clip', error: `${p}: ${one.error}`, notes: arm.notes };
       sources.push({ name: p, keys: one.keys, groups: one.groups, groupSet: new Set(one.groups), trackMap: one.trackMap, binding: one.binding,
         wouldAccumRoot: accumRootRef(arm.skeleton, one.trackMap) });
@@ -3559,7 +3802,7 @@ async function buildCreatureBody({ creature, flies = false, swims = false, glide
     const dynamicAssets = await loadOpenMWDynamicThirdPersonAnimationAssets({ skeletonPath: modelPath, race: rec.id });
     const selectedDynamicAssets = selectOpenMWDynamicAnimationVariants(dynamicAssets, `${rec.id}|${modelPath}`);
     for (const asset of selectedDynamicAssets) {
-      const report = await cachedClipReport(gen, modelPath, asset.name, () => asset.bytes, arm.skeleton);
+      const report = await cachedClipReport(gen, modelPath, asset.name, asset.bytes, () => asset.bytes, arm.skeleton);
       if (!report.ok) {
         arm.notes?.push(`OpenMW Dynamic Animations creature clip ${asset.name}: ${report.error}`);
         continue;
@@ -3604,7 +3847,7 @@ async function buildCreatureBody({ creature, flies = false, swims = false, glide
       clip: idlePick.state, groups: [...groupSet].sort(), groupSet, mwType: arm.pieces.some(p => p.slot === 'creatureAxe') ? MW_WEAPON_TYPE.AxeOneHand : MW_WEAPON_TYPE.None, textures,
       skeletonPath: modelPath, settingsSkeleton: modelPath,
       weapon: null, arrow: null, torch: null, hipLight: null, hipLightTried: false, holster: null, boneSources: [], sheathing: false,
-      werewolf: false, leftArm: new Set(), rows: [], notes: [...(arm.notes || [])], pieces: armPieceRows(arm.pieces).length, skeletonBytes: modelBytes,
+      werewolf: false, leftArm: new Set(), rows: [], notes: [...(arm.notes || [])], pieces: arm.pieces.length, skeletonBytes: modelBytes,
     };
     const scale = Number.isFinite(rec.scale) && rec.scale > 0 ? rec.scale : 1;
     // its standing height, metres: the idle's first frame over its feet (Z up, the model's origin its feet), scaled - what
@@ -3853,7 +4096,7 @@ const beastWearPref = () => ({ feet: getPref('mwBeastFeet'), helm: getPref('mwBe
 export async function headPortrait({ renderer, race, female = false, faceIndex = 0, npcFace = null, vampire = false, werewolf = false, skin = null, armor = null, ownHeads = false, appearanceHeadId = null, appearanceHairId = null, hairColor = null, px = 128, ph = px, deps = null } = {}) {
   if (!getPref('morrowind3dPaperDoll')) return null;
   if (!renderer || !race) return null;
-  const d = deps || await import('../scenes/dataSource.js');
+  const d = deps || await loadRigDataSource();
   const cat = await headCatalogOf(d);
   if (!cat) return null;
   const exists = archiveHas(cat.archives);
@@ -3894,6 +4137,8 @@ export async function buildFpArm({
   hipLight = false,   // HT-WAIST: a lit lantern hung at the waist at the build (the third-person body's alone)
   werewolf = false,   // WEREWOLF1: the transformed werewolf - Bloodmoon's wolf, in both views
   skin = null,   // SHADOW-FANG (AUDIT D2): the wolf's skin (characters/werewolfSkin.js), painted in the build - a person wears none
+  worldModelOnly = false,
+  measureWorldHands = false,  // World actors that can wield a pair use the original FP skeleton and blade projections.
   firstPersonLens = true,
   reachSweep = true,   // MWNPC3: PX27's every-clip reach sweep - the first-person far plane's; false for a rig that never draws first person
   creature = null,   // MWNPC9: a CREA id, or the match's candidates in order - a creature's body instead (buildCreatureBody)
@@ -3908,9 +4153,9 @@ export async function buildFpArm({
   urgent = false,   // LOAD-STALL 3: the player's rig (createFpArm's playerAppearance) - its pictures ahead of the NPCs' in the pool
   textureMax = null,   // the body's largest texture (CHAR_TEXTURE_MAX), null for the full files
   offWeapon = null,   // TWO-HANDS AUDIT 2: a pair's left-hand weapon, bound in the build on both rigs - the rig's own rebuilds hand the one it holds (setOffWeapon records it)
-} = {}) {
+} = {}, buildCurrent = () => true) {
   if (creature) return buildCreatureBody({ creature, flies, swims, glides, deps });   // MWNPC9
-  const d = deps || await import('../scenes/dataSource.js');
+  const d = deps || await loadRigDataSource();
   // WEREWOLF1: THE WOLF HOLDS NOTHING. setWerewolf's unequipAll empties both hands and every slot
   // (mechanicsmanagerimp.cpp:1896-1901), and the player's items are refused while transformed - so no weapon, no
   // arrow, no torch, no lantern at the hip and no holster, whatever the build was asked for.
@@ -3940,6 +4185,7 @@ export async function buildFpArm({
   const stage = (name) => { const n = mwNow(); spans[name] += n - stageMark; stageMark = n; };
   try {
     const archives = await d.loadMorrowindArchives();
+    if (!buildCurrent()) return { ok: false, stage: 'build', error: 'superseded rig' };
     stage('archives');
     if (!archives.length) return { ok: false, stage: 'data', error: 'no Morrowind .bsa attached' };
     // The outfit's four shared maps can start loading before its skeleton and NIFs.
@@ -4042,14 +4288,6 @@ export async function buildFpArm({
       raceScale.weight *= Math.min(1.25, Math.max(0.85, Number(npcFrame.width) || 1));
       raceScale.height *= Math.min(1.12, Math.max(0.90, Number(npcFrame.height) || 1));
     }
-    // MW-D14 / RULE 18: the settings name is not the final name. The
-    // x-form is used only when its .kf is in the archive, which for a
-    // male is never (the entry is already x-form, so the insert yields
-    // "xx") and for a female or a beast is the whole question - and
-    // the beast answer now exists, which is why the skeleton resolves
-    // HERE and not before the data (AUDIT MW-A F1).
-    settingsSkeleton = fpSkeletonPath({ female, beast, werewolf });
-    skeletonPath = correctActorModelPath(settingsSkeleton, (p) => archives.some((a) => a.has(p)));
     // bodyParts(), not loadMorrowindEsm(). The store's parseEsm door
     // returns mwEsmFile's body shape; armReport wants bodyParts' shape;
     // there is no adapter and writing one by guess inside this slice is
@@ -4102,12 +4340,6 @@ export async function buildFpArm({
     // load ahead of it in this function, and findLoaded is what says so
     // out loud if one ever stops having one.
     const find = (p) => findLoaded(archives, p);
-    // MW-LOAD: covers the skeleton read on the next line.
-    await loadFromArchives(archives, [skeletonPath], urgent);
-    const skelArc = find(skeletonPath);
-    if (!skelArc) return { ok: false, stage: 'skeleton', error: `${skeletonPath} is not in your archives` };
-    const skeletonBytes = nifBytes(skelArc, skeletonPath);
-
     // MW-D31: ONE COMPOSITION for both rigs. The worn arbitration runs
     // here, once, and the third person receives the verdicts instead
     // of re-arguing them - one seam, one law, two views.
@@ -4152,8 +4384,104 @@ export async function buildFpArm({
     const pools = werewolf || npcFace ? null : facePools(parts, race, female, { has: archiveHas(archives), own: ownHeads });
     const faceMatch = await faceMatchOf({ race, female, faceIndex, werewolf, npcFace, pools, archives, gen, d });   // PORTRAIT3D: one seam, the head portrait's too
 
+    const texGen = textureGen(gen, textureMax);
+    // MW-D38: THE CATALOG the item icons resolve against - the same
+    // archives and records this build used, kept on the result so an
+    // icon never re-walks an esm.
+    const catalog = { archives, parts, armors, clothes, weapons: allWeapons, allLights, gen, texGen };
+    catalog.magic = magic;   // MW-SPELLFX1: and the magic the world's spell effects draw with
+    async function bindOffHand(r, measurement = false) {
+      // The combined build preloads both weapons in its mesh batch.
+      if (worldModelOnly) {
+        await loadFromArchives(archives, weaponPartPaths({ weapon: offWeapon, allWeapons, has: archiveHas(archives) }), urgent);
+        if (!buildCurrent()) return { parts: [], info: null, notes: [] };
+      }
+      const res = resolveOffWeaponParts({ weapon: offWeapon, allWeapons, find, skeletonBytes: r.skeletonBytes, has: archiveHas(archives), hasBone: (n) => r.arm.skeleton.byName.has(String(n).toLowerCase()) });
+      bindPartsInto(r.arm, res.parts);
+      if (measurement) return res;
+      const fresh = r.arm.pieces.filter((p) => p.slot === 'offweapon');
+      await preloadArmTextures(fresh, archives, texGen, urgent);
+      for (const [file, tex] of collectArmTextures(fresh, archives, texGen)) if (!r.textures.has(file)) r.textures.set(file, tex);
+      return res;
+    }
+    async function prepareWorldBody() {
+      // MW-D24: the THIRD-PERSON BODY, while the same archives are open.
+      // Its refusal is a note on the card, never the arm's refusal.
+      const tpBody = (wornNow) => buildTpBody({ race, female, beast, faceIndex, faceMatch, weapon, hasAmmo, worn: wornNow, archives, parts, allWeapons, find, gen, texGen, torch, allLights, sheathing, ammoCount, hipLight, werewolf, skin: werewolf ? skin : null, vampire: !!vampire, walk: npcFace, npcHint, ownHeads: !!ownHeads, appearanceHeadId, appearanceHairId, hairColor, remoteBodySkin, remoteCosmetics, urgent, buildCurrent });   // (the wolf's rows read no face)   // MW-D51; WS1; HT-WAIST; WEREWOLF1; SHADOW-FANG; MWNPC14; MWNPC17
+      let third = await tpBody(worn);
+      if (!buildCurrent()) return { third: { ok: false, stage: 'build', error: 'superseded third-person rig' }, wornCard: [] };
+      // Make a third-person refusal explicit: a successful first-person arm build does
+      // not mean the player body assembled. This is especially important for cloak
+      // fallbacks, where a failed body build makes the renderer fall back to its sprite.
+      if ((worn?.adds ?? []).some((row) => isCloakSlot(row.slot))) {
+        modDiagnostics.record({
+          level: third?.ok ? 'info' : 'error',
+          phase: 'animation',
+          action: 'third-person-body-build',
+          modId: 'simply-animated-cloaks',
+          resource: third?.skeletonPath ?? 'third-person-body',
+          message: third?.ok
+            ? 'Third-person body assembly succeeded with a cloak equipped.'
+            : 'Third-person body assembly failed with a cloak equipped; inspect the stage and error.',
+          details: {
+            ok: !!third?.ok,
+            stage: third?.stage ?? null,
+            error: third?.error ?? null,
+            pieces: third?.pieces ?? 0,
+            cloakModels: (worn.adds ?? []).filter((row) => isCloakSlot(row.slot)).map((row) => row.model),
+            notes: (third?.notes ?? []).slice(0, 12),
+          },
+        });
+      }
+      // AUDIT MW-FOLK1 (L2-F2): AN OUTFIT THAT BOUND NOTHING HIDES NOTHING AND DRESSES NOTHING. Its `hides` took the skin
+      // under it and its `covers` stood the modesty shirt down at the composition, before its mesh was read; one whose mesh
+      // was not in the archives (the port's own, its chunk not loaded), did not parse or bound no shape left the body with
+      // holes where it hid - and a woman's chest bare with Show Nudity off. Composed again without it, and built again:
+      // the skin it hid stands, the weld asks its shirt, and the card says why (wornVerdicts reads `outfit <id>:`).
+      let wornBuilt = worn;
+      const lost = third?.ok ? worn.adds.filter((a) => isOutfitSlot(a.slot) && !third.arm.pieces.some((p) => p.slot === a.slot)) : [];
+      if (lost.length) {
+        const without = composeWornModest({ pieces: (armor ?? []).filter((p) => !lost.some((a) => a.piece === p)), armors: armors ?? [], clothes: clothes ?? [], bodyPool: parts, female, colourOf, helmStyle, looks: getPref('mwArmorLooks'), cloakStyle: simplyAnimatedCloaksEnabled() ? 'simply-animated' : 'classic', cloakLooks: getPref('mwCloakLooks'), beast, beastWear, hasMesh: archiveHas(archives) }, bareChestShown());
+        without.notes.push(...lost.map((a) => `outfit ${a.recordId}: ${t('body.outfit.unbound', 'none of it bound - drawn without it')}`));   // the label outside the language, as the composer's notes
+        const again = await tpBody(without);
+        if (again.ok) { third = again; wornBuilt = without; }
+      }
+      if (offWeapon && third.ok && buildCurrent()) {
+        const off = await bindOffHand(third);
+        third.offWeapon = off.info;
+        third.notes = [...(third.notes || []), ...off.notes];
+        third.pieces = third.arm.pieces.length;
+      }
+      return { third, wornCard: wornVerdicts(armor ?? [], wornBuilt) };
+    }
+    if (worldModelOnly) {
+      const { third, wornCard } = await prepareWorldBody();
+      if (!buildCurrent()) return { ok: false, stage: 'build', error: 'superseded world body' };
+      if (!third.ok) return third;
+      Object.assign(third, { worldModelOnly, catalog, allWeapons, allLights, face: faceMatch,
+        worn: wornCard, raceScale, sneakDelta, cameraRef: -1,
+        idleReach: 0, reach: 0, restMats: third.arm.mats });
+      // Both accessors address the same live model after a gear swap. Keep the alias out of snapshots.
+      Object.defineProperty(third, 'third', { value: third });
+      return third;
+    }
+
+    // MW-D14 / RULE 18: the settings name is not the final name. The
+    // x-form is used only when its .kf is in the archive, which for a
+    // male is never (the entry is already x-form, so the insert yields
+    // "xx") and for a female or a beast is the whole question - and
+    // the beast answer now exists, which is why the skeleton resolves
+    // HERE and not before the data (AUDIT MW-A F1).
+    settingsSkeleton = fpSkeletonPath({ female, beast, werewolf });
+    skeletonPath = correctActorModelPath(settingsSkeleton, (p) => archives.some((a) => a.has(p)));
+    // MW-LOAD: covers the skeleton read on the next line.
+    await loadFromArchives(archives, [skeletonPath], urgent);
+    const skelArc = find(skeletonPath);
+    if (!skelArc) return { ok: false, stage: 'skeleton', error: `${skeletonPath} is not in your archives` };
+    const skeletonBytes = nifBytes(skelArc, skeletonPath);
+
     // WEREWOLF1: no race rows - getBodyParts answers nothing for a werewolf, in first person too
-    const rows = werewolf ? [] : armReport(parts, race, female);
+    const rows = (werewolf || measureWorldHands) ? [] : armReport(parts, race, female);
     const wanted = armMeshPaths(rows);
     // MW-D32: updateParts sweeps EVERY slot in first person too
     // (npcanimation.cpp:682, PRT_Neck..PRT_Count with
@@ -4162,7 +4490,7 @@ export async function buildFpArm({
     // data this adds nothing; a mod's .1st neck now appears exactly as
     // the reference shows it. A missing non-arm slot is NOT noted -
     // the reference leaves those null silently.
-    const fpAll = werewolf ? new Map() : resolveBodyParts(parts, race, female, { firstPerson: true });
+    const fpAll = (werewolf || measureWorldHands) ? new Map() : resolveBodyParts(parts, race, female, { firstPerson: true });
     for (const [slot, rec] of fpAll) {
       if (ARM_PARTS.includes(slot)) continue;
       if (rec && rec.model) wanted.push({ slot, record: rec.id, firstPerson: true, path: `meshes/${rec.model}` });
@@ -4176,7 +4504,7 @@ export async function buildFpArm({
     let betterBodiesFpArms = null;
     let betterBodiesFpHands = null;
     let thumbReference = null;
-    if (firstPersonHandsSource(modSetting('morrowind-textures', 'FirstPersonHands')) === 'better-hands' && !beast && !werewolf && !vampire) {
+    if (!measureWorldHands && firstPersonHandsSource(modSetting('morrowind-textures', 'FirstPersonHands')) === 'better-hands' && !beast && !werewolf && !vampire) {
       try {
         const body = betterBodiesAssetUrls({ race, female });
         const hands = robertBodiesFirstPersonAssetUrls({ race, female });
@@ -4193,12 +4521,6 @@ export async function buildFpArm({
           loadBetterBodiesAssetBytes(hands.handModel, 'Better Hands NIF'),
           loadBetterBodiesAssetBytes(hands.handTexture, 'Better Hands DDS'),
         ]);
-        const armTextureBasename = betterBodiesTextureBasename(hands.bodyTexturePath);
-        if (registerBetterBodiesRaceTexture(archives, hands.bodyTexturePath, armTextureBytes)) {   // BB-ONCE: only when the bytes moved
-          for (const cacheKey of TEXTURE_CACHE.keys()) {
-            if (String(cacheKey).toLowerCase().endsWith(armTextureBasename)) TEXTURE_CACHE.delete(cacheKey);
-          }
-        }
         betterBodiesFpArms = {
           slot: 'betterBodies', partName: 'robertBodiesFirstPersonArms', bones: [],
           bytes: armBytes, modelUrl: hands.bodyModel,
@@ -4216,11 +4538,7 @@ export async function buildFpArm({
           `${hands.raceKey}_${hands.genderKey}`,
           handTextureStem,
         );
-        if (registerBetterBodiesRaceTexture(archives, handTexturePath, handTextureBytes)) {   // BB-ONCE: only when the bytes moved
-          for (const cacheKey of TEXTURE_CACHE.keys()) {
-            if (String(cacheKey).toLowerCase().endsWith(handTextureStem + '.dds')) TEXTURE_CACHE.delete(cacheKey);
-          }
-        }
+        registerBetterHandsTextures(archives, hands.bodyTexturePath, armTextureBytes, handTexturePath, handTextureBytes);
         betterBodiesFpHands = {
           slot: 'betterBodies', partName: 'betterHandsFirstPersonHands', bones: [],
           bytes: handBytes, modelUrl: hands.handModel,
@@ -4259,7 +4577,7 @@ export async function buildFpArm({
     // firstPersonPartGroup). A human's worn adds keep the arm-bone filter (fpWornAdds).
     // MW-STEEL4: the steel gauntlets ship skinned to the arm's own bones, as a retail gauntlet does, so the first
     // person binds them by those bones' names like any other add - nothing of the third person is read for them.
-    const fpAdds = werewolf ? firstPersonPartGroup(robe, parts, female).adds : fpWornAdds(worn.adds);
+    const fpAdds = measureWorldHands ? [] : werewolf ? firstPersonPartGroup(robe, parts, female).adds : fpWornAdds(worn.adds);
     // MW-LOAD: ONE ROUND OF RANGED READS, concurrent, for every
     // synchronous read in the rest of this build - the first-person
     // skin parts (the fpRows loop), the worn adds the fp camera keeps
@@ -4357,15 +4675,20 @@ export async function buildFpArm({
     // the fp camera sees a shield (fpWornAdds keeps 'shield bone'), so
     // it sees the torch in the same hand.
     const resolvedTorch = resolveTorchPart({ torch, allLights, find, skeletonBytes, has: archiveHas(archives) });
-    partBytes.push(...resolvedTorch.parts);
+    if (!measureWorldHands) partBytes.push(...resolvedTorch.parts);
     const weaponNotes = [...resolvedWeapon.notes, ...resolvedTorch.notes];
     const weaponInfo = resolvedWeapon.weaponInfo;
     const arrowInfo = resolvedWeapon.arrowInfo;
     const mwType = resolvedWeapon.mwType;
 
-    const sourceBytes = sourcePaths.map((p) => ({ name: p, bytes: find(p).get(p).slice() }));
+    const sourceBytes = sourcePaths.map(name => {
+      const archive = find(name), owner = archive.immutableEntryOwner;
+      const bytes = archive.get(name);
+      // A third-party mutable reader can replace the payload while this rig awaits its other parts.
+      return { name, owner: owner ?? archive, bytes: owner ? bytes : bytes.slice() };
+    });
 
-    if (!partBytes.length) {
+    if (!partBytes.length && !measureWorldHands) {
       // "no record for this actor" is a dead end for whoever reads it.
       // MW-D4's pattern: report the MEASUREMENT - what was asked for, and
       // what the data actually offers - so the next step is obvious
@@ -4379,7 +4702,7 @@ export async function buildFpArm({
         esm: esmDiagnosis(esmNames, parts, race),
       };
     }
-    const arm = await assembleFirstPersonArm({ skeletonBytes, parts: partBytes, parseNif: parseNifOnce, offWeaponBone: true });   // MWNPC3: one parse a mesh, every body; TWO-HANDS AUDIT: the left hand's weapon bone
+    const arm = await assembleFirstPersonArm({ skeletonBytes, parts: partBytes, parseNif: parseNifOnce, offWeaponBone: true, measurement: measureWorldHands });   // MWNPC3: one parse a mesh, every body; TWO-HANDS AUDIT: the left hand's weapon bone
     // Do not silently claim the Better Bodies integration succeeded merely because
     // its NIF parsed: only recognized, drawable arm sections suppress the vanilla
     // fallback. Surface any sections that still came from the ordinary BODY meshes.
@@ -4403,7 +4726,7 @@ export async function buildFpArm({
     }
     // Local-player diagnostic: distinguish a source-selection issue from a NIF section/binding issue.
     // NPC builds stay quiet; DevTools shows the selected asset, recognized sections and standard fallbacks.
-    if (ownHeads) {
+    if (ownHeads && !measureWorldHands) {
       const sourceSetting = modSetting('morrowind-textures', 'FirstPersonHands');
       if (firstPersonHandsSource(sourceSetting) !== 'better-hands' && !betterBodiesFpArms) {
         console.warn('[Better Hands] first-person hand source is set to Standard Morrowind.', { sourceSetting });
@@ -4436,79 +4759,14 @@ export async function buildFpArm({
     // here - preloadArmTextures covers every read collectArmTextures
     // makes, walking rule 36's ladder with `has` alone.
     // MAC-Q: the particle systems' textures ride the same catalog as the pieces'
-    const texGen = textureGen(gen, textureMax);
-    if (arm.ok) await preloadArmTextures([...arm.pieces, ...(arm.effects ?? [])], archives, texGen, urgent);
-    const textures = arm.ok ? collectArmTextures([...arm.pieces, ...(arm.effects ?? [])], archives, texGen) : new Map();
+    if (arm.ok && !measureWorldHands) await preloadArmTextures([...arm.pieces, ...(arm.effects ?? [])], archives, texGen, urgent);
+    const textures = arm.ok && !measureWorldHands ? collectArmTextures([...arm.pieces, ...(arm.effects ?? [])], archives, texGen) : new Map();
     if (arm.ok && werewolf) await preskinTextures(arm.pieces, textures, skin);   // SHADOW-FANG (AUDIT D2): the skin, here and not in the frame
     stage('textures');
-    // MW-D38: THE CATALOG the item icons resolve against - the same
-    // archives and records this build used, kept on the result so an
-    // icon never re-walks an esm.
-    const catalog = { archives, parts, armors, clothes, weapons: allWeapons, allLights, gen, texGen };
-    catalog.magic = magic;   // MW-SPELLFX1: and the magic the world's spell effects draw with
-    // MW-D24: the THIRD-PERSON BODY, while the same archives are open.
-    // Its refusal is a note on the card, never the arm's refusal.
-    const tpBody = (wornNow) => buildTpBody({ race, female, beast, faceIndex, faceMatch, weapon, hasAmmo, worn: wornNow, archives, parts, allWeapons, find, gen, texGen, torch, allLights, sheathing, ammoCount, hipLight, werewolf, skin: werewolf ? skin : null, vampire: !!vampire, walk: npcFace, npcHint, ownHeads: !!ownHeads, appearanceHeadId, appearanceHairId, hairColor, remoteBodySkin, remoteCosmetics, urgent });   // (the wolf's rows read no face)   // MW-D51; WS1; HT-WAIST; WEREWOLF1; SHADOW-FANG; MWNPC14; MWNPC17
-    let third = arm.ok ? await tpBody(worn) : null;
-    // Make a third-person refusal explicit: a successful first-person arm build does
-    // not mean the player body assembled. This is especially important for cloak
-    // fallbacks, where a failed body build makes the renderer fall back to its sprite.
-    if ((worn?.adds ?? []).some((row) => isCloakSlot(row.slot))) {
-      modDiagnostics.record({
-        level: third?.ok ? 'info' : 'error',
-        phase: 'animation',
-        action: 'third-person-body-build',
-        modId: 'simply-animated-cloaks',
-        resource: third?.skeletonPath ?? 'third-person-body',
-        message: third?.ok
-          ? 'Third-person body assembly succeeded with a cloak equipped.'
-          : 'Third-person body assembly failed with a cloak equipped; inspect the stage and error.',
-        details: {
-          ok: !!third?.ok,
-          stage: third?.stage ?? null,
-          error: third?.error ?? null,
-          pieces: third?.pieces ?? 0,
-          cloakModels: (worn.adds ?? []).filter((row) => isCloakSlot(row.slot)).map((row) => row.model),
-          notes: (third?.notes ?? []).slice(0, 12),
-        },
-      });
-    }
-    // AUDIT MW-FOLK1 (L2-F2): AN OUTFIT THAT BOUND NOTHING HIDES NOTHING AND DRESSES NOTHING. Its `hides` took the skin
-    // under it and its `covers` stood the modesty shirt down at the composition, before its mesh was read; one whose mesh
-    // was not in the archives (the port's own, its chunk not loaded), did not parse or bound no shape left the body with
-    // holes where it hid - and a woman's chest bare with Show Nudity off. Composed again without it, and built again:
-    // the skin it hid stands, the weld asks its shirt, and the card says why (wornVerdicts reads `outfit <id>:`).
-    let wornBuilt = worn;
-    const lost = third?.ok ? worn.adds.filter((a) => isOutfitSlot(a.slot) && !third.arm.pieces.some((p) => p.slot === a.slot)) : [];
-    if (lost.length) {
-      const without = composeWornModest({ pieces: (armor ?? []).filter((p) => !lost.some((a) => a.piece === p)), armors: armors ?? [], clothes: clothes ?? [], bodyPool: parts, female, colourOf, helmStyle, looks: getPref('mwArmorLooks'), cloakStyle: simplyAnimatedCloaksEnabled() ? 'simply-animated' : 'classic', cloakLooks: getPref('mwCloakLooks'), beast, beastWear, hasMesh: archiveHas(archives) }, bareChestShown());
-      without.notes.push(...lost.map((a) => `outfit ${a.recordId}: ${t('body.outfit.unbound', 'none of it bound - drawn without it')}`));   // the label outside the language, as the composer's notes
-      const again = await tpBody(without);
-      if (again.ok) { third = again; wornBuilt = without; }
-    }
-    // TWO-HANDS AUDIT 2: A PAIR'S LEFT BLADE IS BOUND IN THE BUILD the rig's own rebuilds ask for (setWorn's equip follow,
-    // the curse's face): the left hand's weapon the rig held (`offWeapon`, recorded by setOffWeapon), hung on each rig's
-    // Weapon Bone Left AS ASSEMBLED (the made one where the bytes have none) through the part loop's own door - the swap's
-    // way, the archives still open. Left to the next frame's swap, a rebuild cleared it and the pair stood one-bladed
-    // until the archives reopened (23 frames at a 600 ms reopen).
-    stage('third');   // LOAD-CLOCK: the third-person body's own assembly (buildTpBody, twice when an outfit was lost) - it rode `meshes`
-    const offBound = { first: null, third: null };
-    if (offWeapon && arm.ok) {
-      for (const [key, r] of /** @type {const} */ ([['first', { arm, textures, skeletonBytes }], ['third', third?.ok ? third : null]])) {
-        if (!r) continue;
-        const res = resolveOffWeaponParts({ weapon: offWeapon, allWeapons, find, skeletonBytes: r.skeletonBytes, has: archiveHas(archives), hasBone: (n) => r.arm.skeleton.byName.has(String(n).toLowerCase()) });
-        bindPartsInto(r.arm, res.parts);
-        const fresh = r.arm.pieces.filter((p) => p.slot === 'offweapon');
-        await preloadArmTextures(fresh, archives, texGen, urgent);
-        for (const [file, tex] of collectArmTextures(fresh, archives, texGen)) if (!r.textures.has(file)) r.textures.set(file, tex);
-        offBound[key] = res;
-      }
-      if (third?.ok && offBound.third) {
-        third.offWeapon = offBound.third.info;
-        third.notes = [...(third.notes || []), ...offBound.third.notes];
-        third.pieces = armPieceRows(third.arm.pieces).length;
-      }
-    }
+    const { third, wornCard } = arm.ok ? await prepareWorldBody() : { third: null, wornCard: [] };
+    if (!buildCurrent()) return { ok: false, stage: 'build', error: 'superseded third-person rig' };
+    stage('third');
+    const offBound = offWeapon && arm.ok ? await bindOffHand({ arm, textures, skeletonBytes }, measureWorldHands) : null;
     stage('meshes');
     // IG2: the mapped archives are NO LONGER truncated here - they are
     // dataSource's generation-keyed cache now (the same array every
@@ -4535,7 +4793,7 @@ export async function buildFpArm({
     }
     const sources = [];
     for (const sb of sourceBytes) {
-      const one = await cachedClipReport(gen, skeletonPath, sb.name, () => sb.bytes, arm.skeleton);
+      const one = await cachedClipReport(gen, skeletonPath, sb.name, sb.owner, () => sb.bytes, arm.skeleton);
       if (!one.ok) {
         return {
           ok: false, stage: 'clip', error: `${sb.name}: ${one.error}`,
@@ -4556,7 +4814,7 @@ export async function buildFpArm({
     if (!werewolf && /\.1st\.nif$/i.test(skeletonPath)) {
       const assets = await loadFirstPersonAnimationAssets({ skeletonPath });
       for (const asset of assets) {
-        const report = await cachedClipReport(gen, skeletonPath, asset.name, () => asset.bytes, arm.skeleton);
+        const report = await cachedClipReport(gen, skeletonPath, asset.name, asset.bytes, () => asset.bytes, arm.skeleton);
         logAnimationDiagnostic(`fp-v2|${skeletonPath}|${asset.name}`, {
           family: 'first-person', pack: asset.variant, rig: skeletonPath, file: asset.name,
           ok: !!report.ok, error: report.ok ? null : report.error,
@@ -4683,7 +4941,7 @@ export async function buildFpArm({
     // clip of every source - the build's one pure-posing span (MF1's `sweep`), and it frames only the first-person
     // lens. A peer's body, the family's, the card table's and every NPC's are drawn in third person alone, so their
     // builds (`reachSweep: false` - peerBuildOpts) take the idle's reach for both planes and skip the sweep.
-    const sweep = reachSweep ? clipSweepTimes(sources, idleCheck) : null;
+    const sweep = reachSweep && firstPersonLens ? clipSweepTimes(sources, idleCheck) : null;
     // LOAD-STALL 2: the sweep's union is the arm's - its skeleton, the idle source's tracks, the samples and the
     // first-person pieces - and nothing else, so a worn change that leaves the arm alone (a cuirass, the legs, a helm,
     // a cloak) answers it from REACH_CACHE; a new one is swept in slices, the thread handed back between
@@ -4696,18 +4954,21 @@ export async function buildFpArm({
     if (sweep && !union) {
       if (gen === null) union = await clipUnionBoundsSliced(arm, poseAt, sweep);
       else {
-        const shadow = sweepShadowOf(arm);
-        const shadowAt = (t) => poseAssembly(shadow, { tracks, sampleTrack, time: t, accumRoot });
-        sweepLater = async current => {
-          const samples = distinctReachTimes(tracks, sweep);
-          const u = await clipUnionBoundsSliced(shadow, shadowAt, samples, { current });
-          if (u) rememberReach(reachKey, u);
+        sweepLater = async (current = () => true) => {
+          const local = () => {
+            if (!current()) return null;
+            const shadow = sweepShadowOf(arm);
+            const shadowAt = t => poseAssembly(shadow, { tracks, sampleTrack, time: t, accumRoot });
+            return clipUnionBoundsSliced(shadow, shadowAt, distinctReachTimes(tracks, sweep), { current });
+          };
+          const u = await prepareReachBounds(arm, tracks, sweep, accumRoot, current, local);
+          if (!u || !current()) return null;
+          rememberReach(reachKey, u);
           return u;
         };
       }
     }
     const c = idleCheck;
-    const idleTimes = Array.from({ length: 25 }, (_, i) => c.startTime + ((c.stopTime - c.startTime) * i) / 24);
     poseAt(c.startTime);
 
     // RULE 54. No third fallback, and no invented camera: a rig with
@@ -4735,7 +4996,8 @@ export async function buildFpArm({
     // closest to the eye.
     const eye = firstPersonEye(arm.mats, cameraRef);
     // Population bodies use the world camera. Only a first-person lens consumes this 25-pose union.
-    const idleReach = armReach(eye, firstPersonLens ? clipUnionBounds(arm, poseAt, idleTimes) : arm.bounds);
+    const measureIdleReach = firstPersonLens ? createIdleReachMeasure(arm, tracks, sampleTrack, accumRoot) : null;
+    const idleReach = armReach(eye, measureIdleReach ? measureIdleReach(c.startTime, c.stopTime) : arm.bounds);
     const reach = union ? armReach(eye, union) : idleReach;   // MWNPC3: no sweep, the idle's (LOAD-STALL 2: or not yet)
     if (firstPersonLens) poseAt(c.startTime);
     if (weaponInfo) weaponInfo.side = weaponRestSide(arm, weaponInfo.bone);
@@ -4771,7 +5033,7 @@ export async function buildFpArm({
       // clothes. Every piece the equip table handed over, and what
       // became of it: the record it resolved to and the parts it
       // dressed, or the reason it kept its sprite.
-      worn: wornVerdicts(armor ?? [], wornBuilt),   // AUDIT MW-FOLK1: the composition the body was built from
+      worn: wornCard,   // AUDIT MW-FOLK1: the composition the body was built from
       face: faceMatch,
       catalog,
       // MW-D14: every source, in PUSH order, each with its own keys AND
@@ -4795,7 +5057,7 @@ export async function buildFpArm({
       reach,
       // LOAD-STALL 2: the sweep still owed this arm - the reach it lands on, or null (createFpArm's build runs it)
       sweepLater: sweepLater ? async current => { const u = await sweepLater(current); return u ? armReach(eye, u) : null; } : null,
-      idleReach,
+      idleReach, measureIdleReach,
       skeletonPath,
       settingsSkeleton,
       sneakDelta,
@@ -4824,15 +5086,16 @@ export async function buildFpArm({
       leftArm: blendMaskBones(arm.skeleton),
       skeletonBytes,
       esm: esmDiagnosis(esmNames, parts, race),
-      notes: [...missing, ...weaponNotes, ...(offBound.first?.notes ?? []), ...(arm.notes || [])],
-      offWeapon: offBound.first?.info ?? null,   // TWO-HANDS AUDIT 2: the left hand's, bound in the build (setOffWeapon's `offWeapon`)
+      notes: [...missing, ...weaponNotes, ...(offBound?.notes ?? []), ...(arm.notes || [])],
+      offWeapon: offBound?.info ?? null,   // TWO-HANDS AUDIT 2: the left hand's, bound in the build (setOffWeapon's `offWeapon`)
       binding: idlePick.source.binding,
-      pieces: armPieceRows(arm.pieces).length,
+      pieces: arm.pieces.length,
       // MW-D34: adjustScale's factors for the drawn body and the
       // camera's focal height.
       raceScale,
       // TWO-HANDS AUDIT 2: this rest pose's matrices (the idle's first frame), which the pair's guard is measured on - once
       // per bound blade, the first time a pair guards (the rig's guardDipNow), never per build: an NPC's never holds a pair
+      measureWorldHands, firstPersonLens,
       restMats: arm.mats,
       // MW-D24: the third-person body, or its named refusal.
       third,
@@ -4888,7 +5151,12 @@ export function collectArmTextures(pieces, archives, gen = null) {
       // .dds probe misses (resourcehelpers.cpp:112-114), and feeding
       // that to decodeDds turned a texture the archives DO carry into
       // the magenta warning.
-      const entry = { ok: true, path, image: tintBetterBodiesFemaleSkin(decodeTextureImage(path, cappedTexture(path, arc.get(path), gen).slice()), file) };
+      const raw = arc.get(path), bytes = cappedTexture(path, raw, gen);
+      const shared = uncutTextureSlot(arc, raw, bytes, gen, file, path);
+      const cached = shared?.image?.deref();
+      const image = cached ?? tintBetterBodiesFemaleSkin(decodeTextureImage(path, bytes.slice()), file);
+      if (shared && !cached) shared.image = new WeakRef(image);
+      const entry = { ok: true, path, image };
       out.set(file, entry);
       if (gen !== null) TEXTURE_CACHE.set(`${gen}:${file}`, entry);
     } catch (err) {
@@ -5136,12 +5404,12 @@ export function gpuSkinOn(renderer, search) {
  * NIF Z is the source body's vertical axis; transform the measured lowest body point into world space,
  * then correct only the model translation along world Y.
  */
-export function groundThirdPersonModel(model, bodyMinZ, feetY) {
+export function groundThirdPersonModel(model, bodyMinZ, feetY, inPlace = false) {
   if (!model || model.length < 16 || !Number.isFinite(bodyMinZ) || !Number.isFinite(feetY)) return model;
-  const lowest = transformPoint(model, 0, 0, bodyMinZ);
-  if (!lowest || !Number.isFinite(lowest[1])) return model;
-  const grounded = model.slice();
-  grounded[13] += feetY - lowest[1];
+  const supportY = model[9] * bodyMinZ + model[13];
+  if (!Number.isFinite(supportY)) return model;
+  const grounded = inPlace ? model : model.slice();
+  grounded[13] += feetY - supportY;
   return grounded;
 }
 
@@ -5175,6 +5443,7 @@ export function corpseMeshMinZ(ranges, skin) {
 
 export function createFpArm({ playerAppearance = false } = {}) {
   let renderer = null;
+  let groundLootOwner = null;
   let camera = null;
   let built = null;
   const listeners = new Set();   // MW-D36
@@ -5593,6 +5862,9 @@ export function createFpArm({ playerAppearance = false } = {}) {
 
   function releaseGpu(m) {
     releaseCastFx((c) => c.mesh === m);   // MW-SPELLFX1: the glow on this mesh lets go of its own textures first
+    releaseMeshResources(renderer, m);
+  }
+  function releaseMeshResources(renderer, m) {
     if (m && renderer && renderer.gl) {
       const gl = renderer.gl;
       gl.deleteVertexArray(m.vao);
@@ -5682,7 +5954,7 @@ export function createFpArm({ playerAppearance = false } = {}) {
    *  clamp (3, WRAP_S_WRAP_T, when there is no material), and the
    *  NiAlphaProperty threshold (0-255 in the file). One home for the
    *  icon, the body and the arm (AUDIT 68 S08-fparm-texture-hang-triplicate). */
-  function hangRangeTextures(ranges, textures, { skin = null, hairColor = null, hairTints = null } = {}, cosmeticDyes = null) {
+  function hangRangeTextures(renderer, ranges, textures, { skin = null, hairColor = null, hairTints = null } = {}, cosmeticDyes = null) {
     for (const r of ranges) {
       if (!r.textureFile) continue;
       const entry = textures.get(r.textureFile);
@@ -5717,7 +5989,7 @@ export function createFpArm({ playerAppearance = false } = {}) {
     const packed = packFpArm(pieces);
     const mesh = renderer.createCharacterMesh(packed.packed, { uv: true });
     mesh.ranges = packed.ranges;
-    hangRangeTextures(mesh.ranges, collectArmTextures(pieces, archives, gen));
+    hangRangeTextures(renderer, mesh.ranges, collectArmTextures(pieces, archives, gen));
     const bounds = { minX, minY, minZ, maxX, maxY, maxZ };
     const f = face ? mountFrame(bounds, size) : null;
     const { view, proj } = f ?? iconFrame(bounds);
@@ -5834,12 +6106,12 @@ export function createFpArm({ playerAppearance = false } = {}) {
   async function healTextures(token, tries = 0) {
     const gen = token?.catalog?.gen ?? null;
     if (gen === null || tries >= TEXTURE_HEAL_TRIES) return 0;
-    const views = () => [token, thirdBuilt && thirdBuilt.ok ? thirdBuilt : null].filter((v) => v && v.textures && v.arm);
+    const views = () => token.worldModelOnly ? [token] : [token, thirdBuilt && thirdBuilt.ok ? thirdBuilt : null].filter((v) => v && v.textures && v.arm);
     const missingOf = (v) => new Set([...v.textures].filter(([file, e]) => e && !e.ok && !TEXTURE_CACHE.has(`${texGenOf(token, gen)}:${file}`)).map(([file]) => file));
     if (!views().some((v) => missingOf(v).size)) return 0;
     await new Promise((r) => setTimeout(r, TEXTURE_HEAL_MS * (tries + 1)));
     if (built !== token) return 0;
-    const d = buildDeps || await import('../scenes/dataSource.js');
+    const d = buildDeps || await loadRigDataSource();
     const archives = await d.loadMorrowindArchives();
     let healed = 0;
     for (const v of views()) {
@@ -5909,77 +6181,223 @@ export function createFpArm({ playerAppearance = false } = {}) {
    * layout refused - a vertex past the shader's influences - answers false for that list, its sentence on the notes,
    * and the CPU skin draws it as it always did. The door shut mid-session lets a skinned mesh go.
    */
-  function thirdSkinReady(t, bodyProportions = null) {
-    // Local vertex morphs modify the CPU-skinned output positions. The GPU path
-    // uploads the bind-pose stream only once and updates bone palettes, so it
-    // cannot display those edits. When any player morph is active, deliberately
-    // drop the GPU layout and use the CPU path for both posing and mesh upload.
-    // Accept the editor's draft values here: they are not persisted until Done.
+  function thirdSkinReady(t, bodyProportions = null, portrait = false) {
     const morphs = playerAppearance && appearanceEditorEnabled() && modGroupEnabled('bodies')
       ? (bodyProportions && typeof bodyProportions === 'object' ? bodyProportions : getBodyMorphs())
       : lastBuildOpts?.remoteBodyMorphs ?? null;
-    const morphActive = morphs && Object.values(morphs).some((value) => Math.abs(Number(value) || 0) > 1e-6);
-    if (morphActive) {
-      if (thirdMesh && thirdMesh.skin) releaseThirdMesh();
-      thirdSkin = null;
-      thirdSkinRefused = null;
-      return false;
-    }
-    // Vanilla Animated's live cloth/contact path mutates the cloak's source
-    // vertices every frame. Keep that player rig on the same CPU-skinned path
-    // used by non-default body morphs; the GPU stream is otherwise a second
-    // mutable representation of the cloak and can desynchronise from its pose.
-    const liveVanillaCloth = playerAppearance && vanillaAnimatedCloaksEnabled()
+    const morphActive = !!morphs && Object.values(morphs).some((value) => Math.abs(Number(value) || 0) > 1e-6);
+    const classicCloth = playerAppearance && vanillaAnimatedCloaksEnabled()
       && t.arm.pieces.some((piece) => piece.clothPhysicsFallbackMesh && piece.clothPhysics);
-    if (liveVanillaCloth) {
+    t.arm.classicClothGpu = false;
+    const inspecting = globalThis.__mwPoseAssemblyProbe || globalThis.__mwPoseAssemblyEdit;
+    if ((morphActive && (portrait || inspecting)) || (classicCloth && (t.arm.wolfPeltMotion || inspecting))) {
       if (thirdMesh && thirdMesh.skin) releaseThirdMesh();
       thirdSkin = null;
       thirdSkinRefused = null;
       return false;
     }
     if (!gpuSkinOn(renderer)) { if (thirdMesh && thirdMesh.skin) releaseThirdMesh(); return false; }
-    if (thirdSkin && skinSamePieces(thirdSkin, t.arm.pieces)) return true;
-    if (thirdSkinRefused === t.arm.pieces) return false;
-    const layout = skinLayout(t.arm.pieces, t.arm.wolfPeltMotion?.moving);
+    if (thirdSkin && !!thirdSkin.morph === morphActive && (!morphActive || thirdSkin.morph.legWear === t.arm.legWear) && skinSamePieces(thirdSkin, t.arm.pieces)) {
+      t.arm.classicClothGpu = classicCloth && !morphActive;
+      return !morphActive;
+    }
+    if (thirdSkinRefused?.pieces === t.arm.pieces && thirdSkinRefused.morphActive === morphActive) return false;
+    const layout = morphActive ? morphSkinLayout(t.arm) : skinLayout(t.arm.pieces, t.arm.wolfPeltMotion?.moving);
     if (!layout.ok) {
-      thirdSkinRefused = t.arm.pieces;
+      if (thirdMesh?.skin) releaseThirdMesh();
+      thirdSkin = null;
+      thirdSkinRefused = { pieces: t.arm.pieces, morphActive };
       const say = `third body: skinned on the CPU - ${layout.reason}`;
       if (!notes.includes(say)) notes.push(say);
       return false;
     }
     if (thirdMesh) releaseThirdMesh();   // a CPU mesh, or a GPU one laid out of other pieces
+    thirdSkinRefused = null;
     thirdSkin = layout;
-    return true;
+    t.arm.classicClothGpu = classicCloth && !morphActive;
+    return !morphActive;
+  }
+
+  function stepWornCloth(t, dt, cam) {
+    // A second view or a paused rig can sample a pose without advancing its cloth.
+    const pieces = t.arm.pieces;
+    let firstCloth = dt > 0 ? 0 : pieces.length;
+    while (firstCloth < pieces.length && !pieces[firstCloth].clothPhysics) firstCloth++;
+    if (firstCloth === pieces.length && !t.arm.wolfPeltMotion) return;
+    // Apply cloth after the pose has updated the rig, and before the mesh
+    // upload. Running it before poseAssembly lets the pose overwrite the
+    // simulated vertex positions in the same frame.
+    const cloakGroup = String(movementState?.group ?? '').toLowerCase();
+    const cloakStride = motion.stride();
+    // Body-Motion can own the legs while movementState is an idle/weapon clip.
+    // Use its live gait weight and phase first; the clip is only a fallback.
+    const cloakRun = /run/.test(cloakGroup) || cloakStride.run > 0.5;
+    const clipMove = /walk|sneak/.test(cloakGroup) ? 0.65 : 0;
+    const cloakMotion = cloakRun
+      ? Math.max(0.9, cloakStride.move)
+      : Math.max(clipMove, cloakStride.move);
+    const cloakAttackGroup = String(actionState?.group ?? '').toLowerCase();
+    const cloakAttack = actionState && weaponInHand() ? 1 : 0;
+    const cloakAttackProgress = actionState ? clipCompletion(actionState) : 0;
+    // The shield-covered cloth is frozen only while the shield is stowed.
+    // Release its per-vertex pins before this frame's solve when combat
+    // returns the shield to the arm, so the original cloth dynamics resume immediately.
+    const shieldCombatReadyNow = weaponInHand() && !sheathed && !spellStance() && !climbHands;
+    for (const piece of t.arm.pieces) {
+      if (shieldCombatReadyNow && piece.clothPhysics && isCloakSlot(piece.slot)) releaseCloakShieldContact(piece);
+      if (!piece.clothPhysics) continue;
+      const stepped = stepCloakPhysics(piece, dt, {
+        gait: cloakMotion,
+        // Lock the alternating cloth wave to the same phase that drives the legs.
+        gaitPhase: Number.isFinite(cloakStride.phase)
+          ? cloakStride.phase
+          : movementState ? ((clipCompletion(movementState) % 1) + 1) % 1 : 0,
+        turn: cloakStride.hipYaw,
+        attack: cloakAttack,
+        attackProgress: cloakAttackProgress,
+        attackGroup: cloakAttackGroup,
+        colliders: cloakColliders(t.arm, piece),   // CLOAK-CONTACT
+      });
+      if (stepped) {
+        // Keep the first sample and then one sample every 60 successful frames. A
+        // one-shot first-frame measurement cannot show whether Verlet motion grows,
+        // settles, or is continually reset by the pose/upload path.
+        piece.clothPhysicsStepCount = (piece.clothPhysicsStepCount ?? 0) + 1;
+        const sampleStep = piece.clothPhysicsStepCount;
+        if (sampleStep === 1 || sampleStep % 60 === 0) {
+          const cloth = piece.clothPhysics;
+          let maxOffset = 0;
+          let totalOffset = 0;
+          let movedVertices = 0;
+          let saturatedVertices = 0;
+          const offsetLimit = cloth.maxOffset ?? 1.6;
+          for (let i = 0; i < cloth.pos.length; i += 3) {
+            const dx = cloth.pos[i] - cloth.base[i];
+            const dy = cloth.pos[i + 1] - cloth.base[i + 1];
+            const dz = cloth.pos[i + 2] - cloth.base[i + 2];
+            const offset = Math.hypot(dx, dy, dz);
+            maxOffset = Math.max(maxOffset, offset);
+            totalOffset += offset;
+            if (offset > 0.02) movedVertices++;
+            if (offset >= offsetLimit * 0.995) saturatedVertices++;
+          }
+          modDiagnostics.record({
+            level: 'info',
+            phase: 'animation',
+            action: 'cloak-physics-stepped',
+            modId: 'simply-animated-cloaks',
+            resource: piece.clothPhysicsResource ?? `meshes/${piece.slot}`,
+            message: 'Dynamic cloak physics advanced during the third-person frame.',
+            details: {
+              slot: piece.slot,
+              fallbackMesh: piece.clothPhysicsFallbackMesh ?? null,
+              dt, motion: cloakMotion, gaitPhase: cloakStride.phase, runWeight: cloakStride.run,
+              turn: cloakStride.hipYaw, attack: cloakAttack, attackProgress: cloakAttackProgress,
+              step: sampleStep, vertices: cloth.pos.length / 3,
+              pinnedVertices: cloth.pinned.reduce((sum, pinned) => sum + pinned, 0),
+              maxOffset, meanOffset: totalOffset / (cloth.pos.length / 3),
+              movedVertices, saturatedVertices, offsetLimit, sourceGen: piece.sourceGen | 0,
+            },
+          });
+        }
+      }
+    }
+    // Resolve the animated cloak against rigid gear worn over the back. Include
+    // every holster/scabbard/quiver whose attachment bone descends from Spine1,
+    // plus the back-mounted shield. Their bones remain authoritative; only the
+    // cloth vertices beneath their live posed surfaces are held clear.
+    if (t.arm.pose && t.arm.mats) {
+      const shieldBack = modGroupEnabled('bodies') && !shieldCombatReadyNow
+        ? t.arm.pieces.find((piece) => /^shield-back\b/i.test(piece.slot ?? ''))
+        : null;
+      // Hip-mounted one-handed scabbards are not back gear. Their narrow,
+      // animated footprint can overlap the cloak in projection and make the
+      // cloth contact solver repeatedly grab/release the same vertices.
+      // Keep them on their authored sheathing bone; only solve cloth contact
+      // against genuinely back-mounted holsters, scabbards and quivers.
+      const HIP_SHEATH_BONES = new Set([
+        'bip01 shortbladeonehand', 'bip01 longbladeonehand',
+        'bip01 bluntonehand',
+      ]);
+      const backSheaths = t.arm.pieces.filter((piece) => {
+        if (piece.kind !== 'rigid' || !HOLSTER_SLOTS.includes(piece.slot) || piece.attachRef == null) return false;
+        const attachName = String(t.arm.skeleton.nodes.get(piece.attachRef)?.name ?? '').toLowerCase();
+        if (HIP_SHEATH_BONES.has(attachName)) return false;
+        for (let at = t.arm.skeleton.nodes.get(piece.attachRef)?.parent; at != null && at >= 0; at = t.arm.skeleton.nodes.get(at)?.parent) {
+          if (String(t.arm.skeleton.nodes.get(at)?.name ?? '').toLowerCase() === 'bip01 spine1') return true;
+        }
+        return false;
+      });
+      const rigidGear = [...(shieldBack ? [shieldBack] : []), ...backSheaths];
+      const clothPieces = t.arm.pieces.filter((piece) => piece.clothPhysics && isCloakSlot(piece.slot));
+      if (rigidGear.length && clothPieces.length && cloakGearDue(t.arm, dt)) {
+        const requests = [
+          ...rigidGear.map((piece) => ({ piece })),
+          // SHIELD-SINK: each cloth as it stands and as fitted - the press is taken from the fit, not from the last press
+          ...clothPieces.flatMap((piece) => [piece.clothPhysics.pos, piece.clothPhysics.base].map((positions) => ({ piece, batch: { ...piece.batch, positions } }))),
+        ];
+        const posed = posePiecePositions(t.arm, t.arm.pose, requests);
+        const surfaces = rigidGear.map((piece, i) => ({ positions: posed[i], indices: piece.indices }));
+        for (let i = 0; i < clothPieces.length; i++) {
+          resolveCloakShieldContact(clothPieces[i], posed[rigidGear.length + 2 * i], surfaces, null, posed[rigidGear.length + 2 * i + 1]);
+        }
+      }
+      for (const piece of clothPieces) poseSolvedCloth(t.arm, piece);
+    }
+    if (t.arm.wolfPeltMotion) {
+      const backGear = (piece) => {
+        if (/^shield-back\b/i.test(piece.slot ?? '')) return modGroupEnabled('bodies') && !shieldCombatReadyNow;
+        if (piece.kind !== 'rigid' || !HOLSTER_SLOTS.includes(piece.slot)
+            || holsterHidden(piece.slot, weaponShown, { arrowShown, tag: piece.tag })) return false;
+        const bone = t.arm.skeleton.nodes.get(piece.attachRef);
+        if (/^bip01 (shortblade|longblade|blunt)onehand$/i.test(bone?.name ?? '')) return false;
+        for (let ref = bone?.parent; ref != null && ref >= 0; ref = t.arm.skeleton.nodes.get(ref)?.parent) {
+          if (/^bip01 spine1$/i.test(t.arm.skeleton.nodes.get(ref)?.name ?? '')) return true;
+        }
+        return false;
+      };
+      stepWolfPeltMotion(t.arm.wolfPeltMotion, t.arm, dt > 0 && Number.isFinite(dt) ? dt : 1 / 60, {
+        gait: cloakMotion,
+        gaitPhase: Number.isFinite(cloakStride.phase) ? cloakStride.phase : movementState ? clipCompletion(movementState) % 1 : 0,
+        yaw: cam?.yaw, attack: cloakAttack, attackProgress: cloakAttackProgress, attackGroup: cloakAttackGroup,
+      }, t.arm.wolfPeltUnderSlots, backGear);
+    }
   }
 
   function uploadThirdMesh(t) {
     // MWNPC1: THE GPU SKIN'S UPLOAD - the static stream once, the palette every pose, the ranges' boxes off it
     if (thirdSkin && gpuSkinOn(renderer) && skinSamePieces(thirdSkin, t.arm.pieces)) {
       if (!thirdMesh) {
-        const packed = packSkinStream(thirdSkin, pieceLanes);
-        thirdMesh = renderer.createSkinnedCharacterMesh(packed.stream, { floats: packed.floats, pairs: thirdSkin.pairs, width: thirdSkin.width, height: thirdSkin.height, mutablePositions: thirdSkin.mutablePositions });
+        const packed = packSkinStream(thirdSkin, pieceLanes, { indexed: renderer.indexedCharacterMeshes === true });
+        thirdMesh = renderer.createSkinnedCharacterMesh(packed.stream, { floats: packed.floats, pairs: thirdSkin.pairs, width: thirdSkin.width, height: thirdSkin.height, mutablePositions: thirdSkin.mutablePositions, indices: packed.indices });
         thirdMesh.ranges = packed.ranges;
-        hangRangeTextures(thirdMesh.ranges, t.textures, { skin: bodySkin(), hairColor: t.hairColor, hairTints: t.hairTints }, t.cosmeticDyes);
+        hangRangeTextures(renderer, thirdMesh.ranges, t.textures, { skin: bodySkin(), hairColor: t.hairColor, hairTints: t.hairTints }, t.cosmeticDyes);   // SHADOW-FANG
       } else {
         // MW-BOW1 x MWNPC1: a part the weapon clock re-posed (the bow drawing, the arrow on its ArrowBone) - its corners alone
         for (const m of restreamMovedRows(thirdSkin, pieceLanes)) renderer.updateSkinStream(thirdMesh, m.offset, m.data, m.positionsOnly);
       }
-      writeSkinPalette(thirdSkin, t.arm);
+      const exactClothBounds = t.arm.classicClothGpu && t.arm.cpuSkinned === false;
+      if (exactClothBounds) foldClothPoseBounds(t.arm);
+      writeSkinPalette(thirdSkin, t.arm, thirdSkin.palette, exactClothBounds);
       renderer.updateSkinPalette(thirdMesh, thirdSkin.palette);
       // This box encloses all pieces in the uploaded pose, including carried
       // equipment. A shadow replay may see a later upload than the colour draw.
-      thirdMesh.posedShadowBox = t.arm.cpuSkinned === false ? t.arm.bounds : null;
+      thirdMesh.posedShadowBox = thirdSkin.morph || t.arm.cpuSkinned === false ? t.arm.bounds : null;
       foldRangeBoxes(thirdMesh.ranges);   // PR-BOW1: off the palette's boxes (rule 42), or the CPU fold when it ran
       return thirdMesh;
     }
     if (thirdMesh && thirdMesh.skin) releaseThirdMesh();   // MWNPC1: back to the CPU skin - its mesh is the packed one
-    thirdPacked = packFpArm(t.arm.pieces, thirdPacked);
+    const poseOnly = !!renderer.createPosedCharacterMesh;
+    thirdPacked = packFpArm(t.arm.pieces, thirdPacked, poseOnly);
+    if (thirdMesh && thirdMesh.ranges !== thirdPacked.ranges) releaseThirdMesh();
     if (!thirdMesh) {
-      thirdMesh = renderer.createCharacterMesh(thirdPacked.packed, { uv: true, bounds: false });   // MW-CROWD: drawn only through the sprite target (drawBodyPicture), which casts nothing - no sphere to walk at every pose
+      thirdMesh = poseOnly ? renderer.createPosedCharacterMesh(thirdPacked, false)
+        : renderer.createCharacterMesh(thirdPacked.packed, { uv: true, bounds: false });   // MW-CROWD: drawn only through the sprite target (drawBodyPicture), which casts nothing - no sphere to walk at every pose
       thirdMesh.ranges = thirdPacked.ranges;
-      hangRangeTextures(thirdMesh.ranges, t.textures, { skin: bodySkin(), hairColor: t.hairColor, hairTints: t.hairTints }, t.cosmeticDyes);
+      hangRangeTextures(renderer, thirdMesh.ranges, t.textures, { skin: bodySkin(), hairColor: t.hairColor, hairTints: t.hairTints }, t.cosmeticDyes);   // SHADOW-FANG
     } else {
-      renderer.updateCharacterMesh(thirdMesh, thirdPacked.packed);
+      if (poseOnly) renderer.updatePosedCharacterMesh(thirdMesh, thirdPacked);
+      else renderer.updateCharacterMesh(thirdMesh, thirdPacked.packed);
     }
     foldRangeBoxes(thirdMesh.ranges);   // PR-BOW1: the per-range boxes drawThird folds over what it draws
     return thirdMesh;
@@ -7195,7 +7613,12 @@ export function createFpArm({ playerAppearance = false } = {}) {
   }
 
   const api = {
-    attach(r, cam) { renderer = r || null; camera = cam || null; },
+    attach(r, cam) {
+      const next = r || null;
+      if (renderer !== next) groundLootOwner = next ? { renderer: next } : null;
+      renderer = next;
+      camera = cam || null;
+    },
     /**
      * Build an editor-owned copy of this actor's current body/head/hair identity.
      * It shares only the renderer and source asset/dependency references; the
@@ -7223,7 +7646,7 @@ export function createFpArm({ playerAppearance = false } = {}) {
       });
     },
     async getAppearanceChoices({ race = null, female = false, faceIndex = 0 } = {}) {
-      const d = await import('../scenes/dataSource.js');
+      const d = await loadRigDataSource();
       const cat = await headCatalogOf(d);
       if (!cat) return { ok: false, error: 'Morrowind data is not loaded.' };
       const raceKey = String(race || lastBuildOpts?.race || 'nord');
@@ -7350,7 +7773,7 @@ export function createFpArm({ playerAppearance = false } = {}) {
       const gen = buildGen;
       const resourceProfile = modResourceSignature();
       try {
-        const res = await buildFpArm(opts);
+        const res = await buildFpArm(opts, () => gen === buildGen && resourceProfile === modResourceSignature());
         if (resourceProfile !== modResourceSignature()) {
           pendingBuild = pendingBuild || opts;
           return { ok: false, stage: 'build', error: 'resource profile changed while building', queued: true };
@@ -7367,9 +7790,9 @@ export function createFpArm({ playerAppearance = false } = {}) {
         // MW-D24: the body rides the same build. A refused body is a
         // named note, and the machine stands back up in first person -
         // the one view that cannot be missing.
-        thirdBuilt = res && res.ok ? (res.third || null) : null;
+        thirdBuilt = res && res.ok ? res.third || null : null;
         thirdGroundMinZ = null; // a rebuilt body/equipment set needs a fresh standing support height
-        viewMode = res && res.ok && res.creature && thirdBuilt ? 'third' : 'first';   // MWNPC9: a creature is its body, from the first frame
+        viewMode = res && res.ok && (res.creature || res.worldModelOnly || res.measureWorldHands) && thirdBuilt ? 'third' : 'first';   // World-only rigs start in their sole drawable view.
         wornKey = fpWeaponKey(opts && opts.weapon, !!(opts && opts.hasAmmo));
         // TWO-HANDS: a new rig measures its clips afresh, and holds the left hand's weapon the build bound (AUDIT 2: the one
         // the rig's own rebuild carried over - `offWeapon`), or binds it at the next frame's door
@@ -7714,7 +8137,7 @@ export function createFpArm({ playerAppearance = false } = {}) {
       const span = (name) => { const n = mwNow(); clock.spans[name] += n - clock.at; clock.at = n; };
       return (async () => {
         try {
-          const d = buildDeps || await import('../scenes/dataSource.js');
+          const d = buildDeps || await loadRigDataSource();
           const archives = await d.loadMorrowindArchives();
           span('archives');
           // Unloaded or rebuilt while the archives opened: this swap's
@@ -7727,10 +8150,6 @@ export function createFpArm({ playerAppearance = false } = {}) {
           // third-person one's. The two resolves pick the SAME records
           // off the same allWeapons, so one load serves both.
           await loadFromArchives(archives, weaponPartPaths({ weapon: item, hasAmmo, allWeapons: token.allWeapons, has: archiveHas(archives) }), playerAppearance);   // MW-D50
-          const resolved = resolveWeaponParts({
-            weapon: item, hasAmmo, allWeapons: token.allWeapons, find,
-            skeletonBytes: token.skeletonBytes, has: archiveHas(archives), firstPerson: true,   // MW-D50
-          });
           // MW-D24: the SAME swap on the third-person body - same door
           // (resolveWeaponParts), this rig's own skeleton bytes, so the
           // bow lands on ITS "Weapon Bone Left" and the arrow test runs
@@ -7762,39 +8181,46 @@ export function createFpArm({ playerAppearance = false } = {}) {
               : { parts: [], info: null, notes: [] };
           }
           const gen = token.catalog?.gen ?? null;   // AUDIT 68 S08-fparm-gen-cache-leak: the swap rides the build's decode memo
-          const arm = token.arm;
-          arm.pieces = arm.pieces.filter((p) => p.slot !== 'weapon' && p.slot !== 'arrow');
-          bindPartsInto(arm, resolved.parts);
-          span('meshes');
-          // Textures the NEW pieces name, resolved while the archives
-          // are open; what the arm already decoded stays.
-          const fresh = arm.pieces.filter((p) => p.slot === 'weapon' || p.slot === 'arrow');
-          // MW-LOAD: covers collectArmTextures' reads for the new pieces.
-          await preloadArmTextures(fresh, archives, texGenOf(token, gen), playerAppearance);   // LOAD-STALL 3: the player's swap goes first
-          for (const [file, tex] of collectArmTextures(fresh, archives, texGenOf(token, gen))) {
-            if (!token.textures.has(file)) token.textures.set(file, tex);
-          }
-          span('textures');
           const oldType = token.mwType;
-          token.mwType = resolved.mwType;
-          token.weapon = resolved.weaponInfo;
-          token.arrow = resolved.arrowInfo;
-          token.notes = [
-            ...(token.notes || []).filter((n) => !/^(weapon|arrow)[ :@]/.test(n)),
-            ...resolved.notes,
-          ];
-          token.pieces = armPieceRows(arm.pieces).length;
-          // Reach follows the new silhouette - the build's own 25-pose
-          // sweep, same arithmetic.
-          const poseAt = (t) => poseAssembly(arm, {
-            tracks: token.tracks, sampleTrack, time: t, accumRoot: token.accumRoot,
-          });
-          const c = token.clip;
-          const times = Array.from({ length: 25 }, (_, i) => c.startTime + ((c.stopTime - c.startTime) * i) / 24);
-          token.reach = armReach(firstPersonEye(arm.mats, token.cameraRef), clipUnionBounds(arm, poseAt, times));   // PX27: `times` here is the swap's own sweep
-          poseAt(c.startTime);
-          if (token.weapon) token.weapon.side = weaponRestSide(arm, token.weapon.bone);
-          if (token.arrow) token.arrow.side = weaponRestSide(arm, token.arrow.bone);
+          if (!token.worldModelOnly) {
+            const resolved = resolveWeaponParts({
+              weapon: item, hasAmmo, allWeapons: token.allWeapons, find,
+              skeletonBytes: token.skeletonBytes, has: archiveHas(archives), firstPerson: true,   // MW-D50
+            });
+            const arm = token.arm;
+            arm.pieces = arm.pieces.filter((p) => p.slot !== 'weapon' && p.slot !== 'arrow');
+            bindPartsInto(arm, resolved.parts);
+            span('meshes');
+            // Textures the NEW pieces name, resolved while the archives
+            // are open; what the arm already decoded stays.
+            const fresh = token.measureWorldHands ? [] : arm.pieces.filter((p) => p.slot === 'weapon' || p.slot === 'arrow');
+            // MW-LOAD: covers collectArmTextures' reads for the new pieces.
+            await preloadArmTextures(fresh, archives, texGenOf(token, gen), playerAppearance);   // LOAD-STALL 3: the player's swap goes first
+            for (const [file, tex] of collectArmTextures(fresh, archives, texGenOf(token, gen))) {
+              if (!token.textures.has(file)) token.textures.set(file, tex);
+            }
+            span('textures');
+            token.mwType = resolved.mwType;
+            token.weapon = resolved.weaponInfo;
+            token.arrow = resolved.arrowInfo;
+            token.notes = [
+              ...(token.notes || []).filter((n) => !/^(weapon|arrow)[ :@]/.test(n)),
+              ...resolved.notes,
+            ];
+            token.pieces = arm.pieces.length;
+            // Reach follows the new silhouette - the build's own 25-pose
+            // sweep, same arithmetic.
+            const poseAt = (t) => poseAssembly(arm, {
+              tracks: token.tracks, sampleTrack, time: t, accumRoot: token.accumRoot,
+            });
+            const c = token.clip;
+            if (token.firstPersonLens !== false && token.measureIdleReach) {
+              token.reach = armReach(firstPersonEye(arm.mats, token.cameraRef), token.measureIdleReach(c.startTime, c.stopTime));
+            }
+            poseAt(c.startTime);
+            if (token.weapon) token.weapon.side = weaponRestSide(arm, token.weapon.bone);
+            if (token.arrow) token.arrow.side = weaponRestSide(arm, token.arrow.bone);
+          }
           if (t) {
             const swapped = new Set(['weapon', 'arrow', ...HOLSTER_SLOTS]);
             t.arm.pieces = t.arm.pieces.filter((p) => !swapped.has(p.slot));
@@ -7811,7 +8237,7 @@ export function createFpArm({ playerAppearance = false } = {}) {
             t.mwType = tResolved.mwType;
             t.weapon = tResolved.weaponInfo;
             t.arrow = tResolved.arrowInfo;
-            t.pieces = armPieceRows(t.arm.pieces).length;
+            t.pieces = t.arm.pieces.length;
             releaseThirdMesh();
             thirdPacked = null;
           }
@@ -7839,7 +8265,7 @@ export function createFpArm({ playerAppearance = false } = {}) {
           // and the stance re-resolve (:1443, :1495-1496), and a
           // mid-attack swap is forced to WeaponEquipped with the weapon
           // SHOWN first (:1370-1377). The mesh swaps in the hand.
-          const stillWeapon = wasDrawn && isRealWeapon(oldType) && isRealWeapon(resolved.mwType);
+          const stillWeapon = wasDrawn && isRealWeapon(oldType) && isRealWeapon(token.mwType);
           if (stillWeapon) {
             weaponShown = true;    // :1377 showWeapons(true)
             arrowShown = false;    // a fresh round attaches at its own shoot keys (MW-D16)
@@ -8187,7 +8613,7 @@ export function createFpArm({ playerAppearance = false } = {}) {
       token.offFailed = null;   // TWO-HANDS AUDIT: setWeapon's law whole - another weapon asks, and the one that failed may ask again after it
       return (async () => {
         try {
-          const d = buildDeps || await import('../scenes/dataSource.js');
+          const d = buildDeps || await loadRigDataSource();
           const archives = await d.loadMorrowindArchives();
           if (built !== token) return false;
           const find = (p) => findLoaded(archives, p);
@@ -8196,24 +8622,24 @@ export function createFpArm({ playerAppearance = false } = {}) {
           // made where the bytes have none (assembleFirstPersonArm's `offWeaponBone`)
           const boneOf = (r) => (n) => r.arm.skeleton.byName.has(String(n).toLowerCase());
           const res = resolveOffWeaponParts({ weapon: item, allWeapons: token.allWeapons, find, skeletonBytes: token.skeletonBytes, has: archiveHas(archives), hasBone: boneOf(token) });
-          const t = thirdBuilt && thirdBuilt.ok ? thirdBuilt : null;
+          const t = thirdBuilt && thirdBuilt !== token && thirdBuilt.ok ? thirdBuilt : null;
           const tRes = t ? resolveOffWeaponParts({ weapon: item, allWeapons: token.allWeapons, find, skeletonBytes: t.skeletonBytes, has: archiveHas(archives), hasBone: boneOf(t) }) : null;
           const gen = token.catalog?.gen ?? null;
           for (const [r, parts] of t ? [[token, res.parts], [t, tRes.parts]] : [[token, res.parts]]) {
             r.arm.pieces = r.arm.pieces.filter((p) => p.slot !== 'offweapon');
             bindPartsInto(r.arm, parts);
-            const fresh = r.arm.pieces.filter((p) => p.slot === 'offweapon');
+            const fresh = r.measureWorldHands ? [] : r.arm.pieces.filter((p) => p.slot === 'offweapon');
             await preloadArmTextures(fresh, archives, texGenOf(token, gen), playerAppearance);   // LOAD-STALL 3: the player's swap goes first
             for (const [file, tex] of collectArmTextures(fresh, archives, texGenOf(token, gen))) if (!r.textures.has(file)) r.textures.set(file, tex);
-            r.pieces = armPieceRows(r.arm.pieces).length;
+            r.pieces = r.arm.pieces.length;
           }
           token.offWeapon = res.info;
           token.notes = [...(token.notes || []).filter((n) => !/^offweapon[ :@]/.test(n)), ...res.notes];
           if (t) {
             t.offWeapon = tRes.info;
             t.notes = [...(t.notes || []).filter((n) => !/^offweapon[ :@]/.test(n)), ...tRes.notes];   // TWO-HANDS AUDIT: the body's card says why too
-            releaseThirdMesh(); thirdPacked = null;
           }
+          if (t || token.worldModelOnly) { releaseThirdMesh(); thirdPacked = null; }
           releaseMesh();
           packed = null;
           offKey = key;
@@ -8266,7 +8692,8 @@ export function createFpArm({ playerAppearance = false } = {}) {
       // not attached, no Shield Bone) is remembered on it - or every
       // light-up reopened the archives and repacked both meshes for the
       // same refusal.
-      if (!want || built.torch || built.torchTried || !pickTorchRecord(built.allLights)) {
+      const lightModel = built.measureWorldHands ? thirdBuilt : built;
+      if (!want || lightModel?.torch || lightModel?.torchTried || !pickTorchRecord(built.allLights)) {
         // Doused, the mesh already hanging there, or no LIGH record to
         // hang (the build's own note says so): the state and the hide
         // flag do the rest on the next frame - no archive reopens.
@@ -8278,7 +8705,7 @@ export function createFpArm({ playerAppearance = false } = {}) {
       const token = built;
       return (async () => {
         try {
-          const d = buildDeps || await import('../scenes/dataSource.js');
+          const d = buildDeps || await loadRigDataSource();
           const archives = await d.loadMorrowindArchives();
           if (built !== token) return false;
           const find = (p) => findLoaded(archives, p);
@@ -8287,7 +8714,7 @@ export function createFpArm({ playerAppearance = false } = {}) {
           // AUDIT 68 X7-fparm-swap-rejection-unhandled: both rigs resolve
           // (the reads that can throw) before either changes.
           const tRig = thirdBuilt && thirdBuilt.ok ? thirdBuilt : null;
-          const fpResolved = resolveFor(token);
+          const fpResolved = (token.worldModelOnly || token.measureWorldHands) ? null : resolveFor(token);
           const tpResolved = tRig ? resolveFor(tRig) : null;
           const gen = token.catalog?.gen ?? null;   // AUDIT 68 S08-fparm-gen-cache-leak: the build's decode memo
           const bindTorch = async (rigBuilt, resolved) => {
@@ -8302,9 +8729,9 @@ export function createFpArm({ playerAppearance = false } = {}) {
             rigBuilt.torch = resolved.torchInfo;
             rigBuilt.torchTried = true;   // AUDIT MW-TORCH F3: asked once per rig, whatever the answer
             rigBuilt.notes = [...(rigBuilt.notes || []).filter((n) => !/^torch[ :]/.test(n)), ...resolved.notes];
-            rigBuilt.pieces = armPieceRows(rigBuilt.arm.pieces).length;
+            rigBuilt.pieces = rigBuilt.arm.pieces.length;
           };
-          await bindTorch(token, fpResolved);
+          if (fpResolved) await bindTorch(token, fpResolved);
           if (tRig) await bindTorch(tRig, tpResolved);
           // The ranges the textures hang on are the piece list; a new
           // piece is a new list, so the meshes repack.
@@ -8356,7 +8783,7 @@ export function createFpArm({ playerAppearance = false } = {}) {
       const token = built;
       return (async () => {
         try {
-          const d = buildDeps || await import('../scenes/dataSource.js');
+          const d = buildDeps || await loadRigDataSource();
           const archives = await d.loadMorrowindArchives();
           if (built !== token || thirdBuilt !== tRig) return false;
           const find = (p) => findLoaded(archives, p);
@@ -8375,7 +8802,7 @@ export function createFpArm({ playerAppearance = false } = {}) {
           tRig.hipLight = tRig.hipHang ? resolved.hipInfo : null;
           tRig.hipLightTried = true;
           tRig.notes = [...(tRig.notes || []).filter((n) => !/^hiplight[ :]/.test(n)), ...resolved.notes];
-          tRig.pieces = armPieceRows(tRig.arm.pieces).length;
+          tRig.pieces = tRig.arm.pieces.length;
           releaseThirdMesh(); thirdPacked = null;   // a new piece is a new list: the body repacks
           return true;
         } catch (err) {
@@ -8828,6 +9255,8 @@ export function createFpArm({ playerAppearance = false } = {}) {
             // peer's and townsperson's body runs this rig at pitch 0
             aim: cam?.pitch && upper > UPPER_BODY.WeaponEquipped ? spineAimSlot(-cam.pitch * spinePitchFactor({ upper: UPPER_BODY_NAME[upper], weaponType: stanceOf(), group: weaponGroup, time: actionState ? actionState.time : -1, startTime: keyTime(attackKeys(attackType).windUp.start), minAttackTime: keyTime(attackKeys(attackType).minAttack), completion: clipCompletion(actionState) })) : null,
             skin: !thirdSkinReady(t),   // MWNPC1: the skin in the vertex shader - the pose is the skeleton alone
+            morphRender: thirdSkin?.morph,
+            // The pelt is skinned after its cloth solve, on the same frame before upload.
             deferSkin: dt > 0 && Number.isFinite(dt) && !globalThis.__mwPoseAssemblyProbe && !globalThis.__mwPoseAssemblyEdit
               ? t.arm.wolfPeltMotion?.moving : null,
           });
@@ -8845,144 +9274,7 @@ export function createFpArm({ playerAppearance = false } = {}) {
             AUD.frames.push({ t: performance.now(), dt, upper: UPPER_BODY_NAME[upper], move: movementState?.group ?? null, base: movementBase, act: actionState?.group ?? null, actT: actionState ? actionState.time : null,
               type: thirdBuilt?.mwType, shield: carriesShield(rig()), ms: motion.status?.(), legs: bodyWeight.legs?.(), la: { w: leftArm.weight(), g: leftArm.group() }, bw: thirdBlendWeight, cam: cam?.move ? { speed: cam.move.speed, running: !!cam.move.running, fwd: cam.move.forward, str: cam.move.strafe, grounded: cam.move.grounded } : null, P, R, stage: AUD.stage ? JSON.parse(JSON.stringify(AUD.stage)) : null, ub: { w: upperBody.weight(), g: upperBody.group() } });
           }
-          // Apply cloth after the pose has updated the rig, and before the mesh
-          // upload. Running it before poseAssembly lets the pose overwrite the
-          // simulated vertex positions in the same frame.
-          const cloakGroup = String(movementState?.group ?? '').toLowerCase();
-          const cloakStride = motion.stride();
-          // Body-Motion can own the legs while movementState is an idle/weapon clip.
-          // Use its live gait weight and phase first; the clip is only a fallback.
-          const cloakRun = /run/.test(cloakGroup) || cloakStride.run > 0.5;
-          const clipMove = /walk|sneak/.test(cloakGroup) ? 0.65 : 0;
-          const cloakMotion = cloakRun
-            ? Math.max(0.9, cloakStride.move)
-            : Math.max(clipMove, cloakStride.move);
-          const cloakAttackGroup = String(actionState?.group ?? '').toLowerCase();
-          const cloakAttack = actionState && weaponInHand() ? 1 : 0;
-          const cloakAttackProgress = actionState ? clipCompletion(actionState) : 0;
-          // The shield-covered cloth is frozen only while the shield is stowed.
-          // Release its per-vertex pins before this frame's solve when combat
-          // returns the shield to the arm, so the original cloth dynamics resume immediately.
-          const shieldCombatReadyNow = weaponInHand() && !sheathed && !spellStance() && !climbHands;
-          for (const piece of t.arm.pieces) {
-            if (shieldCombatReadyNow && piece.clothPhysics && isCloakSlot(piece.slot)) releaseCloakShieldContact(piece);
-            if (!piece.clothPhysics) continue;
-            const stepped = stepCloakPhysics(piece, dt, {
-              gait: cloakMotion,
-              // Lock the alternating cloth wave to the same phase that drives the legs.
-              gaitPhase: Number.isFinite(cloakStride.phase)
-                ? cloakStride.phase
-                : movementState ? ((clipCompletion(movementState) % 1) + 1) % 1 : 0,
-              turn: cloakStride.hipYaw,
-              attack: cloakAttack,
-              attackProgress: cloakAttackProgress,
-              attackGroup: cloakAttackGroup,
-              colliders: cloakColliders(t.arm, piece),   // CLOAK-CONTACT
-            });
-            if (stepped) {
-              // Keep the first sample and then one sample every 60 successful frames. A
-              // one-shot first-frame measurement cannot show whether Verlet motion grows,
-              // settles, or is continually reset by the pose/upload path.
-              piece.clothPhysicsStepCount = (piece.clothPhysicsStepCount ?? 0) + 1;
-              const sampleStep = piece.clothPhysicsStepCount;
-              if (sampleStep === 1 || sampleStep % 60 === 0) {
-                const cloth = piece.clothPhysics;
-                let maxOffset = 0;
-                let totalOffset = 0;
-                let movedVertices = 0;
-                let saturatedVertices = 0;
-                const offsetLimit = cloth.maxOffset ?? 1.6;
-                for (let i = 0; i < cloth.pos.length; i += 3) {
-                  const dx = cloth.pos[i] - cloth.base[i];
-                  const dy = cloth.pos[i + 1] - cloth.base[i + 1];
-                  const dz = cloth.pos[i + 2] - cloth.base[i + 2];
-                  const offset = Math.hypot(dx, dy, dz);
-                  maxOffset = Math.max(maxOffset, offset);
-                  totalOffset += offset;
-                  if (offset > 0.02) movedVertices++;
-                  if (offset >= offsetLimit * 0.995) saturatedVertices++;
-                }
-                modDiagnostics.record({
-                  level: 'info',
-                  phase: 'animation',
-                  action: 'cloak-physics-stepped',
-                  modId: 'simply-animated-cloaks',
-                  resource: piece.clothPhysicsResource ?? `meshes/${piece.slot}`,
-                  message: 'Dynamic cloak physics advanced during the third-person frame.',
-                  details: {
-                    slot: piece.slot,
-                    fallbackMesh: piece.clothPhysicsFallbackMesh ?? null,
-                    dt, motion: cloakMotion, gaitPhase: cloakStride.phase, runWeight: cloakStride.run,
-                    turn: cloakStride.hipYaw, attack: cloakAttack, attackProgress: cloakAttackProgress,
-                    step: sampleStep, vertices: cloth.pos.length / 3,
-                    pinnedVertices: cloth.pinned.reduce((sum, pinned) => sum + pinned, 0),
-                    maxOffset, meanOffset: totalOffset / (cloth.pos.length / 3),
-                    movedVertices, saturatedVertices, offsetLimit, sourceGen: piece.sourceGen | 0,
-                  },
-                });
-              }
-            }
-          }
-          // Resolve the animated cloak against rigid gear worn over the back. Include
-          // every holster/scabbard/quiver whose attachment bone descends from Spine1,
-          // plus the back-mounted shield. Their bones remain authoritative; only the
-          // cloth vertices beneath their live posed surfaces are held clear.
-          if (t.arm.pose && t.arm.mats) {
-            const shieldBack = modGroupEnabled('bodies') && !shieldCombatReadyNow
-              ? t.arm.pieces.find((piece) => /^shield-back\b/i.test(piece.slot ?? ''))
-              : null;
-            // Hip-mounted one-handed scabbards are not back gear. Their narrow,
-            // animated footprint can overlap the cloak in projection and make the
-            // cloth contact solver repeatedly grab/release the same vertices.
-            // Keep them on their authored sheathing bone; only solve cloth contact
-            // against genuinely back-mounted holsters, scabbards and quivers.
-            const HIP_SHEATH_BONES = new Set([
-              'bip01 shortbladeonehand', 'bip01 longbladeonehand',
-              'bip01 bluntonehand',
-            ]);
-            const backSheaths = t.arm.pieces.filter((piece) => {
-              if (piece.kind !== 'rigid' || !HOLSTER_SLOTS.includes(piece.slot) || piece.attachRef == null) return false;
-              const attachName = String(t.arm.skeleton.nodes.get(piece.attachRef)?.name ?? '').toLowerCase();
-              if (HIP_SHEATH_BONES.has(attachName)) return false;
-              for (let at = t.arm.skeleton.nodes.get(piece.attachRef)?.parent; at != null && at >= 0; at = t.arm.skeleton.nodes.get(at)?.parent) {
-                if (String(t.arm.skeleton.nodes.get(at)?.name ?? '').toLowerCase() === 'bip01 spine1') return true;
-              }
-              return false;
-            });
-            const rigidGear = [...(shieldBack ? [shieldBack] : []), ...backSheaths];
-            const clothPieces = t.arm.pieces.filter((piece) => piece.clothPhysics && isCloakSlot(piece.slot));
-            if (rigidGear.length && clothPieces.length && cloakGearDue(t.arm, dt)) {
-              const requests = [
-                ...rigidGear.map((piece) => ({ piece })),
-                // SHIELD-SINK: each cloth as it stands and as fitted - the press is taken from the fit, not from the last press
-                ...clothPieces.flatMap((piece) => [piece.clothPhysics.pos, piece.clothPhysics.base].map((positions) => ({ piece, batch: { ...piece.batch, positions } }))),
-              ];
-              const posed = posePiecePositions(t.arm, t.arm.pose, requests);
-              const surfaces = rigidGear.map((piece, i) => ({ positions: posed[i], indices: piece.indices }));
-              for (let i = 0; i < clothPieces.length; i++) {
-                resolveCloakShieldContact(clothPieces[i], posed[rigidGear.length + 2 * i], surfaces, null, posed[rigidGear.length + 2 * i + 1]);
-              }
-            }
-            for (const piece of clothPieces) poseSolvedCloth(t.arm, piece);
-          }
-          if (t.arm.wolfPeltMotion) {
-            const backGear = (piece) => {
-              if (/^shield-back\b/i.test(piece.slot ?? '')) return modGroupEnabled('bodies') && !shieldCombatReadyNow;
-              if (piece.kind !== 'rigid' || !HOLSTER_SLOTS.includes(piece.slot)
-                  || holsterHidden(piece.slot, weaponShown, { arrowShown, tag: piece.tag })) return false;
-              const bone = t.arm.skeleton.nodes.get(piece.attachRef);
-              if (/^bip01 (shortblade|longblade|blunt)onehand$/i.test(bone?.name ?? '')) return false;
-              for (let ref = bone?.parent; ref != null && ref >= 0; ref = t.arm.skeleton.nodes.get(ref)?.parent) {
-                if (/^bip01 spine1$/i.test(t.arm.skeleton.nodes.get(ref)?.name ?? '')) return true;
-              }
-              return false;
-            };
-            stepWolfPeltMotion(t.arm.wolfPeltMotion, t.arm, dt > 0 && Number.isFinite(dt) ? dt : 1 / 60, {
-              gait: cloakMotion,
-              gaitPhase: Number.isFinite(cloakStride.phase) ? cloakStride.phase : movementState ? clipCompletion(movementState) % 1 : 0,
-              yaw: cam?.yaw, attack: cloakAttack, attackProgress: cloakAttackProgress, attackGroup: cloakAttackGroup,
-            }, t.arm.wolfPeltUnderSlots, backGear);
-          }
+          stepWornCloth(t, dt, cam);
           if (thirdBlendWeight >= 1) thirdBlendFrom = null;
           uploadThirdMesh(t);
           // MAC-Q: the body's particle systems, on the clock its parts ride
@@ -9119,16 +9411,20 @@ export function createFpArm({ playerAppearance = false } = {}) {
           return fpOffset;
         })(),
       });
-      packed = packFpArm(built.arm.pieces, packed);
-      if (!mesh) {
-        mesh = renderer.createCharacterMesh(packed.packed, { uv: true });
+      const poseOnly = !!renderer.createPosedCharacterMesh;
+      packed = packFpArm(built.arm.pieces, packed, poseOnly);
+      if (!mesh || mesh.ranges !== packed.ranges) {
+        if (mesh) releaseGpu(mesh);
+        mesh = poseOnly ? renderer.createPosedCharacterMesh(packed, true)
+          : renderer.createCharacterMesh(packed.packed, { uv: true });
         // MW-D11: the ranges are the piece list, and the textures are
         // resolved ONCE and hung on them - the per-frame path re-uploads
         // vertices and touches nothing else.
         mesh.ranges = packed.ranges;
-        hangRangeTextures(mesh.ranges, built.textures, { skin: bodySkin() });   // SHADOW-FANG
+        hangRangeTextures(renderer, mesh.ranges, built.textures, { skin: bodySkin() });   // SHADOW-FANG
       } else {
-        renderer.updateCharacterMesh(mesh, packed.packed);
+        if (poseOnly) renderer.updatePosedCharacterMesh(mesh, packed);
+        else renderer.updateCharacterMesh(mesh, packed.packed);
       }
       // MAC-Q: the arm's particle systems - the torch's flame - on the
       // same clock the pose took, placed on the rig that was just posed
@@ -9306,14 +9602,14 @@ export function createFpArm({ playerAppearance = false } = {}) {
      * this runs the machine is in a stable state (None or
      * WeaponEquipped) and the re-derivation is exactly a force refresh:
      * the action slot empties ("Changing the view will stop all playing
-     * animations"), the stance re-resolves on the NEW rig's sources, and
-     * weaponShown/sheathed carry over untouched.
+     * animations") and the stance re-resolves on the new rig's sources.
+     * A forced switch during draw or sheathe settles the interrupted transition.
      */
     setViewMode(mode) {
       const want = mode === 'third' ? 'third' : 'first';
       if (want === viewMode) return true;
       if (want === 'third' && standIn) return false;   // BEAST-SELF: no Morrowind body for a beast - refused, and no refusal on the card
-      if (want === 'first' && built && built.creature) return false;   // MWNPC9: a creature has no first person
+      if (want === 'first' && (built?.creature || built?.worldModelOnly || built?.measureWorldHands)) return false;   // World-only rigs have no first-person geometry.
       if (want === 'third' && !(thirdBuilt && thirdBuilt.ok)) {
         notes.push(`view: no third-person body - ${thirdBuilt ? `${thirdBuilt.stage}: ${thirdBuilt.error}` : 'not built'}`);
         return false;
@@ -9327,7 +9623,12 @@ export function createFpArm({ playerAppearance = false } = {}) {
       mirrorCarry.first = {}; mirrorCarry.third = {};
       resetMovement();
       resetJump();   // MW-D39: the clip state came from the OTHER rig's sources; the next frame re-derives
-      if (upper !== UPPER_BODY.None && upper !== UPPER_BODY.WeaponEquipped) {
+      if (upper === UPPER_BODY.Equipping || upper === UPPER_BODY.Unequipping) {
+        // The wheel waits for a stable pose, but the forced POV key cuts the old rig's
+        // animation immediately. Its pending attach/detach key can no longer fire.
+        weaponShown = upper === UPPER_BODY.Equipping;
+        stepUpper();
+      } else if (upper !== UPPER_BODY.None && upper !== UPPER_BODY.WeaponEquipped) {
         upper = weaponShown ? UPPER_BODY.WeaponEquipped : UPPER_BODY.None;
       }
       refreshWeaponGroup();
@@ -9380,7 +9681,7 @@ export function createFpArm({ playerAppearance = false } = {}) {
       if (!built || !built.ok || built.werewolf) return 0;
       const token = built;
       const seen = (token.prewarmed ??= new Set());
-      const d = buildDeps || await import('../scenes/dataSource.js');
+      const d = buildDeps || await loadRigDataSource();
       const archives = await d.loadMorrowindArchives();
       const gen = token.catalog?.gen ?? null;
       let warmed = 0;
@@ -9524,7 +9825,6 @@ export function createFpArm({ playerAppearance = false } = {}) {
       thirdMesh.offWeaponGlow = offGlow;
       const handGlow = handGlowShown();   // HAND-WRAPS: the fists' own, padded as a blade's
       thirdMesh.handGlow = handGlow;
-      const padLooks = offGlow || handGlow ? [glowLook, offGlow?.look, handGlow?.look].filter(Boolean) : glowLook;
       const halfH = ((maxZ - minZ) * u * rs.height * THIRD_PERSON_HEIGHT_SCALE) / 2;
       const halfW = (Math.hypot(maxX - minX, maxY - minY) * u * rs.weight * THIRD_PERSON_HORIZONTAL_SCALE) / 2;
       // MW-TP-GROUND: use the same foot correction for BOTH render paths.
@@ -9551,6 +9851,29 @@ export function createFpArm({ playerAppearance = false } = {}) {
       // body the travel view grows: OW-BIG's law, no giant's shadow), at its size (MWNPC10's boss stands larger, and casts
       // so); never a veiled body's - a concealed foe and a ghost cast nothing, as their flats never did
       if (cast && !conceal && renderer.recordShadowBody) castBody(groundedModel, center, halfW, halfH, anchored);
+      const meshesReady = modGroupReady('bodies');
+      if (meshesReady && !conceal) {
+        if (horse?.mesh && horse.model && horse.box) drawHorsePixelated(renderer, horse.mesh, horse.model, horse.box);
+        const rows = charPixelRows(who);
+        // Full-resolution NPCs go straight to the world mesh, without projecting a sprite or constructing screen corners.
+        if (who !== 'player' && !(rows > 0)) {
+          renderer.drawCharacter(thirdMesh, groundedModel);
+          return true;
+        }
+        const draws = [{ mesh: thirdMesh, model: groundedModel }];
+        const corners = boxCorners(box, (x, y, z) => transformPoint(groundedModel, x, y, z));
+        if (who === 'player') {
+          // The live rig has no mesh bounds. Use the posed world-space box so only lights that reach it replay the body.
+          castSphere[0] = center[0]; castSphere[1] = center[1]; castSphere[2] = center[2];
+          castSphere[3] = 0;
+          for (const [x, y, z] of corners) castSphere[3] = Math.max(castSphere[3], Math.hypot(x - center[0], y - center[1], z - center[2]) + 1e-4);
+          drawPixelatedCharacters(renderer, draws, rows, corners, (d) => renderer.drawCharacter(d.mesh, d.model, castSphere));
+        } else {
+          drawPixelatedCharacters(renderer, draws, rows, corners);
+        }
+        return true;
+      }
+      const padLooks = offGlow || handGlow ? [glowLook, offGlow?.look, handGlow?.look].filter(Boolean) : glowLook;
       // PR-BOW1: THE PICTURE IS OF THE BODY. The sprite is true world
       // size, so its size on screen is set by where its quad stands -
       // and that was the box centre, which is not the body: a longsword
@@ -9599,24 +9922,9 @@ export function createFpArm({ playerAppearance = false } = {}) {
       // Mounted pairs must stay in one representation too. Draw the horse first, then the
       // rider with its grounded model, rather than baking both into a camera-facing card.
       // CHAR-PIX1: through the pixel pass, at the player's dial or everyone else's (render/charPixelLayer.js).
-      if (!modGroupReady('bodies')) {
+      if (!meshesReady) {
         const fallbackBox = horse?.box ? spriteBoxUnion({ center, halfW, halfH }, horse.box) : { center, halfW, halfH };
         drawBodyPicture(renderer, canvas, thirdMesh, groundedModel, { ...fallbackBox, anchor: horse?.box?.anchor ?? anchor, hitFlash, conceal, up, fx, ...(horse?.mesh ? { also: [{mesh:horse.mesh,model:horse.model}] } : {}), glowLook: padLooks }, proj, view, eye);
-        return true;
-      }
-      if (!conceal) {
-        if (horse?.mesh && horse.model && horse.box) drawHorsePixelated(renderer, horse.mesh, horse.model, horse.box);
-        const draws = [{ mesh: thirdMesh, model: groundedModel }];
-        const corners = boxCorners(box, (x, y, z) => transformPoint(groundedModel, x, y, z));
-        if (who === 'player') {
-          // The live rig has no mesh bounds. Use the posed world-space box so only lights that reach it replay the body.
-          castSphere[0] = center[0]; castSphere[1] = center[1]; castSphere[2] = center[2];
-          castSphere[3] = 0;
-          for (const [x, y, z] of corners) castSphere[3] = Math.max(castSphere[3], Math.hypot(x - center[0], y - center[1], z - center[2]) + 1e-4);
-          drawPixelatedCharacters(renderer, draws, charPixelRows(who), corners, (d) => renderer.drawCharacter(d.mesh, d.model, castSphere));
-        } else {
-          drawPixelatedCharacters(renderer, draws, charPixelRows(who), corners);
-        }
         return true;
       }
       // Concealment still uses the sprite compositor because its dissolve/fade contract
@@ -9648,10 +9956,11 @@ export function createFpArm({ playerAppearance = false } = {}) {
       const halfH = ((maxZ - minZ) * u * rs.height * THIRD_PERSON_HEIGHT_SCALE) / 2;
       const halfW = (Math.hypot(maxX - minX, maxY - minY) * u * rs.weight * THIRD_PERSON_HORIZONTAL_SCALE) / 2;
       const reach = renderer.shadowReachSphere;
-      const mid = Math.hypot(((minX + maxX) / 2) * u * rs.weight * THIRD_PERSON_HORIZONTAL_SCALE, ((minY + maxY) / 2) * u * rs.weight * THIRD_PERSON_HORIZONTAL_SCALE, ((minZ + maxZ) / 2) * u * rs.height * THIRD_PERSON_HEIGHT_SCALE);
+      const supportZ = thirdSupportZ(null) ?? thirdSupportZ(visibleRangeBounds(thirdMesh.ranges, thirdBodyBox, CARRIED_SLOTS));
+      const mid = Math.hypot(((minX + maxX) / 2) * u * rs.weight * THIRD_PERSON_HORIZONTAL_SCALE, ((minY + maxY) / 2) * u * rs.weight * THIRD_PERSON_HORIZONTAL_SCALE, ((minZ + maxZ) / 2 - (supportZ ?? 0)) * u * rs.height * THIRD_PERSON_HEIGHT_SCALE);
       if (reach && !renderer.shadowReachSphere(feet[0], feet[1], feet[2], Math.hypot(halfW, halfH) + mid)) return false;
       const rawModel = thirdModel(feet, yaw, grow);
-      const model = deathState ? groundThirdPersonModel(rawModel, thirdSupportZ(visibleRangeBounds(thirdMesh.ranges, thirdBodyBox, CARRIED_SLOTS)), feet[1]) : rawModel;
+      const model = groundThirdPersonModel(rawModel, supportZ, feet[1], true);
       const center = transformPoint(model, (minX + maxX) / 2, (minY + maxY) / 2, (minZ + maxZ) / 2);
       if (reach && !renderer.shadowReachSphere(center[0], center[1], center[2], Math.hypot(halfW, halfH))) return false;
       castBody(model, center, halfW, halfH, anchored);
@@ -9743,10 +10052,23 @@ export function createFpArm({ playerAppearance = false } = {}) {
       return pic;
     },
 
-    groundLootModel: (item, decorModel = null) => loadGroundLootModel(item, built?.ok ? built.catalog : null, renderer, {
-      iconRecordOf, loadFromArchives, flattenNif, parseNif, preloadArmTextures, texturesUnread,
-      stamp: api.mountPictureStamp, NIF_TO_PASS, packFpArm, hangRangeTextures, collectArmTextures, releaseGpu,
-    }, decorModel),
+    groundLootModel(item, decorModel = null) {
+      const owner = groundLootOwner;
+      if (!owner) return Promise.resolve(null);
+      const stamp = () => groundLootOwner === owner ? api.mountPictureStamp() : null;
+      const generation = stamp();
+      return loadGroundLootModel(item, built?.ok ? built.catalog : null, owner.renderer, {
+        iconRecordOf, loadFromArchives, flattenNif, parseNif, preloadArmTextures, texturesUnread,
+        NIF_TO_PASS, packFpArm, collectArmTextures,
+        stamp,
+        hangRangeTextures: (ranges, textures) => hangRangeTextures(owner.renderer, ranges, textures),
+        releaseGpu: mesh => releaseMeshResources(owner.renderer, mesh),
+      }, decorModel).then(model => {
+        if (!model || stamp() === generation) return model;
+        model.release();
+        return null;
+      });
+    },
 
     /** MW-MOUNT: the stamp a displayed item's picture is good for - the
      *  build's data generation while one stands, else null. A host that
@@ -9802,7 +10124,7 @@ export function createFpArm({ playerAppearance = false } = {}) {
       // A portrait must be posed even when this race/rig has no named idle group.
       // Previously a null portraitPose skipped poseAssembly entirely, so sliders changed
       // saved values but the preview kept uploading the last unmodified mesh.
-      thirdSkinReady(t, bodyProportions);   // MWV2-APPEARANCE: draft morphs require CPU skinning
+      thirdSkinReady(t, bodyProportions, true);   // MWV2-APPEARANCE: draft morphs require CPU skinning
       if (t.hipHang) t.hipHang.rot.set(PLUMB);   // HT-WAIST: a still portrait, a plumb lantern (stepHipSwing re-swings it)
       poseAssembly(t.arm, {
         tracks: pose?.source?.trackMap ?? null,
@@ -9813,7 +10135,14 @@ export function createFpArm({ playerAppearance = false } = {}) {
         mirror: portraitMirror(),   // TWO-HANDS AUDIT
         skin: true,   // portraits must apply CPU vertex morphs before upload
       });
-      uploadThirdMesh(stepFittingCloth(t, stableFrame));
+      if (t.arm.classicClothGpu && stableFrame) {
+        // The CPU portrait sampled this pose before the fitting clock advanced the cloth.
+        // Snapshot these bind vertices first and keep the same GPU mesh for the return to play.
+        uploadThirdMesh(t);
+        stepFittingCloth(t, stableFrame);
+      } else {
+        uploadThirdMesh(stepFittingCloth(t, stableFrame));
+      }
       // PX26 F1 (Mac: weapons and shields are not on the menu sprite):
       // THE FIGURE IS A PORTRAIT, NOT THE WORLD. The wheel hides the
       // weapon when it is sheathed - rule 57, right for a body standing
@@ -9984,6 +10313,15 @@ export function createFpArm({ playerAppearance = false } = {}) {
     /** HT-WAIST: the third-person body's GPU mesh, mesh()'s twin - the pins that must see ITS ranges (the lantern
      *  at the waist is on this body alone). */
     thirdMesh: () => thirdMesh,
+    // Read on demand by the lifecycle probe, outside frame timings.
+    skinInfluenceMemory() {
+      let bytes = 0, vertices = 0;
+      for (const row of thirdSkin?.rows ?? []) {
+        bytes += row.infE.byteLength + row.infW.byteLength + row.postE.byteLength;
+        vertices += row.n;
+      }
+      return { bytes, vertices };
+    },
     /** The build result, for pins that must pose the REAL assembly
      *  rather than a re-implementation of it. A probe with its own copy
      *  measures the copy. */
@@ -10043,7 +10381,7 @@ export function createFpArm({ playerAppearance = false } = {}) {
     // Deterministic, so the panel's cache is exact and two renders of
     // one wardrobe are one picture.
     const pose = portraitPose(t);
-    thirdSkinReady(t);   // MWNPC1: posed on the CPU (its exact boxes frame it), drawn through the palette
+    thirdSkinReady(t, null, true);   // MWNPC1: posed on the CPU (its exact boxes frame it), drawn through the palette
     if (pose) {
       if (t.hipHang) t.hipHang.rot.set(PLUMB);   // HT-WAIST: a still portrait, a plumb lantern (the hip lantern's rider re-swings it)
       poseAssembly(t.arm, {

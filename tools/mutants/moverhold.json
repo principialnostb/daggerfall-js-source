@@ -155,8 +155,8 @@
   {
     "name": "MOVER-HOLD-a-wood-answered-before-its-quads",
     "file": "src/render/shadowPass.js",
-    "old": "          if (cand) this._candidateQuads(rank);   // the lists the redraw walks: a placed wood still in them can be drawn",
-    "new": "",
+    "old": "        if (cand) this._candidateQuads(rank, true);",
+    "new": "        if (cand && (dynNear !== DYN_MOVER || SHADOW_TUNING.moverHold === false)) this._candidateQuads(rank, true);",
     "tests": [
       "test/render/moverhold.test.js"
     ]

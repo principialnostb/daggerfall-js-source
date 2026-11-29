@@ -694,8 +694,8 @@
   {
     "name": "AUDIT-E1-the-hand-reads-template-and-slot-alone",
     "file": "src/net/peer/peerBodies.js",
-    "old": "        heldWeaponKey(want) !== heldWeaponKey(b.weapon) && // AUDIT HORIZONTAL E1: and its metal and its look",
-    "new": "        (want?.templateIndex !== b.weapon?.templateIndex || want?.equipSlot !== b.weapon?.equipSlot) &&",
+    "old": "heldWeaponKey(want) === heldWeaponKey(b.weapon)",
+    "new": "want?.templateIndex === b.weapon?.templateIndex && want?.equipSlot === b.weapon?.equipSlot",
     "tests": [
       "test/systems/appearances_audit.test.js"
     ]

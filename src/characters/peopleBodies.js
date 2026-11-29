@@ -238,6 +238,7 @@ let _ids = 0;
  */
 export function personActor(pn, look, feet, eye, dt) {
   const a = (pn._mwActor ??= {
+    passivePopulation: true,
     id: `p${++_ids}`,
     look: null,
     feet: null,

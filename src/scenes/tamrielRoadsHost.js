@@ -18,7 +18,7 @@
 // ═══════════════════════════════════════════════════════════════════
 import { packedTerrainRoads } from '../world/terrain/roadByteGrid.js';
 import { createTamrielRoadsClient } from '../world/tamrielRoadsClient.js';
-import { regionLattice, regionsByNearness, regionWanted, regionAt, inputsPrint, REGION_APRON, GROUND_ROLL_VERSION } from '../world/tamrielRoads.js';
+import { regionLattice, regionsByNearness, regionWanted, regionAt, inputsPrint, roadHeightPrint, REGION_APRON, GROUND_ROLL_VERSION } from '../world/tamrielRoads.js';
 import { keptLandRegions, fnv32 } from '../world/tamriel/tamrielBootCache.js';   // AUDIT RELEASE R4-4: the boot's continent kept
 import { BIOMES_VERSION } from '../world/tamriel/tamrielBiomes.js';
 import { arenaJoins, joinLayer, joinRunPixels, keepArenaRoadsHost, keptArenaRoadsHost } from '../world/arenaRoads.js';
@@ -61,7 +61,7 @@ export function cyrodiilTrunksFor(pixels, walkable) {
  * @param {{ terrainGen: { addArenaRoads: Function, roads: () => any, hasRoads: boolean }, woodsBytes: Uint8Array,
  *   heightAt: (x: number, y: number) => number, joinLand: (x: number, y: number) => boolean,
  *   onLanded: (epoch: number, layer: any, reset: boolean) => void,
- *   standing: { pixels: () => any, towns: () => Array<{ x: number, y: number, type: number }>, spec: () => any, capitals: () => boolean,
+ *   standing: { heightMap?: () => Uint8Array, pixels: () => any, towns: () => Array<{ x: number, y: number, type: number }>, spec: () => any, capitals: () => boolean,
  *     held?: () => Array<{ x: number, y: number }> },
  *   client?: ?ReturnType<typeof createTamrielRoadsClient>, log?: { log: Function, warn: Function } }} o
  */
@@ -138,8 +138,11 @@ export function createTamrielRoadsHost({ terrainGen, woodsBytes, heightAt, joinL
     at = regionAt(lattice, from.x, from.y);
     const trace = tamrielTrace(), fit = tamrielFit();
     // AUDIT RELEASE R4-4: the regions with land a returning boot scanned before, on this very ground, kept (tamrielBootCache.js)
-    const ground = `w1|g${GROUND_ROLL_VERSION}|b${BIOMES_VERSION}|${landLayer().stamp ? `l${landLayer().stamp}|` : ''}${fit ? `${fit.ox}:${fit.oy}:${fit.ppu}` : '-'}|${fnv32(woodsBytes ?? []).toString(36)}`;   // w1: the kept set is the regions EXACT-PIECES wants (regionWanted - the Bay's own too), not the regions with land a boot before it kept
-    const regions = regionsByNearness(lattice, keptLandRegions({ lattice, scan: (r) => regionWanted(r, heightAt), ground }), from);   // EXACT-PIECES: the Bay's own regions too
+    const heightPrint = roadHeightPrint(woodsBytes, standing.heightMap?.());
+    const version = `g${GROUND_ROLL_VERSION}|b${BIOMES_VERSION}|${landLayer().stamp ? `l${landLayer().stamp}|` : ''}${fit ? `${fit.ox}:${fit.oy}:${fit.ppu}` : '-'}`;
+    const ground = `w2|${version}|${heightPrint.toString(36)}`;
+    const legacyGround = () => `w1|${version}|${fnv32(woodsBytes).toString(36)}`;
+    const regions = regionsByNearness(lattice, keptLandRegions({ lattice, scan: (r) => regionWanted(r, heightAt), ground, legacyGround }), from);   // EXACT-PIECES: the Bay's own regions too
     // AUDIT TESA II R9: the crossings' runs past the Bay held as an Arena place's pixel is - no rolled place on the road
     const inputs = { woodsBytes, trace, fit: fit ? { ox: fit.ox, oy: fit.oy, ppu: fit.ppu } : null, spec, nodes, obstacles, gates, held: [...held, ...joinRunPixels(joins)], lattice, trunks };
     landed = 0;
@@ -153,7 +156,7 @@ export function createTamrielRoadsHost({ terrainGen, woodsBytes, heightAt, joinL
     log.log(`[roads] the roads past the Bay: ${total} regions to lay (${nodes.length} towns and gates, ${joins.length} crossings, ${trunks?.roads.length ?? 0} of Cyrodiil's named roads)`);
     const mine = build;
     Promise.resolve(roadsClient.start({
-      inputs, print: inputsPrint(inputs), regions,
+      inputs, print: inputsPrint(inputs, heightPrint), regions,
       onRegion: (region, layer, stats, places, land, packed) => {
         addPastBayPlaces(places ?? []);   // TESA15: before the roads, so the map's repaint for them has both
         addExactPieces(region, land ?? null);   // EXACT-PIECES: its land's pieces, joined to its landed neighbours'

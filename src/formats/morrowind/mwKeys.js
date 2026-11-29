@@ -95,6 +95,15 @@ export function segment(keys, time) {
 /** One KeyGroup at `time`: a number for `dim` 1, else an array of `dim`
  *  components (3 for a translation, 4 for a colour). Null for no keys. */
 export function sampleKeyGroup(group, dim, time) {
+  if (!group) return null;
+  const packed = group.packedKeys;
+  if (packed) {
+    const [left, right, u] = packed.segment(time);
+    const a = left * packed.stride + 1, b = right * packed.stride + 1;
+    const component = axis => left === right ? packed.data[a + axis] : packed.data[a + axis] + (packed.data[b + axis] - packed.data[a + axis]) * u;
+    if (dim === 1) return component(0);
+    return [component(0), component(1), component(2)];
+  }
   const { keys, type } = group;
   if (!keys.length) return null;
   const [i0, i1, u] = segment(keys, time);

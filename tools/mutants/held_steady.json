@@ -136,7 +136,7 @@
   },
   {
     "name": "HT-WAIST-SIZE-the-size-unlaid",
-    "file": "src/formats/morrowind/mwFirstPerson.js",
+    "file": "src/formats/morrowind/mwPoseBounds.js",
     "old": "  for (let i = 0; i < 9; i++) A[i] = r[i] * s;",
     "new": "  for (let i = 0; i < 9; i++) A[i] = r[i];",
     "tests": [
@@ -145,7 +145,7 @@
   },
   {
     "name": "HT-WAIST-SIZE-scaled-about-the-origin",
-    "file": "src/formats/morrowind/mwFirstPerson.js",
+    "file": "src/formats/morrowind/mwPoseBounds.js",
     "old": "  out.t[2] = hz - (A[6] * n[0] + A[7] * n[1] + A[8] * n[2]);",
     "new": "  out.t[2] = hz - (r[6] * n[0] + r[7] * n[1] + r[8] * n[2]);",
     "tests": [

@@ -80,3 +80,55 @@ export function packedTerrainRoads(packed) {
     join,
   };
 }
+
+// Installed road masks are append-only. A region can therefore update its own
+// 64 x 64 pages without resizing a hash table containing the entire continent.
+// Retain insertion order for map ink and route readers, including overlapping regions.
+class RoadBytes {
+  constructor() {
+    this.pages = new Map();
+    this.order = [];
+    this.size = 0;
+  }
+
+  get(key) {
+    if (key !== (key >>> 0)) return undefined;
+    const page = this.pages.get((key >>> 22) * 1024 + ((key >>> 6) & 1023));
+    const value = page?.[((key >>> 10) & 4032) + (key & 63)] ?? 0;
+    return value ? value & 255 : undefined;
+  }
+
+  has(key) { return this.get(key) !== undefined; }
+
+  merge(bytes) {
+    let lastId = -1, page;
+    bytes.forEach((bits, key) => {
+      const id = (key >>> 22) * 1024 + ((key >>> 6) & 1023);
+      if (id !== lastId) {
+        lastId = id;
+        page = this.pages.get(id);
+        if (!page) this.pages.set(id, (page = new Uint16Array(4096)));
+      }
+      const offset = ((key >>> 10) & 4032) + (key & 63);
+      if (!page[offset]) {
+        const slot = this.size++ % 4096;
+        if (!slot) this.order.push(new Uint32Array(4096));
+        this.order[this.order.length - 1][slot] = key;
+      }
+      page[offset] |= 256 | bits;
+    });
+  }
+
+  *keys() {
+    for (let i = 0; i < this.size; i++) yield this.order[Math.floor(i / 4096)][i % 4096];
+  }
+
+  *entries() { for (const key of this.keys()) yield [key, this.get(key)]; }
+  *values() { for (const key of this.keys()) yield this.get(key); }
+  [Symbol.iterator]() { return this.entries(); }
+  forEach(fn, receiver) { for (const key of this.keys()) fn.call(receiver, this.get(key), key, this); }
+}
+
+export function emptyTerrainRoads() {
+  return { roads: new RoadBytes(), tracks: new RoadBytes(), join: new Map() };
+}

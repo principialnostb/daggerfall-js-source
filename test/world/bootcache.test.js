@@ -150,3 +150,28 @@ test('BOOT-CACHE (AUDIT RELEASE R4-4) with ARENA2: the freeware\'s trace and rel
   assert.equal(plain.cacheKey, undefined);
   for (const f of ['land', 'province', 'relief']) assert.ok(Buffer.from(plain[f]).equals(Buffer.from(fresh[f])));
 });
+
+test('road region membership migrates an exact legacy fingerprint once and rescans changed inputs', async () => {
+  const key = 'road-cache-version', lattice = { x0: 0, y0: 0, cols: 2, rows: 1 };
+  const rows = [{ i: 0, j: 0 }, { i: 1, j: 0 }];
+  const records = new Map();
+  const store = { get: async (k) => records.get(k), set: async (k, v) => records.set(k, v) };
+  const seed = () => records.set(key + ':lands', { key, ground: 'w1|version|old|0,0,2,1', lands: ['1,0'] });
+  let hashes = 0, scans = 0;
+  const apply = (ground, existing = 'w1|version|old') => rows.map(keptLandRegions({
+    lattice, ground, legacyGround: () => { hashes++; return existing; }, scan: (r) => { scans++; return !r.i; },
+  }));
+  seed();
+  await loadFits(store, key);
+  assert.deepEqual(apply('w2|version|heights'), [false, true]);
+  assert.deepEqual([hashes, scans], [1, 0]);
+  await loadFits(store, key);
+  assert.deepEqual(apply('w2|version|heights'), [false, true]);
+  assert.deepEqual([hashes, scans], [1, 0]);
+  assert.deepEqual(apply('w2|version|updated-heights'), [true, false]);
+  assert.deepEqual([hashes, scans], [1, 2]);
+  seed();
+  await loadFits(store, key);
+  assert.deepEqual(apply('w2|version|heights', 'w1|version|changed'), [true, false]);
+  assert.deepEqual([hashes, scans], [2, 4]);
+});

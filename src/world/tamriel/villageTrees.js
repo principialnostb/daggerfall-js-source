@@ -44,18 +44,23 @@ export function villageTreeForm(archive, record) {
 }
 
 // An in-memory extension. The original records remain available to every other pixel.
-export function addVillageTreeLibrary(json, original, extra, woodlandData = null) {
+export function addVillageTreeLibrary(json, original, extra, woodlandData = null, separate = false) {
   const packs = [[json, original], [assets, extra]];
   if (woodlandData) packs.push([woodland, woodlandData]);
   const vertexBytes = packs.reduce((n, [index]) => n + index.vertexBytes, 0);
-  const data = new Uint8Array(packs.reduce((n, [, bytes]) => n + bytes.length, 0));
+  const data = separate ? null : new Uint8Array(packs.reduce((n, [, bytes]) => n + bytes.length, 0));
+  const sources = separate ? [] : null;
   const meshes = [];
   let vertexOffset = 0, indexOffset = 0;
   for (const [index, bytes] of packs) {
-    data.set(bytes.subarray(0, index.vertexBytes), vertexOffset);
-    data.set(bytes.subarray(index.vertexBytes), vertexBytes + indexOffset);
-    for (const m of index.meshes)
+    if (data) {
+      data.set(bytes.subarray(0, index.vertexBytes), vertexOffset);
+      data.set(bytes.subarray(index.vertexBytes), vertexBytes + indexOffset);
+    }
+    for (const m of index.meshes) {
       meshes.push({ ...m, vertex: m.vertex + vertexOffset / 32, index: m.index + indexOffset / 2 });
+      if (sources) sources.push({ mesh: m, bin: bytes, vertexBytes: index.vertexBytes });
+    }
     vertexOffset += index.vertexBytes;
     indexOffset += bytes.length - index.vertexBytes;
   }
@@ -87,7 +92,7 @@ export function addVillageTreeLibrary(json, original, extra, woodlandData = null
         scale: [1, 1, 1],
       };
     }
-  return { json: { ...json, vertexBytes, meshes, prefabs, atlases, materials }, data };
+  return { json: { ...json, vertexBytes, meshes, prefabs, atlases, materials }, data, sources };
 }
 
 export function villageTreePicture(name, study, woodlandInk = null) {

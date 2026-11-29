@@ -30,8 +30,10 @@ function fixtureMesh(renderer, assets, form, lod) {
     indices = new Uint32Array(count);
   for (let i = 0; i < count; i++) {
     const p = i * 9;
-    positions.set(corners.subarray(p + 3, p + 6), i * 3);
-    normals.set(corners.subarray(p + 6, p + 9), i * 3);
+    for (let axis = 0; axis < 3; axis++) {
+      positions[i * 3 + axis] = corners[p + 3 + axis];
+      normals[i * 3 + axis] = corners[p + 6 + axis];
+    }
     uvs[i * 2] = (corners[p + 2] - 23 + corners[p]) / 8;
     uvs[i * 2 + 1] = corners[p + 1];
     indices[i] = i;
@@ -102,15 +104,21 @@ export function drawVillageShrubFlat(renderer, batch, shadowOnly) {
     box = batch._box;
   const distance = Math.hypot(ox + (box[0] + box[3]) * 0.5 - eye[0], oz + (box[2] + box[5]) * 0.5 - eye[2]);
   if (distance > 60) return false;
+  const placement = batch.villageShrubs;
+  const moved = ox !== placement.originX || oy !== placement.originY || oz !== placement.originZ;
   for (const plant of plants) {
     const x = ox + plant.x,
       y = oy + plant.y,
       z = oz + plant.z;
     const d = Math.hypot(x - eye[0], y - eye[1], z - eye[2]);
     const mesh = fixtureMesh(renderer, assets, plant.form, d < 9 ? 0 : d < 23 ? 1 : 2);
-    const transform = trs(x, y, z, 0, plant.yaw, 0, scale, scale, scale);
+    if (moved) plant.transform = trs(x, y, z, 0, plant.yaw, 0, scale, scale, scale);
+    const transform = plant.transform;
     if (shadowOnly) renderer.recordShadowMesh(mesh, transform, null);
     else renderer.drawMesh(mesh, transform, null);
   }
+  placement.originX = ox;
+  placement.originY = oy;
+  placement.originZ = oz;
   return true;
 }

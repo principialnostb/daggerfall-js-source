@@ -20,7 +20,7 @@ import { packErase } from '../../tools/lowPolyTreesExtract.mjs';
 import {
   createLowPolyTrees, LPT_REGATHER_M, LPT_IDLE_S, LPT_PIC_IDLE_S, LPT_ATLAS_BAND, nearestRgba, topDownOf, lptAlphaOf,
 } from '../../src/systems/lowPolyTreesAssets.js';
-import { LowPolyTreesGpu } from '../../src/render/lowPolyTreesRender.js';
+import { LowPolyTreesGpu, TreeLibraryGpu } from '../../src/render/lowPolyTreesRender.js';
 import { LPT_FS_HEAD, LPT_FS_KEEP, LPT_FS_TEXEL } from '../../src/render/lowPolyTreesGlsl.js';
 import { Renderer, WORLD_FRAME, bbVertexShader, bbCornerX, LPT_SUN_FULL } from '../../src/render/renderer.js';
 import { EL_LANE, EL_BB_FS } from '../../src/render/enhancedLighting.js';
@@ -814,7 +814,7 @@ test('LPT1 the frame: the near set gathered and handed on, again only when the e
   // the run as the renderer reads it (AUDIT LPT D5): the prototype's root scale, its standing size, its sway, and each
   // submesh's buffer range, atlas texture, alpha, colour and faces
   const p = h.proto, at = d.lpt._lpt.meshes[p.mesh].subs;
-  assert.deepEqual({ ...f.runs[0], run: null, subs: null }, { run: null, scale: p.scale, size: [p.size.w, p.size.h], sway: 0.4, windfall: 0, subs: null, drawStart: 0, drawCount: 2 });   // WINDFALL1: its share under Windfall's law (no windfallOf handed: none)
+  assert.deepEqual({ ...f.runs[0], run: null, subs: null }, { run: null, vao: h.geometry.vao, scale: p.scale, size: [p.size.w, p.size.h], sway: 0.4, windfall: 0, subs: null, drawStart: 0, drawCount: 2 });   // WINDFALL1: its share under Windfall's law (no windfallOf handed: none)
   assert.deepEqual(f.runs[0].subs.map((s) => [s.count, s.alpha, s.color, s.cull]), p.subs.map((s, i) => [at[i][1], lptAlphaOf(s), s.color, s.cull]));
   assert.deepEqual(f.runs[0].subs.map((s) => s.tex), p.subs.map((s) => d.lpt._atlases.get(`${s.atlas}|`).tex));
   assert.equal(LPT_REGATHER_M, 3);
@@ -1002,7 +1002,7 @@ test('LPT1 the hosts: world.js and exterior.js stand the trees behind the mod\'s
   // PIN MOVED (ECOTONE1, 2026-10-07): by the archive the flat is drawn in - a border's flat is a neighbour climate's
   // PIN MOVED (AUDIT PRECIP HOST-7): logged wild, and marked by the log's grouping (scenes/pixelBuild.js groupFlats) - the build's and a re-skin's
   assert.match(w, /addFlat\(archive, f\.record, f\.x, f\.y, f\.z, \{ wild: base, tree \}\);/, 'the terrain layout\'s flats logged wild');
-  assert.match(w, /if \(log\[j\]\.wild != null\) wild\.add\(`\$\{k\}#\$\{g\.length\}`\);/, '...and marked');
+  assert.match(w, /if \(f\.wild != null\) wild\.add\(`\$\{key\}#\$\{i\}`\);/, '...and marked');
   assert.match(w, /wild\[i\] = g\.wild\.has\(`\$\{k\}#\$\{i\}`\) \? 1 : 0;\n\s+const v = lptVariety\(g\.px, g\.py, c\[0\], c\[2\], !wild\[i\]\)\.scale;\n[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*if \(fit && !wild\[i\]\) fit\[i\] = Math\.min\(fit\[i\], lptTrunkCap\([^\n]*\n\s+scales\[i\] = \(fit \? Math\.min\(v, fit\[i\]\) : v\) \/ LPT_SCALE_MAX;/);   // PIN MOVED (LPT-FIT): the variety read into `v`, the far picture the lesser of it and the tree's fit; PIN MOVED (FB1020c TRUNK-FIT): that fit the lesser of the crown's and, for a location's tree, the trunk's
   assert.match(x, /buildTreeSet\(0, 0, lptGroups\)/, 'the location host: one set, none of it wild');
   assert.match(x, /lptGroups\.push\(\{ h: lptHandles\.length - 1, centers, wild: null \}\);/);
@@ -1063,4 +1063,53 @@ test('Tamriel Lands uses authored near and far trees by archive and season witho
     assert.equal(frames.at(-1).runs[0].run.handle, far);
     assert.equal(frames.at(-1).runs[0].drawCount, 1);
   }
+});
+
+test('Library geometry is ready at publication and shared across records without another upload on return', async () => {
+  const d = door();
+  const statics = () => d.calls.filter(c => c[0] === 'bufferData' && c[3] === 'STATIC_DRAW');
+  await d.lpt.load();
+  assert.equal(statics().length, 0);
+  const p = d.lpt.proto(504, 12);
+  const first = await d.lpt.farPicture(p);
+  assert.equal(statics().length, 2);
+  assert.equal(first.geometry.subs[0][0], 0);
+  const m = d.lpt._lpt.meshes[p.mesh];
+  assert.equal(statics()[0][2].length, m.vertices * 32);
+  assert.equal(statics()[1][2].length, 2 * Math.max(...m.subs.map(([at, n]) => at + n)));
+  // A second installed record can share a model and paint a different far picture.
+  const equivalent = { ...p, key: p.key + '_variant', record: 22 };
+  const other = await d.lpt.farPicture(equivalent);
+  assert.equal(other.geometry, first.geometry);
+  assert.equal(await d.lpt.farPicture(p), first);
+  assert.equal(statics().length, 2);
+  d.lpt.destroy();
+  assert.equal(await d.lpt.load(), null);
+  assert.equal(await d.lpt.farPicture(p), null);
+  assert.equal(d.calls.filter(c => c[0] === 'deleteBuffer').length, 3);
+});
+
+test('Streamed trees use the prepared local indices and share a VAO between consecutive draws of one form', () => {
+  const { r, calls, frame, gl } = treeFrame(null);
+  frame.gpu.indexType = gl.UNSIGNED_SHORT;
+  const first = { id: 'first form' }, second = { id: 'second form' };
+  const run = frame.runs[0];
+  frame.runs = [first, first, second, first].map((vao) => ({ ...run, vao }));
+  calls.length = 0;
+  r._drawLowPolyTrees(frame);
+  assert.deepEqual(calls.filter(c => c[0] === 'bindVertexArray').map(c => c[1]), [first, second, first, null]);
+  const draws = calls.filter(c => c[0] === 'drawElementsInstanced');
+  assert.ok(draws.length >= 4);
+  assert.ok(draws.every(call => call[3] === gl.UNSIGNED_SHORT));
+});
+
+test('Destroying a streamed tree library releases its CPU packs even when a previously drawn frame still holds the GPU owner', () => {
+  const { gl } = recordingGl();
+  const bytes = new Uint8Array(3 * 32 + 6), mesh = { vertex: 0, vertices: 3, index: 0, subs: [[0,3]] };
+  const sources = [{ mesh, bin: bytes, vertexBytes: 96 }];
+  const gpu = new TreeLibraryGpu(gl, { meshes: [mesh], vertexBytes: 96 }, null, sources);
+  gpu.prepare(0);
+  gpu.destroy();
+  assert.equal(gpu.resident.size, 0);
+  assert.deepEqual([gpu.sources, gpu.bin, gpu.index, gpu.instanceBuffer], [null, null, null, null]);
 });

@@ -324,8 +324,8 @@
   {
     "name": "ARENA2-SOUND-RATE",
     "file": "src/systems/arena/arenaSound.js",
-    "old": "      for (const [k, x] of Object.entries(all)) if (!audio.registerSamples(k, x, ARENA_SOUND_RATE)) return false;",
-    "new": "      for (const [k, x] of Object.entries(all)) if (!audio.registerSamples(k, x, 11025)) return false;",
+    "old": "    if (!audio?.registerSamples?.(key, samples, ARENA_SOUND_RATE)) {",
+    "new": "    if (!audio?.registerSamples?.(key, samples, 11025)) {",
     "tests": [
       "test/systems/arena/arena2_crowd.test.js"
     ]

@@ -652,8 +652,8 @@
   {
     "name": "WW7-10-way-unbounded",
     "file": "src/scenes/naval/worldLanes.js",
-    "old": "        if (ng >= g[nk] || ng > CROSS_BAY_PATH_PX) continue;",
-    "new": "        if (ng >= g[nk]) continue;",
+    "old": "if (ng > CROSS_BAY_PATH_PX) continue;",
+    "new": "// The crossing is unbounded.",
     "tests": [
       "test/world/worldWide/ww7_cross.test.js"
     ],

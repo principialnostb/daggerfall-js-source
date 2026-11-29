@@ -17,7 +17,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { GLOBAL_SCALE } from '../../src/world/meshReader.js';
-import { staticBuildingBox, staticBuildingWorldAabb, staticBuildingsHasHit } from '../../src/world/staticBuildings.js';
+import { createStreamedBuildingTargets, staticBuildingBox, staticBuildingWorldAabb, staticBuildingsHasHit } from '../../src/world/staticBuildings.js';
 import { isCityGate, CITY_GATE_OPEN_MODEL_ID, CITY_GATE_CLOSED_MODEL_ID } from '../../src/world/rmbLayout.js';
 import { makeCityGate, updateCityGate } from '../../src/world/city/cityGate.js';
 import { collectBlockFlats, EDITOR_FLATS_ARCHIVE } from '../../src/world/rmbFlats.js';
@@ -521,4 +521,41 @@ test('AUDIT 64 F17: layoutInterior carries ObjectType, and 41409 climbs only as 
     'DaggerfallInterior.cs:500 gates the whole AddFurnitureAction chain on the same clause');
   assert.ok(gate < c.indexOf('if (isShopShelfModel(p.modelIdNum)) {'),
     'and it sits ahead of the shelf/house-container chain it gates');
+});
+
+test('streamed building boxes reuse a settled frame and follow pixel replacement and origin shifts', () => {
+  const building = (recordIndex) => ({ recordIndex, aabb: { min: [1, 2, 3], max: [4, 5, 6] } });
+  const a = { px: 1, py: 2, buildings: [building(10)] };
+  const b = { px: 2, py: 2, buildings: [building(20)] };
+  const pixels = new Map([['1,2', a], ['2,2', b]]);
+  const offset = [0, 0, 0];
+  const boxes = createStreamedBuildingTargets(pixels, {
+    pixelTranslation(x, y, out) {
+      out[0] = 100 * x + offset[0];
+      out[1] = offset[1];
+      out[2] = 100 * y + offset[2];
+      return out;
+    },
+  });
+  const first = boxes();
+  assert.equal(boxes(), first);
+  assert.deepEqual(first.map(row => row.pixelKey), ['1,2', '2,2']);
+  assert.deepEqual(first[0].aabb.min, [101, 2, 203]);
+
+  pixels.set('1,2', { ...a, buildings: [building(11)] });
+  const replaced = boxes();
+  assert.deepEqual(replaced.map(row => row.recordIndex), [11, 20]);
+  assert.equal(replaced[1], first[1]);
+
+  offset[0] = -100;
+  offset[1] = 7;
+  offset[2] = -50;
+  const rebased = boxes();
+  assert.deepEqual(rebased[0].aabb, { min: [1, 9, 153], max: [4, 12, 156] });
+  assert.deepEqual(first[0].aabb.min, [101, 2, 203]);
+
+  pixels.delete('1,2');
+  assert.deepEqual(boxes().map(row => row.recordIndex), [20]);
+  pixels.clear();
+  assert.deepEqual(boxes(), []);
 });

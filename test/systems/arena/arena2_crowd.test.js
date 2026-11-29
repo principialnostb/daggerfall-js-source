@@ -282,6 +282,31 @@ test('ARENA2 sound: the driver builds once off the archive\'s voices, plays the 
   assert.equal(createArenaSound(null).ensure(), false);
 });
 
+test('crowd preparation preserves an early cue, all PCM samples, and one registration per clip', async () => {
+  const reference = synthArenaSounds([VOICES[0]]);
+  const registered = new Map(), shots = [];
+  const driver = createArenaSound({
+    samplesOf: i => i === 441 ? VOICES[0] : null,
+    registerSamples(key, samples, rate) {
+      assert.equal(rate, ARENA_SOUND_RATE);
+      assert.equal(registered.has(key), false);
+      registered.set(key, samples);
+      return true;
+    },
+    playOneShot: key => shots.push(key),
+  });
+  let finish;
+  driver.prepare(() => new Promise(resolve => { finish = resolve; }));
+  driver.prepare(() => assert.fail('second worker'));
+  driver.cue([{ s: 'cheer', v: 1 }]);
+  assert.deepEqual(shots, ['arena:cheer']);
+  assert.deepEqual([...registered.keys()], shots);
+  finish({ ...reference });
+  await Promise.resolve();
+  assert.equal(driver.ensure(), true);
+  for (const [key, samples] of Object.entries(reference)) assert.deepEqual(registered.get(key), samples);
+});
+
 test('ARENA2 sound: nothing new ships - no crowd file in public/, the engine\'s door reads the player\'s own archive', () => {
   const sfx = readdirSync(new URL('../../../public/sfx/', import.meta.url));
   assert.ok(!sfx.some((f) => /arena|crowd|cheer|boo|applause/i.test(f)));

@@ -145,7 +145,7 @@ import { shardMatrix } from '../world/deadlandsLand.js';   // WB6b: the floor's 
 import { createGateStand, NO_XA } from './gate/gateStand.js';   // WB3b/WB6b: the court and its land stood into the context - WB14b: the night's (out of this host)   // ROAD-B (b3): UnderwaterFog + WeatherManager.DungeonFogSettings
 import { createWeaponRig, envAttack, sheetHolderOf } from '../combat/weapon/weaponRig.js';   // MW-MAP1: the held map's holder, off the interior arm
 import { fpArm } from '../combat/fpArm.js';   // MW-MOUNT: a displayed item's Morrowind picture, from the build that stands
-import { ArrowFlight, playerArrowHitFoe } from '../combat/arrowFlight.js';   // C13: visible interior arrows; AUDIT 39 (#64): and the shaft that LANDS
+import { ArrowFlight, arrowFoeTargets, pruneStuckArrows, playerArrowHitFoe } from '../combat/arrowFlight.js';   // C13: visible interior arrows; AUDIT 39 (#64): and the shaft that LANDS
 import { calculateAttackDamage, dice100 } from '../combat/formulas.js';   // AUDIT 39 (#64/#65): the interior arrow's damage, both ways   // ROAD-B: the two exterior-door bash rolls
 import { WEAPON_REACH, weaponPoseOf, applyWeaponPose as setWeaponPose } from '../combat/playerWeapon.js';   // ROAD-B: AttemptExteriorDoorBash rides the SWING's reach, not the click's; HARD2c: the sheath+hand pair, aliased because this host's own seam method carries the same name
 import { inflictPoison } from '../systems/poisons.js';   // AUDIT 39 (#64/#65): a poisoned shaft doses its mark
@@ -10923,7 +10923,7 @@ export function createWorldModes(host) {
       if (isEgHall(dungeonLoc)) dungeonCtx.egSpanCull?.(proj, view);   // EG-G2: the Spire's pieces batched a kind and culled against this frame's frustum (scenes/eliteGates/egPieceBatch.js) - every one noShadow, so the shadow record never moves with a cull
       if (isEgHall(dungeonLoc)) egOccludeFrame(mwv, dt);   // EG-ZN (section 11.8): the rock between the camera and my body dithered out
       if (dungeonCtx.staticBatch) renderer.drawMesh(dungeonCtx.staticBatch, BATCH_IDENTITY, null);   // PERF5: the level's static models, one call per texture
-      for (const d of dungeonCtx.drawList) if (!d._batched) renderer.drawMesh(d.mesh, d.matrix, d.texRemap ?? dungeonCtx.texRemap);   // AUDIT PRE-MERGE 1003 W4: a climate-free model's own table
+      for (const d of dungeonCtx.individualDraws) renderer.drawMesh(d.mesh, d.matrix, d.texRemap ?? dungeonCtx.texRemap);   // AUDIT PRE-MERGE 1003 W4: a climate-free model's own table
       for (const d of dungeonCtx.dynamicDraws) if (!d.hidden && !d.culled) renderer.drawMesh(d.gpu, d.object.matrix, d.texRemap ?? dungeonCtx.texRemap, d.noShadow ? DRAW_NO_SHADOW : DRAW_SHADOW);   // AUDIT SD II (L2 F11): a draw that says it is hidden (the Hour's gone steps and bodies) is no draw, and no shadow's record; SD-LOOK: a draw's own texRemap (a state's records), `noShadow` (a part that turns rebuilds no cube) and `culled` (a stage out of sight) - each read only where a draw carries it
       host.drawModeMeshes?.();   // CSA-C: a boat on the dungeon's water
       drawCrownHall({ proj, view, eye: mwv.eye });   // CROWN-HALL: the throne room's board, chest and banners - opaque, before the flats
@@ -11066,7 +11066,7 @@ export function createWorldModes(host) {
       host.drawCardRegulars?.({ proj, view, eye: mwv.eye });   // CARDS4b: the card table's regulars, in their chairs
     } finally { renderer.flushCharacterSpriteBatch?.(); }   // MWNPC2: every body's picture in one bind of the sprite target
     if (interiorCtx.staticBatch) renderer.drawMesh(interiorCtx.staticBatch, BATCH_IDENTITY, null);   // PERF6: the room's static models, one call per texture
-    for (const d of interiorCtx.drawList) if (!d._batched) renderer.drawMesh(d.mesh, d.matrix, interiorCtx.texRemap);
+    for (const d of interiorCtx.individualDraws) if (!d._batched) renderer.drawMesh(d.mesh, d.matrix, interiorCtx.texRemap);
     // WM4b: the mill's machinery turns at Kamer's rate, in here too.
     for (const r of interiorCtx.rotors) {
       // #33: the rotors are movers too - the DRAW below still paints them
@@ -11093,68 +11093,70 @@ export function createWorldModes(host) {
     // world.js's, sourced from this host's own motor and pool.
     // (#64): and the fifth is the PLAYER's shaft, which no non-dungeon
     // host resolved at all.
-    interiorArrows.update(dt, {
-      playerFeet: player.pos,
-      playerHeight: player.height,   // ROAD-H tail (review): the contact is the LIVE capsule (crouch 0.9, ride 2.6) - the THIRD ArrowFlight host, which the lane's outdoor pair got and this one did not
-      onPlayerHit: (m) => {
-        const shooter = m.shooterFoe;
-        tallySkill(playerEntity, SKILLS.Dodging, 1);
-        const dmg = shooter && !shooter.dead ? calculateAttackDamage(shooter.entity, playerEntity, {
-          weapon: m.weapon,
-          blowInfo: m.aimed ? aimedBlowInfo(m) : null,   // TELL6d: an aimed shot's x1.4
-          onInflictPoison: (att, tgt, pt) => inflictPoison(playerEntity, pt, false, { currentMinute: Math.floor(interiorTicker.ownMinutes) }),
-          say: (l) => say(l),
-        }) : 0;
-        if (dmg > 0) {
-          hurtPlayer(playerEntity, dmg);
-          audio.playOneShot(hitSoundFor(m.weapon), PLAYER_HIT_VOLUME);   // AUDIT 58: PlayerFootsteps.cs:330-344 - the blow that lands ON the player is volumeScale 1, not EnemySounds' 1.1
-          // AUDIT 39r: and the FLASH, which this arm was copied without.
-          // An arrow reaches the player through BowDamage ->
-          // ApplyDamageToPlayer -> SendDamageToPlayer, the same door as
-          // a blow (world.js:"FE1: the HUD escorting"'s own wave-46 note); the interior
-          // MELEE hit already flashes inside exteriorFoes, so only this
-          // arm - which applies its own damage - was missing it.
-          flashPlayerDamage(dmg);   // BA1: RemoveHealth carries the amount
-          playPlayerVoice(audio, playerPainVoice(playerEntity, dmg));
-          surfacePlayer();
-        }
-        addItem(playerEntity.items, bowDamageArrow());   // BowDamage: the arrow is recoverable from the target; MAC-N1: minted, not a bare literal
-      },
-      // AUDIT 58 (review): BOTH pools, through the one join. This read
-      // `interiorFoes.foes` alone, so a shaft loosed at a watchman
-      // `spawnCityGuardsInside` had stood in the room met nothing and
-      // died on geometry (arrowFlight.js:"const foeImpact =" is a shaft's ONLY
-      // foe-contact path) - after the loose had already spent the
-      // Arrow and tallied Archery, and while this host's MELEE ray hit
-      // the same watchman. DFU makes no pool distinction: DoCollision
-      // (DaggerfallMissile.cs:357-395) takes whatever
-      // DaggerfallEntityBehaviour the struck collider carries and
-      // AssignBowDamageToTarget (:661-688) hands it on. Both sibling
-      // hosts already feed both of theirs.
-      foeTargets: interiorFoePool().filter((t) => !t.dead && t.ai).map((t) => ({ feet: t.ai.feet, ref: t })),
-      onFoeHit: (m, t) => interiorFoes?.arrowHitFoe(m, t),
-      onPlayerArrowHitFoe: (m, t) => playerArrowHitFoe(m, t, {
-        playerEntity, playerWeapon: interiorWeapon.playerWeapon, playerFeet: player.pos,
-        // ...and the damage door splits by pool the same way this
-        // host's sinks do (`insideFoeSinks`), so a killed watchman
-        // runs the crime and the corpse in the pool that owns it.
-        dealDamage: (f, d) => (f._encounter
-          ? interiorFoes?.damageFoe(f, d, player.pos, m.dir, { kind: 'arrow', weapon: m.weapon ?? null })   // AUDIT FEUD 2: the bow (a metal weakness rides to a puppet's owner)   // WORLD6b-iii(e): the kind rides the hit
-          : interiorGuards?.hurtGuard(f, d, player.pos, m.dir, { kind: 'arrow' })),   // TELL1: a shaft's weight on a wind-up
-        audio, hitEffects: interiorHitEffects, say: (l) => say(l),
-        onInflictPoison: (att, tgt, pt) => (t._encounter ? interiorFoes?.poisonFoe(t, pt) : inflictPoison(tgt, pt, false, { currentMinute: Math.floor(interiorTicker.ownMinutes) })),   // WORLD6b-iii(e): the pool's one poison door, split by pool as the damage door above
-        // AUDIT 58: WeaponManager.cs:630 after the damage fork - a
-        // zero-damage shaft still enrages its mark and the room.
-        // ROAD-G G1 (review): the interior WATCH carries the pair now
-        // (cityGuards.js:"function handleAttackFromPlayer"), so this seam splits by pool exactly
-        // as `dealDamage` above it does rather than dropping the
-        // non-encounter half - the zero-damage SWING already reaches
-        // that door (cityGuards.js:"damageGuard(foe, 0, playerFeet, null)") and the shaft owes the same.
-        onAttackFromPlayer: (f) => (f._encounter
-          ? interiorFoes?.attackFromPlayer(f, player.pos, 'arrow')   // AUDIT WORLD6b-iii(e) A2: the pool's one door, the shaft's kind on it
-          : interiorGuards?.handleAttackFromPlayer(f, player.pos)),
-      }),
-    });
+    if (interiorArrows.arrows.length) {
+      interiorArrows.update(dt, {
+        playerFeet: player.pos,
+        playerHeight: player.height,   // ROAD-H tail (review): the contact is the LIVE capsule (crouch 0.9, ride 2.6) - the THIRD ArrowFlight host, which the lane's outdoor pair got and this one did not
+        onPlayerHit: (m) => {
+          const shooter = m.shooterFoe;
+          tallySkill(playerEntity, SKILLS.Dodging, 1);
+          const dmg = shooter && !shooter.dead ? calculateAttackDamage(shooter.entity, playerEntity, {
+            weapon: m.weapon,
+            blowInfo: m.aimed ? aimedBlowInfo(m) : null,   // TELL6d: an aimed shot's x1.4
+            onInflictPoison: (att, tgt, pt) => inflictPoison(playerEntity, pt, false, { currentMinute: Math.floor(interiorTicker.ownMinutes) }),
+            say: (l) => say(l),
+          }) : 0;
+          if (dmg > 0) {
+            hurtPlayer(playerEntity, dmg);
+            audio.playOneShot(hitSoundFor(m.weapon), PLAYER_HIT_VOLUME);   // AUDIT 58: PlayerFootsteps.cs:330-344 - the blow that lands ON the player is volumeScale 1, not EnemySounds' 1.1
+            // AUDIT 39r: and the FLASH, which this arm was copied without.
+            // An arrow reaches the player through BowDamage ->
+            // ApplyDamageToPlayer -> SendDamageToPlayer, the same door as
+            // a blow (world.js:"FE1: the HUD escorting"'s own wave-46 note); the interior
+            // MELEE hit already flashes inside exteriorFoes, so only this
+            // arm - which applies its own damage - was missing it.
+            flashPlayerDamage(dmg);   // BA1: RemoveHealth carries the amount
+            playPlayerVoice(audio, playerPainVoice(playerEntity, dmg));
+            surfacePlayer();
+          }
+          addItem(playerEntity.items, bowDamageArrow());   // BowDamage: the arrow is recoverable from the target; MAC-N1: minted, not a bare literal
+        },
+        // AUDIT 58 (review): BOTH pools, through the one join. This read
+        // `interiorFoes.foes` alone, so a shaft loosed at a watchman
+        // `spawnCityGuardsInside` had stood in the room met nothing and
+        // died on geometry (arrowFlight.js:"const foeImpact =" is a shaft's ONLY
+        // foe-contact path) - after the loose had already spent the
+        // Arrow and tallied Archery, and while this host's MELEE ray hit
+        // the same watchman. DFU makes no pool distinction: DoCollision
+        // (DaggerfallMissile.cs:357-395) takes whatever
+        // DaggerfallEntityBehaviour the struck collider carries and
+        // AssignBowDamageToTarget (:661-688) hands it on. Both sibling
+        // hosts already feed both of theirs.
+        foeTargets: arrowFoeTargets(interiorFoePool()),
+        onFoeHit: (m, t) => interiorFoes?.arrowHitFoe(m, t),
+        onPlayerArrowHitFoe: (m, t) => playerArrowHitFoe(m, t, {
+          playerEntity, playerWeapon: interiorWeapon.playerWeapon, playerFeet: player.pos,
+          // ...and the damage door splits by pool the same way this
+          // host's sinks do (`insideFoeSinks`), so a killed watchman
+          // runs the crime and the corpse in the pool that owns it.
+          dealDamage: (f, d) => (f._encounter
+            ? interiorFoes?.damageFoe(f, d, player.pos, m.dir, { kind: 'arrow', weapon: m.weapon ?? null })   // AUDIT FEUD 2: the bow (a metal weakness rides to a puppet's owner)   // WORLD6b-iii(e): the kind rides the hit
+            : interiorGuards?.hurtGuard(f, d, player.pos, m.dir, { kind: 'arrow' })),   // TELL1: a shaft's weight on a wind-up
+          audio, hitEffects: interiorHitEffects, say: (l) => say(l),
+          onInflictPoison: (att, tgt, pt) => (t._encounter ? interiorFoes?.poisonFoe(t, pt) : inflictPoison(tgt, pt, false, { currentMinute: Math.floor(interiorTicker.ownMinutes) })),   // WORLD6b-iii(e): the pool's one poison door, split by pool as the damage door above
+          // AUDIT 58: WeaponManager.cs:630 after the damage fork - a
+          // zero-damage shaft still enrages its mark and the room.
+          // ROAD-G G1 (review): the interior WATCH carries the pair now
+          // (cityGuards.js:"function handleAttackFromPlayer"), so this seam splits by pool exactly
+          // as `dealDamage` above it does rather than dropping the
+          // non-encounter half - the zero-damage SWING already reaches
+          // that door (cityGuards.js:"damageGuard(foe, 0, playerFeet, null)") and the shaft owes the same.
+          onAttackFromPlayer: (f) => (f._encounter
+            ? interiorFoes?.attackFromPlayer(f, player.pos, 'arrow')   // AUDIT WORLD6b-iii(e) A2: the pool's one door, the shaft's kind on it
+            : interiorGuards?.handleAttackFromPlayer(f, player.pos)),
+        }),
+      });
+    } else pruneStuckArrows(interiorDropped);
     host.drawModeMeshes?.();   // CSA-C: a boat UpdateBoatVisibility keeps active indoors (placed inside this pixel - kept bug for bug: a building shows its dungeon's boat)
     interiorArrows.draw(renderer, interiorCtx.texRemap);
     interiorDecor.draw(renderer, interiorCtx.texRemap);   // DECOR1c: the placed models, in the room's own climate
@@ -13873,7 +13875,7 @@ export function createWorldModes(host) {
     get dungeonCtx() { return dungeonCtx; },
     /** PARTY-PING: the plaque's list and its words, so a coffin, a shelf and a door are named as the plaque names them. */
     pingLook() { return mode === 'dungeon' ? { targets: dungeonCtx?.dungeonActivationTargets?.() ?? [], name: (k) => dungeonCtx?.hoverName?.(k)?.title ?? '' } : mode === 'interior' ? { targets: interiorActivationTargets(), name: (k) => interiorHoverName(k)?.title ?? '' } : mode === 'exterior' ? { targets: exteriorActivationTargets().targets, name: (k) => exteriorHoverName(k)?.title ?? '' } : null; },
-    buildingBoxes() { return buildingTargets?.() ?? []; },
+    buildingBoxes(...region) { return buildingTargets?.(...region) ?? []; },
     /** OH-E: the location being laid out, or null (see `layingOutLoc`). */
     get layingOutLocation() { return layingOutLoc; },
     /** PROF2 (bible/06-Systems/Professions-Arc.md 23): THE FORGE THE PLAYER STANDS AT - a Weaponsmith's or an Armorer's

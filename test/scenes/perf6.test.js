@@ -7,6 +7,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { individualStaticDraws } from '../../src/render/staticBatch.js';
+import { createBaseRoom } from '../../src/scenes/decor/decorBase.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = (p) => readFileSync(join(root, p), 'utf8');
@@ -22,8 +24,42 @@ test('PERF6 pins: the interior context remaps every model before the list, adds 
   assert.match(c, /get staticBatch\(\) \{[^\n]*\n\s+if \(!staticBuilt\) \{ staticBuilt = true; const m = staticBuilder\.finish\(\); staticBatch = m \? renderer\.createMesh\(m\) : null; \}/);
   assert.match(c, /if \(staticBatch\) \{ renderer\.destroyMesh\(staticBatch\); staticBatch = null; \}/);
   assert.match(c, /dynamicDraws\.push\(\{ gpu, object: actions\.addDoor\(cpu, parent\(d\.matrix\)\) \}\);/, 'the doors stay dynamic');
+  assert.match(c, /const individualDraws = individualStaticDraws\(drawList\);\s+base\?\.trackIndividualDraws\(individualDraws\);/, 'editable furniture tracks the prepared list');
+  const preview = read('src/scenes/interior.js');
+  assert.match(preview, /if \(ctx\.staticBatch\) renderer\.drawMesh\(ctx\.staticBatch, BATCH_IDENTITY, null\);\s+for \(const d of ctx\.individualDraws\) renderer\.drawMesh\(d\.mesh, d\.matrix, ctx\.texRemap\);/);
+  assert.ok(preview.includes('drawList: ctx.drawList, dynamicDraws: ctx.dynamicDraws'), 'the automap keeps individual placements');
   const w = read('src/scenes/worldModes.js');
-  assert.match(w, /if \(interiorCtx\.staticBatch\) renderer\.drawMesh\(interiorCtx\.staticBatch, BATCH_IDENTITY, null\);[^\n]*\n\s+for \(const d of interiorCtx\.drawList\) if \(!d\._batched\) renderer\.drawMesh\(d\.mesh, d\.matrix, interiorCtx\.texRemap\);/);
+  assert.match(w, /if \(interiorCtx\.staticBatch\) renderer\.drawMesh\(interiorCtx\.staticBatch, BATCH_IDENTITY, null\);[^\n]*\n\s+for \(const d of interiorCtx\.individualDraws\) if \(!d\._batched\) renderer\.drawMesh\(d\.mesh, d\.matrix, interiorCtx\.texRemap\);/);
   assert.match(w, /for \(const r of interiorCtx\.rotors\) \{/, 'the machinery turns as before');
   assert.match(w, /for \(const d of interiorCtx\.dynamicDraws\) renderer\.drawMesh\(d\.gpu, d\.object\.matrix, interiorCtx\.texRemap\);/, 'the doors draw as before');
+});
+
+test('editable furniture keeps the submitted placements in automap order when hidden and restored', () => {
+  for (const batchedShell of [true, false]) {
+    const chair = { key: 'm0:41100' }, table = { key: 'm1:41032' };
+    const shell = { _batched: batchedShell };
+    const drawList = [chair, shell, table];
+    const base = createBaseRoom({ drawList, batches: () => [], lights: () => [], collider: null });
+    for (const draw of [chair, table]) base.addModel(draw.key, { draw });
+    const individual = individualStaticDraws(drawList);
+    base.trackIndividualDraws(individual);
+
+    function check(expected) {
+      assert.deepEqual(drawList, expected);
+      const visible = expected.filter((draw) => !draw._batched);
+      assert.equal(individual.length, visible.length);
+      for (let i = 0; i < visible.length; i++) assert.equal(individual[i], visible[i]);
+    }
+
+    check([chair, shell, table]);
+    base.setHidden([chair.key, table.key]);
+    check([shell]);
+    assert.equal(base.hide(table.key), false);
+    base.show(table.key);
+    check([shell, table]);
+    base.setHidden([]);
+    check([shell, table, chair]);
+    assert.equal(base.show(chair.key), false);
+    check([shell, table, chair]);
+  }
 });

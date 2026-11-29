@@ -5,9 +5,10 @@ import {setPref,resetPrefs} from '../../src/systems/uiPrefs.js';
 import {FEATURES,checkFeature} from '../../src/systems/features.js';
 import {CHAR_PIXEL_TIERS} from '../../src/systems/charPixel.js';
 import {pixelWorldDraw,pixelWorldMesh,worldPixelActive,withFixturePixelTarget} from '../../src/render/worldPixelLayer.js';
-import {identity} from '../../src/world/mat4.js';
+import {withFurnishingPixelBatch,flushFurnishingPixels} from '../../src/render/furnishingPixelBatch.js';
+import {identity,transformPoint} from '../../src/world/mat4.js';
+import {boxCorners,drawPixelatedCharacters} from '../../src/render/charPixelLayer.js';
 import {drawCampPixelFlame,drawCampPixelFlameShells} from '../../src/scenes/campfirePixelFlame.js';
-import {drawPixelatedCharacters} from '../../src/render/charPixelLayer.js';
 import {Renderer} from '../../src/render/renderer.js';
 
 test('objects use shared tiers and saved environment preferences are ignored',()=>{
@@ -66,13 +67,93 @@ function passRenderer(){
 }
 test('an object enters the shared pass once and restores projection and recursion state',()=>{
  resetPrefs();const {r,written,bindings}=passRenderer(),P=r._proj;let draws=0;
+ const camera=r._meshFrameMatrices={program:r.program,proj:Float32Array.from(P)};
  r.drawMesh=(mesh,m,remap,options)=>{
   assert.equal(worldPixelActive(r),true);
+  assert.deepEqual(camera.proj,r._proj,'mesh camera uses the temporary projection');
   assert.equal(pixelWorldMesh(r,mesh,m,remap,options),false);draws++;
  };
- assert.equal(pixelWorldMesh(r,{pixelKind:'objects'},identity(),null,{}),true);
+ assert.equal(pixelWorldMesh(r,{pixelKind:'objects',bounds:[0,0,0,.25]},identity(),null,{}),true);
+ assert.deepEqual(camera.proj,P,'mesh camera returns to the projection restored on the GL program');
  assert.equal(bindings.get(23),'snow-mask','target allocation must preserve world data units');
  assert.equal(draws,1);assert.equal(written.length,1);assert.equal(r._proj,P);assert.equal(worldPixelActive(r),false);
+});
+
+test('disjoint opaque furnishings share a target without changing raster or resolve scissors', () => {
+ resetPrefs();
+ function run(group) {
+  const {r}=passRenderer(), gl=r.gl, world={};
+  r._worldFixtureDestination={framebuffer:world, viewport:[13,7,1440,1080]};
+  let fbo=world, rect, targets=0;
+  const log={raster:[], clear:[], resolve:[]};
+  gl.createFramebuffer=()=>({});
+  gl.bindFramebuffer=(_,v)=>{if (v!==world && fbo===world) targets++; fbo=v;};
+  gl.scissor=(...q)=>{rect=q};
+  gl.clear=()=>log.clear.push(rect);
+  gl.drawArrays=()=>{assert.equal(fbo, world);log.resolve.push(rect)};
+  const put=(x,i)=>{
+   const m=identity(); m[12]=x;
+   const draw=()=>{assert.notEqual(fbo,world); log.raster.push([i,rect]);};
+   pixelWorldDraw(r,'objects',{bounds:[0,0,0,.04]},m,draw,1,null,null,false,true);
+  };
+  const series=()=>{
+   put(-.7,1);put(.15,2);put(-.69,3);put(.8,4);
+   flushFurnishingPixels(r);
+   assert.equal(fbo,world);
+   assert.equal(log.resolve.length,4);
+  };
+  if (group) withFurnishingPixelBatch(r,series); else series();
+  assert.equal(r._furnishingPixelBatch,undefined);
+  return {log,targets};
+ }
+ const single=run(false), grouped=run(true);
+ assert.deepEqual(grouped.log,single.log);
+ assert.equal(single.targets,4);assert.equal(grouped.targets,2);
+});
+
+test('a failed furnishing draw or resolve restores the world target, culling, scissor and texture unit', () => {
+ resetPrefs();
+ for (const failure of ['geometry','resolve','prepare']) {
+  const {r}=passRenderer(), gl=r.gl;
+  const target={framebuffer:{},viewport:[13,7,1440,1080]};
+  r._worldFixtureDestination=target;
+  gl.enable(gl.CULL_FACE);
+  let fbo, viewport, unit, resolved=0;
+  gl.bindFramebuffer=(_,v)=>{fbo=v}; gl.viewport=(...v)=>{viewport=v};
+  gl.activeTexture=v=>{unit=v};
+  gl.drawArrays=()=>{if(failure==='resolve') throw Error(failure);resolved++;};
+  const draw=()=>{
+   if (failure==='geometry') {gl.activeTexture(gl.TEXTURE6);gl.disable(gl.CULL_FACE);throw Error(failure);}
+  };
+  assert.throws(()=>withFurnishingPixelBatch(r,()=>{
+   pixelWorldDraw(r,'objects',{bounds:[0,0,0,.1]},identity(),draw,1,null,null,false,true);
+   if(failure==='prepare') throw Error(failure);
+  }),new RegExp(failure));
+  assert.equal(fbo,target.framebuffer);assert.deepEqual(viewport,target.viewport);
+  assert.equal(unit,gl.TEXTURE0);assert.equal(r._activeUnit,gl.TEXTURE0);
+  assert.equal(gl.isEnabled(gl.SCISSOR_TEST),false);assert.equal(gl.isEnabled(gl.CULL_FACE),true);
+  assert.equal(worldPixelActive(r),false);assert.equal(r._furnishingPixelBatch,undefined);
+  assert.equal(resolved,failure==='prepare'?1:0);
+ }
+});
+
+test('pixel bounds reuse private points while preserving each transformed corner', () => {
+ resetPrefs();
+ const {r} = passRenderer(), other = passRenderer().r;
+ const models = [identity(), Float32Array.from([.3,-.75,1,0, 0,1,.25,0, -2,.1,1,0, .25,1,-2,1])];
+ const center = [.075,-.253,.921], extent = [.312,.02,.718];
+ const sphere = {bounds:[...center,.35]}, footprint = {pixelFootprint:{bounds:{center,extent},area:.4,maxScale:1.5}};
+ let points;
+ for (const model of models) for (const mesh of [sphere,footprint]) {
+  pixelWorldDraw(r, 'objects', mesh, model, () => {});
+  const [x,y,z] = center, [rx,ry,rz] = mesh === sphere ? [.35,.35,.35] : extent;
+  const reference = boxCorners({minX:x-rx,maxX:x+rx,minY:y-ry,maxY:y+ry,minZ:z-rz,maxZ:z+rz}, (a,b,c) => transformPoint(model,a,b,c));
+  assert.deepEqual(r._worldPixelCorners, reference);
+  if (points) points.forEach((p,i) => assert.equal(r._worldPixelCorners[i],p));
+  points ??= [...r._worldPixelCorners];
+ }
+ pixelWorldDraw(other, 'objects', sphere, models[0], () => {});
+ assert.notEqual(other._worldPixelCorners[0], points[0]);
 });
 
 test('fixtures share one viewport and destination, scoped to each batch even after a failure',()=>{
@@ -203,6 +284,44 @@ test('pixelated props keep half-covered blocks and preserve shadows when every b
   rect(720.45, 721.55, 540.45, 540.55);
   assert.equal(written.length, 1);
   assert.equal(draws.length, 1);
+});
+
+
+test('a rigid pixel pass preserves other program bindings and uploads each distinct resolve value',()=>{
+ resetPrefs();
+ const {r}=passRenderer(),gl=r.gl;
+ const constants=[],sizes=[],opacities=[];
+ gl.getUniformLocation=(_p,name)=>name;
+ gl.uniform1i=(name,value)=>constants.push([name,value]);
+ gl.uniform3f=(name,...values)=>{if(name==='uGrid')sizes.push(values);};
+ gl.uniform1f=(name,value)=>{if(name==='uOpacity')opacities.push(value);};
+ const emission=r._tex1Bound={},snow=r._tSnowArr=[1,2,3,4],screen=r._sq={};
+ r._frameStamp=7;r._tFrameStamp=7;r._cFrameStamp=7;
+ let invalidations=0;
+ r._forgetTextureShadows=function(){invalidations++;Renderer.prototype._forgetTextureShadows.call(this);};
+ const m=identity(),mesh={pixelKind:'objects',bounds:[0,0,0,1]};
+ const tex={};
+ r.drawMesh=()=>{
+  assert.equal(r._activeUnit,gl.TEXTURE0);
+  assert.equal(r._tex0Bound,null);
+  r._tex0Bound=tex;
+ };
+ for(let i=0;i<3;i++)pixelWorldMesh(r,mesh,m,null,{});
+ drawCampPixelFlame(r,mesh,m,.47);
+ drawCampPixelFlame(r,mesh,m,.26);
+ assert.deepEqual(constants,[['uColor',0],['uDepth',6],['uSub',2]]);
+ assert.deepEqual(sizes,[[0,0,2]]); assert.deepEqual(opacities,[1,.47,.26]);
+ setPref(WORLD_PIXEL_KEYS.objects,270);
+ try{pixelWorldMesh(r,mesh,m,null,{});}finally{resetPrefs();}
+ assert.deepEqual(sizes,[[0,0,2],[0,0,4]]);
+ assert.deepEqual(constants.at(-1),['uSub',4]);
+ assert.equal(invalidations,0);
+ assert.equal(r._frameStamp,7); assert.equal(r._tFrameStamp,7); assert.equal(r._cFrameStamp,7);
+ assert.equal(r._tex0Bound,null);assert.equal(r._tex1Bound,emission);assert.equal(r._sq,screen);assert.equal(r._tSnowArr,snow);
+ r.drawMesh=()=>{throw Error('draw failed');};
+ assert.throws(()=>pixelWorldMesh(r,mesh,m,null,{}),/draw failed/);
+ assert.equal(invalidations,1);assert.equal(r._tex1Bound,null);assert.equal(r._tFrameStamp,-1);
+ assert.equal(r._activeUnit,null);
 });
 
 test('world and character passes resume drawing when WebGL restores the viewport', () => {
