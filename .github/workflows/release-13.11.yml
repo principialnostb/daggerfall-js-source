@@ -62,7 +62,12 @@ jobs:
           $source = git rev-parse "refs/tags/$tag^{}"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           "source=$source" >> $env:GITHUB_OUTPUT
-          $patch = ([version] $tag.Substring(10)).Build + 1
+          # Reserve numbers from surviving tags, including withdrawn releases.
+          $latestTagPatch = git tag --list 'dfo-1311-v13.11.*' |
+            Where-Object { $_ -match '^dfo-1311-v13\.11\.[1-9]\d*$' } |
+            ForEach-Object { ([version] $_.Substring(10)).Build } |
+            Measure-Object -Maximum
+          $patch = [math]::Max(([version] $tag.Substring(10)).Build, [int]$latestTagPatch.Maximum) + 1
           "version=13.11.$patch" >> $env:GITHUB_OUTPUT
           gh release download $tag --repo $env:RELEASE_REPO --pattern DFO-Online-game.json.gz --dir previous-13.11
       - name: Check and stage the test client

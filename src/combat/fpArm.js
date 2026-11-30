@@ -16,59 +16,20 @@ import { activeAppearanceIdentity, appearanceEditorEnabled } from '../characters
 import { getBodyMorphs, setAppearanceIdentity } from '../characters/bodyMorphs.js';
 import { setPlayerBusyProbe } from '../characters/playerBuildHold.js';   // LOAD-STALL 3
 import { texturedPartBytes } from '../formats/morrowind/mwGarmentMaterials.js';
-import { modDiagnostics } from '../systems/modDiagnostics.js';   // MOD-DIAG1: trace cloak resolution through the live third-person build
-// MW-D8: THE MORROWIND FIRST-PERSON ARM, IN THE GAME.
-//
-// Seven stages of this arc shipped diagnostics and nothing touched the
-// game. This is the wire. It owns no rules: every rule it applies is
-// already ported and pinned in src/formats/morrowind/mwFirstPerson.js and
-// src/formats/morrowind/mwAnim.js, and this file IMPORTS them rather than
-// restating them. That is deliberate - MW7 failed by carrying a second
-// port of one rule, and two copies of a rule drift.
-//
-// WHAT IT DRAWS, as of MW-D12: a TEXTURED pair of arms with the equipped
-// weapon in hand, playing the stance the drawn weapon composes (rule 9),
-// looping it the number of times rule 10's dice say, and running the
-// equip / wind-up / release / follow / unequip sections of the weapon's
-// own long group as the game asks for them. The scope boundary this note
-// used to draw has moved; what is still outside it is in the STATUS
-// block in bible/02-Formats/Morrowind-Rules.md, which is the one list.
-//
-// HOW IT DRAWS, and why this needs no renderer change at all: the port
-// has ALREADY shipped a first-person pass. renderCharacterSprite
-// (render/renderer.js:"this._perfOpen = false;   //") binds an offscreen target with its OWN depth
-// renderbuffer, clears colour AND depth, swaps the frame's proj/view for
-// ones the caller supplies, draws, and restores; drawScreenOverlayQuad
-// (:987) composites it fullscreen with an alpha cut and no depth test.
-// Two recorded rules fall out of that technique for free:
-//
-//   rule 29 - the first-person subtree renders with its OWN field of
-//     view (60 degrees by default). We hand renderCharacterSprite its
-//     own perspective, which is what the proj/view swap is for.
-//   rule 52 - first person gets a bin whose draw CLEARS DEPTH first, so
-//     the arms are never clipped by the world. Here that is structural
-//     rather than emulated: no world geometry is ever drawn into that
-//     framebuffer, so there is nothing to be clipped by.
-//
-// MW-D10: the framing constants this pass USED to borrow from the voxel
-// viewmodel (render/characterSprite.js:"No consumer; kept") are gone with the mapper
-// that needed them. Rule 54 places the camera inside the rig, so there
-// is no distance to push, no drop to apply and no scale to solve - and
-// the viewmodel's two hard-won laws do not transfer either: its camera
-// looks level because ITS pitch is an animation channel, where this one
-// takes the player's pitch through the neck the reference rotates.
+import { modDiagnostics } from '../systems/modDiagnostics.js';   // Use the Morrowind rig's camera and animation rules from mwFirstPerson.js and mwAnim.js. The first-person pass
+// has its own projection and depth buffer. Composite it after the world so nearby walls cannot clip the weapon.
 
 import { createIdleReachMeasure } from './weapon/idleReach.js';
 import { createReachSweeps } from './weapon/reachSweeps.js';
 import { lookAt, multiply, ortho, perspective, transformPoint, trs, wrapAngle } from '../world/mat4.js';
-import { ClimbPose, POSE } from '../player/climb/climbPose.js';   // CLIMB6: the climb's limbs, in the world; TWO-HANDS: its limb law (LIMB_TAU) eases the mirror's compositions
-import { runWeightStep, runPhaseFollow, pumpTarget3D, RUN_3D, mirrorStrike, guardStep, GUARD, pairSpreadAngle, PAIR_SPREAD, easeTo } from './twoHands/handsLaw.js';   // TWO-HANDS: the run's pump, the sprite lane's stroke on the 3D body; a mirrored blow's way across the screen; the guard's weight; TWO-HANDS SPREAD: the pair's arms turned out
-import { strikingSide, mirrorPlan, counterpartName } from './twoHands/mirrorRig.js';   // TWO-HANDS: which fist a hand-to-hand clip throws; the wrists, for the pins; a blade's own bone across
-import { createHeldClips, spellHandLimbs, spellHandStanceStep, drawsIntoSpellHand } from './twoHands/spellHandArm.js';   // SPELL-HAND: a spell in the free hand beside the weapon - the arm it lends, the stance it keeps
-import { gunArmOf, blowTypeOf, gunHoldOf, offStanceTypeOf, gunAimShooting, blowWeaponOf, muzzlePieceOf } from './twoHands/mixedArm.js';   // MIXED-PAIR: a blade and a Pistolet - each hand's blow in its own group, the gun held as a gun
-import { climbRequestToRig, climbRequestToFirstPerson } from './climbRig.js';   // CLIMB6: ...and in each rig's space
-import { seatRequestFor, seatedCamera, saddleRequestFor } from '../player/seatPose.js';   // CARDS2b: the seat in the rig's space; WAGONS3: and the body still on it; COATS3D: and astride
-import { fieldOfView } from '../ui/viewSettings.js';   // CLIMB6: the world lens the arm's hands are matched to
+import { ClimbPose, POSE } from '../player/climb/climbPose.js';   // The climb's limbs, in the world; TWO-HANDS: its limb law (LIMB_TAU) eases the mirror's compositions
+import { runWeightStep, runPhaseFollow, pumpTarget3D, RUN_3D, mirrorStrike, guardStep, GUARD, pairSpreadAngle, PAIR_SPREAD, easeTo } from './twoHands/handsLaw.js';   // The run's pump, the sprite lane's stroke on the 3D body; a mirrored blow's way across the screen; the guard's weight; TWO-HANDS SPREAD: the pair's arms turned out
+import { strikingSide, mirrorPlan, counterpartName } from './twoHands/mirrorRig.js';   // Which fist a hand-to-hand clip throws; the wrists, for the pins; a blade's own bone across
+import { createHeldClips, spellHandLimbs, spellHandStanceStep, drawsIntoSpellHand } from './twoHands/spellHandArm.js';   // A spell in the free hand beside the weapon - the arm it lends, the stance it keeps
+import { gunArmOf, blowTypeOf, gunHoldOf, offStanceTypeOf, gunAimShooting, blowWeaponOf, muzzlePieceOf } from './twoHands/mixedArm.js';   // A blade and a Pistolet - each hand's blow in its own group, the gun held as a gun
+import { climbRequestToRig, climbRequestToFirstPerson } from './climbRig.js';   // ...and in each rig's space
+import { seatRequestFor, seatedCamera, saddleRequestFor } from '../player/seatPose.js';   // The seat in the rig's space; WAGONS3: and the body still on it; COATS3D: and astride
+import { fieldOfView } from '../ui/viewSettings.js';   // The world lens the arm's hands are matched to
 import { CHAR_SPRITE_RT_SIZE } from '../render/renderer.js';
 import { drawHorsePixelated } from '../render/npcPixel.js';
 import { blockPixels, boxCorners, charPixelRows, drawPixelatedCharacters } from '../render/charPixelLayer.js';   // CHAR-PIX1
@@ -90,35 +51,35 @@ import {
   weaponShortGroup, calculateWindUp, releaseStartPoint, EQUIP_KEYS, UNEQUIP_KEYS, isRealWeapon,
   aimingFactor, fpAnimSources, pickAnimSource, anySourceHasGroup, FP_BASE_MODEL, animSourceName,
   gmstValue, GMST_SNEAK_DELTA, sneakOffset,
-  lightRecords, pickTorchRecord, blendMaskBones, overlayTracks, overlaySampler, weaponFlags, MW_TWO_HANDED,   // MW-D51: the held torch
-  pickLanternRecord, hangAnchor, hookOnBone, hangAffine,   // HT-WAIST: the lantern at the waist, and the part that hangs
+  lightRecords, pickTorchRecord, blendMaskBones, overlayTracks, overlaySampler, weaponFlags, MW_TWO_HANDED,   // The held torch
+  pickLanternRecord, hangAnchor, hookOnBone, hangAffine,   // The lantern at the waist, and the part that hangs
   tpAnimSources, TP_BASE_MODEL, playerBodyRows, werewolfHeadRows, MW_UNITS_PER_METER, resolveBodyParts, ARM_PARTS, raceRecords, armorRecords, clothingRecords,
-  appearanceHairPool, distinctAppearanceModels, facePools, femaleHairAsset, spriteHeadProfile, spriteHeadRecords, meshBounds, curatedAnswersFace,   // AUDIT MW-HEADS1: the match stands down where the curated table answers
+  appearanceHairPool, distinctAppearanceModels, facePools, femaleHairAsset, spriteHeadProfile, spriteHeadRecords, meshBounds, curatedAnswersFace,   // The match stands down where the curated table answers
   movementAnimState, composeMovementGroup, MOVEMENT_FALLBACK_SPEED, MOVEMENT_SPEED_CAP, turnAnimSpeed,
   jumpAnimState,
   sourcesKeyTime, sourceVelocityOf,
-  magicEffectRecords, vfxStaticRecords,   // MW-SPELLFX1: the magic effects and the statics their visuals are
-  assembleCreature, creatureAnimSources, creatureRecords, CREA_FLAG,   // MWNPC9: a creature's body
-  posePartClocks, WEAPON_CLASS, MW_WEAPON_CLASS,   // MW-BOW1: the weapon's own clock
-  placeAtBone,   // TWO-HANDS AUDIT 2: a blade placed at rest, for the pair's guard (bladePictureHeight)
+  magicEffectRecords, vfxStaticRecords,   // The magic effects and the statics their visuals are
+  assembleCreature, creatureAnimSources, creatureRecords, CREA_FLAG,   // A creature's body
+  posePartClocks, WEAPON_CLASS, MW_WEAPON_CLASS,   // The weapon's own clock
+  placeAtBone,   // A blade placed at rest, for the pair's guard (bladePictureHeight)
 } from '../formats/morrowind/mwFirstPerson.js';
 import { PART_BONES, dfRaceKeyOf } from '../formats/morrowind/mwNpc.js';
 import { wornBodyMorphSlot } from '../characters/bodyShape.js';
 import { betterBodiesAssetUrls, betterBeastsAssetUrls, robertBodiesFirstPersonAssetUrls } from '../formats/morrowind/mwBetterBodies.js';
 import { firstPersonHandsSource } from '../formats/morrowind/mwBetterBodiesPaths.js';
-import { prepareThumbFist, FIST_GROUP } from '../formats/morrowind/mwThumbFist.js';   // THUMB-FIST: the clenched fist's thumb, Better Bodies'
-import { isHandWraps } from '../characters/handWrapsIds.js';   // HAND-WRAPS: the empty hand, glowing
+import { prepareThumbFist, FIST_GROUP } from '../formats/morrowind/mwThumbFist.js';   // The clenched fist's thumb, Better Bodies'
+import { isHandWraps } from '../characters/handWrapsIds.js';   // The empty hand, glowing
 import { portraitFeatures, headFeatures, hairFeatures, matchFace, FACE_MATCH_VERSION } from '../formats/morrowind/mwFaceMatch.js';
 import { CifRciFile } from '../formats/cifRciFile.js';
 import { DFPalette } from '../formats/dfPalette.js';
 import { raceArt } from '../systems/races.js';
-import { appStorage } from '../systems/appStorage.js';   // DA1: the storage seam
+import { appStorage } from '../systems/appStorage.js';   // The storage seam
 import { modSetting } from '../systems/modSettings.js';
 import { loadWalkAnimationAssets, loadFirstPersonAnimationAssets, loadHitReactionAnimationAssets, loadOpenMWDynamicThirdPersonAnimationAssets, selectOpenMWDynamicAnimationVariants, selectAnimationFamily, isWalkAnimationGroup, isRunAnimationGroup, isWalkVariantEnabled, isRunVariantEnabled, walkVariantForActor, runVariantForActor, remapAnimationGroupKeys, normalizeAnimationGroupKeys, hitReactionTargetGroup, hitReactionTransitionBlend } from '../formats/morrowind/mwWalkAnimationAssets.js';
 import { drawBodyPicture, drawRigSpriteBox, MW_THIRD_PERSON_PIXEL } from '../render/characterSprite.js';
 import { WEAPONS } from '../characters/weapons.js';
 import { materialName } from '../systems/item/itemInfo.js';
-import { modelLookFor } from '../systems/modelLookSource.js';   // MODEL-LOOKS: the player's own 3D look of a piece (a leaf)
+import { modelLookFor } from '../systems/modelLookSource.js';   // The player's own 3D look of a piece (a leaf)
 import { ARMOR_MATERIAL } from '../systems/armorMaterials.js';
 import { composeWornArmor, composeWornModest, shadowSkinRows, fpWornAdds, mwArmorRecords, mwClothingRecord, CLOTHING_NAME, werewolfRobeOf, firstPersonPartGroup } from '../formats/morrowind/mwItemMap.js';   // WEREWOLF1: the robe and its first-person ladder; NUDE-FLATS: the upper weld
 import { fitThighPlates, fitTrousersUnderGreaves, isGreavesPanel, tuckTrouserCuffs } from '../formats/morrowind/mwBootFit.js';
@@ -286,7 +247,7 @@ async function loadBetterBodiesAssetBytes(url, label) {
     });
     betterBodiesAssetByteCache.set(url, pending);
   }
-  // BB-ONCE: THE SAME ARRAY EVERY CALL - read-only to every caller (a stem rewrite works on its own copy,
+  // THE SAME ARRAY EVERY CALL - read-only to every caller (a stem rewrite works on its own copy,
   // preparedBetterBodiesBytes), so parseNifOnce's identity memo answers the body's parse from the second build on
   return pending;
 }
@@ -315,7 +276,7 @@ export function isRobertGauntletFirstPersonAdd(add) {
 }
 const firstPersonHandsSettingEnabled = () => {
   const value = modSetting('morrowind-textures', 'FirstPersonHands');
-  return value === true || firstPersonHandsSource(value) === 'better-hands';   // BETTER-HANDS: a retired "Better Bodies" (2) too
+  return value === true || firstPersonHandsSource(value) === 'better-hands';   // A retired "Better Bodies" (2) too
 };
 
 // Female actors share the Nord-female body geometry, but still need the DDS
@@ -479,15 +440,15 @@ import { diffuseAt, emissiveAt } from '../formats/morrowind/mwNifMesh.js';   // 
 import { fpLightingOn } from './fpsWeapon.js';   // MAC-P: the first-person lighting switch, shared with the classic sprite it stands in for
 import { createParticleSystem, packParticleQuads, particleDrawState, affineOfTransform, affineMul, affineApply, affineScale } from '../formats/morrowind/mwParticles.js';   // MAC-Q: the torch's flame, and any other particle system a part carries
 import { boneSourcesFor, resolveHolsterParts, holsterPartPaths, holsterHidden, HOLSTER_SLOTS } from '../systems/weaponSheathing.js';   // WS1
-import { fitCloakOver, applyPreparedCloakFit, fitStowedGear, followCloak, CLOAK_STILL_POSES, CLOAK_ANIMATED_FIT_POSES, HIP_PITCH_LIMIT, CLOAK_PUSH_LIMIT, SLUNG_MOVE_LIMIT } from '../formats/morrowind/mwCloakFit.js';   // MW-CLOAK1: the cloak over what the body wears, stowed gear against it; AUDIT MW-CLOAK: and going with it
-import { createCloakPhysics, stepCloakPhysics, poseSolvedCloth } from '../formats/morrowind/mwCloakPhysics.js';
-import { cloakColliders, foldClothPoseBounds } from '../formats/morrowind/mwCloakColliders.js';   // CLOAK-CONTACT
+import { fitCloakOver, applyPreparedCloakFit, fitStowedGear, followCloak, posePiecePositions, CLOAK_STILL_POSES, CLOAK_ANIMATED_FIT_POSES, HIP_PITCH_LIMIT, CLOAK_PUSH_LIMIT, SLUNG_MOVE_LIMIT } from '../formats/morrowind/mwCloakFit.js';   // MW-CLOAK1: the cloak over what the body wears, stowed gear against it; AUDIT MW-CLOAK: and going with it
+import { createCloakPhysics, stepCloakPhysics, poseSolvedCloth, resolveCloakShieldContact, releaseCloakShieldContact } from '../formats/morrowind/mwCloakPhysics.js';
+import { cloakColliders, foldClothPoseBounds, cloakGearDue } from '../formats/morrowind/mwCloakColliders.js';   // CLOAK-CONTACT
 import { isCloakSlot, ownCloakFor, isOutfitSlot, isSimplyCloakModel } from '../characters/ownModels/ownClothingModels.js';   // MW-CLOAK1; AUDIT MW-CLOAK: and its picture; AUDIT MW-FOLK1: an outfit's add, by its label
-import { injectSkeletonNodes } from '../formats/morrowind/mwSkin.js';   // WS1: the dry injection the holster's bone probe runs
-// MAP3: THE HELD SHEET - the pose deltas over the idle, the paper piece
+import { injectSkeletonNodes } from '../formats/morrowind/mwSkin.js';   // The dry injection the holster's bone probe runs
+// THE HELD SHEET - the pose deltas over the idle, the paper piece
 // the hands hold, and where its corners land on the composite
 import { deltaTracks, heldSampler, paperPiece, refreshPaperSource, projectPaperCorners, normaliseHeldPose, HELD_POSE_DEFAULT } from './heldPose.js';
-import { farthestVertexIndex, posedVertex, viewOffsetOf, worldPointOf } from './rigMuzzle.js';   // AUDIT FIELD-GUN-MW F2: where the barrel ends, off the posed piece
+import { farthestVertexIndex, posedVertex, viewOffsetOf, worldPointOf } from './rigMuzzle.js';   // Where the barrel ends, off the posed piece
 import { firstPersonLens, stepAxePlacement, axeReadyHold } from './weapon/axeViewPlacement.js';
 import { armKickMatrix } from './gun/gunFeel.js';   // MW-GUN-FEEL: the gun's recoil and reload, as one pose over the viewmodel
 import { rifleStanceStep } from './gun/rifleStance.js';   // RIFLE-STANCE: a long gun held in the hands - the low ready, the aim
@@ -540,7 +501,7 @@ import { t } from '../systems/textManager.js';   // L10N4: AUDIT MW-FOLK1's note
 // everything they carry and `load` out of memory, so one body of code
 // drives both and no fixture had to move.
 
-/** MW-LOAD: bring in every path the archives carry, through the SAME
+/** Bring in every path the archives carry, through the SAME
  *  `find` law the synchronous read uses - the first archive whose `has`
  *  answers owns the path. Deduped and CONCURRENT: one lazy entry is a
  *  ranged read of about a millisecond, and forty of them in a row is
@@ -548,7 +509,7 @@ import { t } from '../systems/textManager.js';   // L10N4: AUDIT MW-FOLK1's note
  *  Never throws - a path that will not load is reported by the read that
  *  follows, in that read's own words. An archive with no `load` door is
  *  already resident, which is the old two-door duck. */
-export async function loadFromArchives(archives, paths, urgent = false) {   // LOAD-STALL 4: `urgent` - the player's, ahead of the street's
+export async function loadFromArchives(archives, paths, urgent = false) {   // `urgent` - the player's, ahead of the street's
   const seen = new Set();
   const jobs = [];
   for (const path of paths ?? []) {
@@ -562,12 +523,12 @@ export async function loadFromArchives(archives, paths, urgent = false) {   // L
   if (jobs.length) await Promise.all(jobs);
 }
 
-// Same-path aliases collapse first. Compare rendered geometry across the remaining files.
 function rangeHairMips(mips, slot, color, material, prepared) {
   if (slot !== 'hair' || !color || !hairMaterialCanTint(material)) return mips;
   return prepared?.get(mips) ?? hairColorMips(mips, slot, color, material);
 }
 
+// Same-path aliases collapse first. Compare rendered geometry across the remaining files.
 async function appearanceHairChoices(archives, records, female) {
   const choices = distinctAppearanceModels(records);
   const paths = new Map(records.map(record => [record.id, normalizeBsaPath(`meshes/${record.model}`)]));
@@ -644,7 +605,7 @@ function pumpArchiveReads() {
     if (!line) return;
     const job = line.shift();
     archiveReads.running++;
-    // LOAD-HOLD: a read that never answers gives its place back after ARCHIVE_READ_LEASE_MS and is answered as failed
+    // A read that never answers gives its place back after ARCHIVE_READ_LEASE_MS and is answered as failed
     // (its caller reads a miss and says so; the read, if it lands later, is in the archive for the next load) - one
     // stalled read held its place for ever, and a few of them held every read behind them
     let settled = false;
@@ -659,7 +620,7 @@ function pumpArchiveReads() {
 /** Test seam: the queue's state. */
 export const _archiveReadState = () => ({ running: archiveReads.running, urgent: archiveReads.urgent.length, normal: archiveReads.normal.length });
 
-/** MW-LOAD: `find`, asserting the bytes are in hand. A path no archive
+/** `find`, asserting the bytes are in hand. A path no archive
  *  carries answers null exactly as `find` does, and every caller already
  *  reports that as "not in your archives". A path an archive DOES carry
  *  and has not loaded is a missed preload - a defect in this file - and
@@ -673,7 +634,7 @@ function findLoaded(archives, path) {
   return arc;
 }
 
-/** MW-LOAD: the texture bytes collectArmTextures reads synchronously.
+/** The texture bytes collectArmTextures reads synchronously.
  *  It walks rule 36's OWN ladder - correctTexturePath over the same
  *  `exists` probe, which is a DIRECTORY question and needs no bytes at
  *  all - and loads whatever the ladder lands on. A texture the archives
@@ -681,7 +642,7 @@ function findLoaded(archives, path) {
  *  is collectArmTextures' own answer and not a new one. Skips what the
  *  decode memo already holds, so a rebuild loads nothing twice.
  *
- *  MW-TEXTHREAD: and it DECODES them, off this thread and several at
+ *  And it DECODES them, off this thread and several at
  *  once (formats/morrowind/mwTextureClient.js - the same decoder in a pool of
  *  workers), into the same generation memo collectArmTextures reads, so
  *  its synchronous decode finds every texture already answered. Only an
@@ -732,7 +693,7 @@ const texGenOf = (token, gen) => token?.catalog?.texGen ?? gen;
 export async function preloadArmTextures(pieces, archives, gen = null, urgent = false) {   // LOAD-STALL 3: `urgent` - the player's rig, ahead of the NPCs' in the pool
   const requestedGeneration = memoGen;
   const paths = [];
-  const want = [];   // MW-TEXTHREAD: [file, path] - the memo is keyed by the file the piece names
+  const want = [];   // [file, path] - the memo is keyed by the file the piece names
   const seen = new Set();
   const exists = (p) => archives.some((a) => a.has(p));
   for (const piece of pieces ?? []) {
@@ -795,7 +756,7 @@ export async function preloadArmTextures(pieces, archives, gen = null, urgent = 
   }));
 }
 
-/** MW-LOAD: the stage clock. performance.now() where there is one (every
+/** The stage clock. performance.now() where there is one (every
  *  browser and Node 16+), Date.now() as the floor. */
 const mwNow = () => (typeof performance !== 'undefined' && performance && typeof performance.now === 'function'
   ? performance.now() : Date.now());
@@ -803,7 +764,7 @@ const mwNow = () => (typeof performance !== 'undefined' && performance && typeof
 /** WEAPON-FIRST (the owner, 2026-10-28: a weapon's first equip "может и вовсе не прогрузиться"): a hand whose swap
  *  failed is asked again SWAP_RETRY_MAX times, SWAP_RETRY_MS further apart each time, then left as the card says. */
 export const SWAP_RETRY_MAX = 3;
-/** TEXTURE-HEAL: how many times, and how far apart (times the try), a picture that did not come is asked for again. */
+/** How many times, and how far apart (times the try), a picture that did not come is asked for again. */
 export const TEXTURE_HEAL_TRIES = 3;
 export const TEXTURE_HEAL_MS = 2000;
 export const SWAP_RETRY_MS = 1500;
@@ -827,7 +788,7 @@ export const WOLFSKIN_1ST = 'meshes/wolf/skin.1st.nif';
  *  silently swapped: a silent fallback here is how an empty view got
  *  called a working one for four releases. */
 export function fpSkeletonPath({ female = false, beast = false, werewolf = false } = {}) {
-  // WEREWOLF1: getActorSkeleton asks for the werewolf FIRST, whatever the sex or the race (actorutil.cpp:23-24) -
+  // getActorSkeleton asks for the werewolf FIRST, whatever the sex or the race (actorutil.cpp:23-24) -
   // [Models] wolfskin1st. The x-form (xskin.1st.nif) is correctActorModelPath's, when its .kf is there.
   if (werewolf) return WOLFSKIN_1ST;
   if (beast) return 'meshes/base_animkna.1st.nif';
@@ -835,13 +796,13 @@ export function fpSkeletonPath({ female = false, beast = false, werewolf = false
   return 'meshes/xbase_anim.1st.nif';
 }
 
-/** MW-D24: rule 6's OTHER column - the THIRD-PERSON skeleton the same
+/** Rule 6's OTHER column - the THIRD-PERSON skeleton the same
  *  actor walks on (getActorSkeleton's !firstPerson branch,
  *  actorutil.cpp:8-19, through settings-default.cfg [Models]
  *  baseanim/baseanimfemale/baseanimkna). The werewolf asked first here
  *  too (WEREWOLF1): [Models] wolfskin. */
 export function tpSkeletonPath({ female = false, beast = false, werewolf = false } = {}) {
-  if (werewolf) return WOLFSKIN;   // WEREWOLF1: [Models] wolfskin (actorutil.cpp:12-13)
+  if (werewolf) return WOLFSKIN;   // [Models] wolfskin (actorutil.cpp:12-13)
   if (beast) return 'meshes/base_animkna.nif';
   if (female) return 'meshes/base_anim_female.nif';
   return 'meshes/base_anim.nif';
@@ -857,7 +818,7 @@ export const FP_CLIP_PATH = 'meshes/xbase_anim.1st.kf';
  *  constant group is a constant STANCE, and the arm held a bare-handed
  *  idle with a longsword drawn. */
 export const FP_IDLE_BASE = 'idle';
-/** MW-D52: THE SNEAK IDLE. refreshIdleAnims takes the idle STATE, not a
+/** THE SNEAK IDLE. refreshIdleAnims takes the idle STATE, not a
  *  constant base: CharState_IdleSneak names "idlesneak" (and IdleSwim
  *  "idleswim", out of scope with the swim family), and only the plain
  *  CharState_Idle takes the weapon's short suffix and rule 10's 2-5
@@ -878,10 +839,10 @@ export const FP_IDLE_BASE = 'idle';
  *  reference's line. */
 export const carriedLeftVisible = (type) => !(weaponFlags(type) & MW_TWO_HANDED);
 export const FP_IDLE_SNEAK = 'idlesneak';
-/** MW-D51: the carried light's group - base_anim.kf's "Torch", played on the left arm. */
+/** The carried light's group - base_anim.kf's "Torch", played on the left arm. */
 export const TORCH_GROUP = 'torch';
 export function idleBaseFor({ sneaking = false, inJump = false, hasGroup = () => false, type = MW_WEAPON_TYPE.None } = {}) {
-  // SNEAK-STANCE: a crouch the rig has for the drawn stance (sneakIdleGroup) is a crouch too
+  // A crouch the rig has for the drawn stance (sneakIdleGroup) is a crouch too
   return sneaking && !inJump && sneakIdleGroup(type, hasGroup) ? FP_IDLE_SNEAK : FP_IDLE_BASE;
 }
 
@@ -952,7 +913,7 @@ export const UPPER_BODY = Object.freeze({
   Casting: 7,
 });
 
-/** MW-D13: THE ORDER IS LOAD-BEARING, so these are numbers.
+/** THE ORDER IS LOAD-BEARING, so these are numbers.
  *  `setAccurateAiming(mUpperBodyState > UpperBodyState::WeaponEquipped)`
  *  (character.cpp:1894) is a COMPARISON on this enum, and it is the only
  *  thing that decides whether the neck takes 0.75 of the look or all of
@@ -998,9 +959,13 @@ export function animationWindowHasMotion(source, state, skeleton) {
     // window; otherwise setSheathed must use the known-working equip clip
     // in reverse instead of accepting a false-positive and snapping away.
     const boneName = String(node.name ?? '');
-    if (!/(?:^|\s)[lr]\s+(?:clavicle|upper\s*arm|upperarm|fore\s*arm|forearm|hand|finger\d*)\b/i.test(boneName)) continue;
-    const track = source.trackMap.get(boneName.toLowerCase());
-    if (!track) continue;
+    if (!/(?:^|\s)(?:l|r|left|right)\s+(?:clavicle|upper\s*arm|fore\s*arm|hand|finger\d*)\b/i.test(boneName)) continue;
+    const original = source.trackMap.get(boneName.toLowerCase());
+    if (!original) continue;
+    // Some animation providers supply only the channels that have keys.
+    const track = original.translations && original.scales ? original : {
+      ...original, translations: original.translations ?? { keys: [] }, scales: original.scales ?? { keys: [] },
+    };
     const times = new Set(sampleTimes);
     addClipKeyTimes(times, track, start, state.stopTime);
     const orderedTimes = [...times].sort((a, b) => a - b);
@@ -1067,7 +1032,7 @@ export function unequipActionPlan({ unequipStarted, equipStarted, detachKeyTime 
 /** setAccurateAiming's argument, verbatim. Casting sits above
  *  AttackEnd in the reference's enum and is out of scope here, so the
  *  test is the same shape with one fewer state above the line. */
-/** MW-D39: the spell's ATTACK TYPE, which names its key pair
+/** The spell's ATTACK TYPE, which names its key pair
  *  (character.cpp:1618-1636). Morrowind has three ranges; Daggerfall
  *  has five, and the two area forms cast like the point form they
  *  surround - an area at range is aimed, an area around the caster is
@@ -1087,7 +1052,7 @@ export const accurateAiming = (upper) => upper > UPPER_BODY.WeaponEquipped;
  *  immediately wraps it. That is not a bug being reproduced; it is why
  *  a re-armed idle does not visibly stutter back to the beginning.
  *
- *  MW-D33: the reference does NOT clamp the ratio, and a zero-length
+ *  The reference does NOT clamp the ratio, and a zero-length
  *  clip answers by whether it is still playing - `mPlaying ? 0.0f :
  *  1.0f` - a FINISHED zero-length clip is complete, not at its start.
  *  The port had clamped and answered 0 for both. */
@@ -1116,13 +1081,13 @@ export function strideOppositeTime(state, time = state?.time, keys = null) {
   return a + ((((time - a + span / 2) % span) + span) % span);
 }
 
-/** MW-PACE1: the fastest and the slowest a paced attack section runs (file seconds a second), and the least time
+/** The fastest and the slowest a paced attack section runs (file seconds a second), and the least time
  *  left a section is fitted into - a blow already late finishes as fast as the cap lets it, never in one frame. */
 export const BLOW_RATE_MAX = 12;
 export const BLOW_RATE_MIN = 0.1;
 export const BLOW_LEFT_MIN = 1 / 60;
 
-/** MW-PACE1: a section's rate - its file span over the seconds left to it, held to the bounds. A span that is no
+/** A section's rate - its file span over the seconds left to it, held to the bounds. A span that is no
  *  span plays at 1 (it has nothing to fit). */
 export function blowRate(span, left) {
   if (!(span > 0)) return 1;
@@ -1188,7 +1153,7 @@ export function releaseSkip(keys, group, attackType, strength) {
  */
 export const NIF_TO_PASS = trs(0, 0, 0, -90, 0, 0);
 
-/** COATS3D: two sprite-law boxes ({ center, halfW, halfH } - a vertical half-height and an azimuth-safe horizontal
+/** Two sprite-law boxes ({ center, halfW, halfH } - a vertical half-height and an azimuth-safe horizontal
  *  radius about the centre) as the one box that holds both: the rider's and the horse's, for the one picture. */
 export function spriteBoxUnion(a, b) {
   const lo = Math.min(a.center[1] - a.halfH, b.center[1] - b.halfH), hi = Math.max(a.center[1] + a.halfH, b.center[1] + b.halfH);
@@ -1207,49 +1172,8 @@ export function spriteBoxUnion(a, b) {
 
 /** files/settings-default.cfg: `first person field of view = 60.0`. */
 export const FP_FIELD_OF_VIEW = Math.PI / 3;
-/** MAC-R1 (2026-09-17, Mac: "Morrowind weapons that go above the screen
- *  show their blade clipped off") and DISC13-C (2026-09-23, Ilvi: "When
- *  I'm walking with torch it looks torn down. Half of it just
- *  dissapeared"): THE FRAME IS WHAT THE SCREEN SHOWS OF THE LENS'S GRID.
- *
- *  The Weapon Widget's channels (its bob, inertia and step - weaponRig.js's
- *  `setScreenTransform`) move the arm as they move the classic sprite. The
- *  pass used to render a frame exactly the screen's size and paste that
- *  picture into the widget's shifted rect, so whichever edge the shift
- *  pulled into the screen showed nothing past it: a straight cut. MAC-R1
- *  padded the frame ABOVE the screen for a raised blade (FP_TOP_PAD, 0.5);
- *  the sides were never padded, and the bob always pushes right (its x runs
- *  0 to twice its size), so a torch in the left hand was cut at the
- *  screen's left edge on every stride - up to 77 px of a 1920 screen
- *  walking and 126 running, and Diverse Weapons' preset (on since DW-CLIP)
- *  adds inertia that opens either side.
- *
- *  Now the pass renders exactly the frame pixels the SCREEN needs. The
- *  composite still lays the frame on the widget's rect at the rect's own
- *  pixel pitch (`rect.w / pw` screen pixels a frame pixel, so the arm
- *  slides as smoothly as it always did and scales with the rect), but the
- *  frame's pixel grid is extended past the lens's edges wherever the rect
- *  left the screen uncovered and cut short wherever it hangs off the
- *  screen: columns k0 .. k0 + nx - 1 and rows r0 .. r0 + ny - 1 of the
- *  symmetric lens's own grid, through the matching window of that lens.
- *  So no edge of the frame can come into the screen, whatever the widget
- *  does, and the target holds at most one column and one row more than
- *  the screen's own frame - not a pad (a side pad would have cost the 1024
- *  target a third of its columns on a 2560 screen). MAC-R1's top pad was
- *  the one-edge case of this and goes with it. A frame the target cannot
- *  hold (a rect scaled far down on a 4K screen) is cut at the target's
- *  size - about what the old frame left uncovered there.
- *
- *  Moving the LENS instead (a window the screen's size, composited
- *  fullscreen) also closes the cut, and was built and rejected: the arm
- *  draws at a third of the screen's resolution (MW_ARM_PIXEL), so a lens
- *  that moves re-rasterises it on that coarse grid and the bob steps it
- *  three pixels at a time where the paste slides it.
- *
- *  `fpFrameWindow` answers the grid's first column and row, its size, and
- *  where the composite lays it; the lens window is those pixels times the
- *  pixel's own extent on the near plane. A rect at rest is the screen's
- *  frame and the symmetric lens, exactly. */
+/** Keep a stable low-resolution grid under view bob. Compute the composite offset in screen pixels so a blade
+ * near the top stays visible without rerasterizing the arm for each small movement. */
 export function fpFrameWindow(rect, W, H, pw, ph, cap = CHAR_SPRITE_RT_SIZE) {
   const cw = rect.w / pw, ch = rect.h / ph;   // screen pixels a frame pixel, as the composite lays it
   const k0 = Math.floor(-rect.x / cw + 1e-9), r0 = Math.floor(-rect.y / ch + 1e-9);   // the first column and row the screen shows (negative: past the lens's own edge)
@@ -1257,7 +1181,7 @@ export function fpFrameWindow(rect, W, H, pw, ph, cap = CHAR_SPRITE_RT_SIZE) {
   const ny = Math.min(cap, Math.ceil((H - rect.y) / ch - 1e-9) - r0);
   return { k0, r0, nx, ny, dst: { x: rect.x + k0 * cw, y: rect.y + r0 * ch, w: nx * cw, h: ny * ch } };
 }
-/** MAC-R1: the general GL frustum (glFrustum's matrix) - `perspective`
+/** The general GL frustum (glFrustum's matrix) - `perspective`
  *  (world/mat4.js) is its symmetric case (l = -r, b = -t). An OFF-CENTRE
  *  frame is the one thing perspective cannot say, and this pass is its
  *  one reader: DISC13-C's frame window (fpFrameWindow) sits off the axis
@@ -1286,10 +1210,10 @@ export function frustum(left, right, bottom, top, near, far) {
 // - whose image is INVARIANT under pitch: the arms are fixed to the
 // screen exactly the way drawFpsWeapon's classic sprite is.
 
-/** MW-D11: nine floats became eleven - [pos.xyz, colour.rgb, normal.xyz,
+/** Nine floats became eleven - [pos.xyz, colour.rgb, normal.xyz,
  *  uv.xy]. Stated once, here, because the pack and the VAO have to agree
  *  and a second copy of the number is how they stop agreeing. */
-// MWT2: 14, not 11 - three more for the EMISSION. An emissive surface's
+// 14, not 11 - three more for the EMISSION. An emissive surface's
 // diffuse is forced BLACK by the reference's own law (rule 63's
 // LightMode_Emissive arm), so without this channel a self-illuminated
 // mesh - the torch's flame above all - is drawn black times a texture
@@ -1437,10 +1361,10 @@ export function packFpArm(pieces, out = null, poseOnly = false) {
   return out;
 }
 
-/** MW-SMOOTH: vertex `v`'s normal (its first float's index) is zero - no direction to light by. */
+/** Vertex `v`'s normal (its first float's index) is zero - no direction to light by. */
 const zeroAt = (n, v) => n[v] === 0 && n[v + 1] === 0 && n[v + 2] === 0;
 
-/** PERF-RIG1: the eight static floats a corner - diffuse rgb, uv, emissive
+/** The eight static floats a corner - diffuse rgb, uv, emissive
  *  rgb - in corner order, resolved once per piece through the pass's own
  *  colour laws and kept on the piece until the arrays they were read from
  *  change identity (a rebuilt wardrobe hands the piece new ones). */
@@ -1488,7 +1412,7 @@ export function pieceLanes(p, firstCorners = null) {
 // Only suppliers with vertex-invariant material lanes opt into this packing order.
 pieceLanes.indexed = pieceLanes;
 
-/** PERF-RIG1: true when `out.ranges` is the range list of exactly these
+/** True when `out.ranges` is the range list of exactly these
  *  pieces - one range per drawable piece, in order, on the same piece
  *  objects - so the frame can hand the same objects back. */
 function sameRanges(out, pieces, poseOnly = false) {
@@ -1527,20 +1451,20 @@ export function foldRangeBoxes(ranges) {
     const piece = r.piece;
     const p = piece && piece.positions;
     if (!p || p.length < 3) { r.box = null; continue; }
-    const src = piece.box || meshBounds([piece]);   // PR-BOW1b: poseAssembly's own fold; the walk only for an unposed piece
+    const src = piece.box || meshBounds([piece]);   // poseAssembly's own fold; the walk only for an unposed piece
     if (!src) { r.box = null; continue; }
     const b = r.box || (r.box = { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 });
     b.minX = src.minX; b.minY = src.minY; b.minZ = src.minZ; b.maxX = src.maxX; b.maxY = src.maxY; b.maxZ = src.maxZ;
   }
 }
 
-/** PR-BOW1: the slots that are things the actor CARRIES rather than the
+/** The slots that are things the actor CARRIES rather than the
  *  actor - the hand's weapon and round, the torch, the held sheet, and
  *  Weapon Sheathing's three. The body's height is read without them, so a
  *  blade raised overhead does not move the point the sprite stands on. */
 export const CARRIED_SLOTS = Object.freeze(['weapon', 'arrow', 'torch', 'paper', ...HOLSTER_SLOTS]);
 
-/** PR-BOW1: the box over the ranges the pass will DRAW - rule 57 hides a
+/** The box over the ranges the pass will DRAW - rule 57 hides a
  *  sheathed weapon, the holster twin while the blade is out, an arrow off
  *  the string and an unlit torch by a per-range flag and keeps their
  *  vertices, so the assembly's own fold (poseAssembly's foldPieceBounds)
@@ -1627,7 +1551,7 @@ export function portraitWindow(ranges, model, bodyBox) {
  * Morrowind.bsa for the life of the tab. Copy what we need, release the
  * rest.
  */
-/** MW-D16: the weapon mesh is parsed twice - once by the assembly and
+/** The weapon mesh is parsed twice - once by the assembly and
  *  once here, for getArrowBone's fallback - so it is cached per call
  *  rather than parsed twice for the same bytes. */
 function parseNifOnce(bytes, cache = parseNifOnce.cache) {
@@ -1635,12 +1559,12 @@ function parseNifOnce(bytes, cache = parseNifOnce.cache) {
   const nif = parseNif(bytes);
   markSharedPartNif(nif);
   cache.set(bytes, nif);
-  parseNifOnce.parses++;   // MWNPC3: the parses the memo could not answer - the pins' count of the one parse a mesh
+  parseNifOnce.parses++;   // The parses the memo could not answer - the pins' count of the one parse a mesh
   return nif;
 }
 parseNifOnce.cache = new WeakMap();
 parseNifOnce.parses = 0;
-/** MWNPC3: how many meshes the builds have PARSED (a memo hit is not one) - the shared parse's pins read it. */
+/** How many meshes the builds have PARSED (a memo hit is not one) - the shared parse's pins read it. */
 export const nifParseCount = () => parseNifOnce.parses;
 
 /**
@@ -1656,7 +1580,7 @@ export const nifParseCount = () => parseNifOnce.parses;
  * `undefined`, as `find(path)?.get(path)?.slice()` was.
  */
 /**
- * MWNPC3: ONE GL TEXTURE A PICTURE, FOR EVERY BODY. The decoded image was already shared (TEXTURE_CACHE, by data
+ * ONE GL TEXTURE A PICTURE, FOR EVERY BODY. The decoded image was already shared (TEXTURE_CACHE, by data
  * generation and file; SKINNED_MIPS for a painted one) - but every mesh uploaded its own GL copy of every texture it
  * wore, one a range a body: a crowd in one outfit held the same skin, shirt and hair a body at a time on the GPU. A
  * texture is ACQUIRED now, per renderer, by the image it uploads (its mips array - the caches hand every body the same
@@ -1712,7 +1636,7 @@ const loadRigModData = lazyRigModule(() => import('../systems/bundledMorrowindMo
 /** The masters in their load order. */
 const ESM_MASTERS = Object.freeze(['morrowind.esm', 'tribunal.esm', 'bloodmoon.esm']);
 /**
- * AUDIT MW-NPC D6: THE MASTERS IN LOAD ORDER - Morrowind.esm, Tribunal.esm, Bloodmoon.esm, then any other (a mod, after
+ * THE MASTERS IN LOAD ORDER - Morrowind.esm, Tribunal.esm, Bloodmoon.esm, then any other (a mod, after
  * the masters it names), each run of them as stored. The store answers its keys alphabetically (Bloodmoon, Morrowind,
  * Tribunal), and both record walks below let the last record of an id win "as the engine's load order does" - so an
  * expansion's record lost to Morrowind's own. dataSource.js ranks the .bsa files by the same three names, the other way
@@ -1771,7 +1695,7 @@ function skeletonHasBone(skeletonBytes, name) {
     return skel.byName.has(String(name).toLowerCase());
   } catch { return false; }
 }
-/** WS1: skeletonHasBone AFTER the bone addons - a dry injection over the
+/** skeletonHasBone AFTER the bone addons - a dry injection over the
  *  same bytes, so the holster resolves against the skeleton the
  *  assembly will build. */
 function boneProbe(skeletonBytes, boneSources) {
@@ -1813,16 +1737,16 @@ function boneProbe(skeletonBytes, boneSources) {
  *   arrowInfo:object|null, notes:string[]}}
  */
 /**
- * MW-D19: the identity a weapon swap compares. Everything that changes
+ * The identity a weapon swap compares. Everything that changes
  * WHICH mesh hangs on the bone is in it - the Morrowind type (two
  * Daggerfall templates mapping to one type are the same arm), the
  * material (pickWeaponRecord matches the record id on it), and whether
  * an arrow rides along. Two unknown items both fold to None and compare
  * equal, which is right: both draw nothing.
  */
-/** MW-D32: the worn list as one comparable key - kind, template,
+/** The worn list as one comparable key - kind, template,
  *  material, in the readout's own order. */
-/** MW-D32: see the walk memo in buildFpArm. Bounded by the handful of
+/** See the walk memo in buildFpArm. Bounded by the handful of
  *  esm files a data set carries, times three record kinds. */
 const ESM_WALK_CACHE = new Map();
 // KF keyframes belong to the resolved file. Matching their tracks to named bones belongs to the rig.
@@ -1831,7 +1755,7 @@ function cachedClipReport(gen, skeletonPath, name, owner, bytesOf, skeleton) {
   const cache = gen != null && gen === memoGen ? CLIP_REPORT_CACHE : null;
   return bindRigClip(cache, owner, name, bytesOf, skeletonPath, skeleton);
 }
-// IG2: decoded-texture memo, same generation key - a steel cuirass's
+// Decoded-texture memo, same generation key - a steel cuirass's
 // texture does not change because a gauntlet did.
 const TEXTURE_CACHE = new Map();
 // Optional proving-ground snapshot. Count whole backing stores once, including shared mip views.
@@ -1951,13 +1875,13 @@ async function preskinTextures(pieces, textures, skin) {
     await new Promise((r) => setTimeout(r, 0));
   }
 }
-/** AUDIT 32 F2: the face match per identity per data generation. */
+/** The face match per identity per data generation. */
 const FACE_MATCH_CACHE = new Map();
 
-/** MW-LOAD: the races Map of a derived record set, made once per set -
+/** The races Map of a derived record set, made once per set -
  *  the set is JSON and carries the races as entries. */
 const RACES_MAP = new WeakMap();
-/** MW-LOAD: one kind off a derived record set (extractArmRecords'
+/** One kind off a derived record set (extractArmRecords'
  *  shape), in the shape the walk's own reader returns for it - the
  *  races as raceRecords' Map, the GMST as the walk's `{ v }`. A kind
  *  the set does not carry is a thrown name, never an empty answer. */
@@ -1981,26 +1905,26 @@ export function armRecordsOf(records, kind) {
   }
 }
 
-/** MW-LOAD: FNV-1a of a string, for a derived key that names a set. */
+/** FNV-1a of a string, for a derived key that names a set. */
 const fnv = (str) => {
   let h = 0x811c9dc5;
   for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
   return h.toString(16).padStart(8, '0');
 };
 
-/** MW-D37: the mean colour of a CLOT record's worn texture (its first
+/** The mean colour of a CLOT record's worn texture (its first
  *  part reference's BODY mesh, male side) - what the dye-aware garment
  *  pick compares against Daggerfall's dye band. Memoised per data
  *  generation; null when nothing measures. */
 const CLOT_COLOUR_CACHE = new Map();
-/** AUDIT 34 F1: LAZY AND SYNCHRONOUS. The first sampler pre-measured
+/** LAZY AND SYNCHRONOUS. The first sampler pre-measured
  *  EVERY CLOT record in the master the first time a garment was worn -
  *  hundreds of texture decodes for a shirt - and the icon door could
  *  not reach it at all, so an icon and the worn piece could disagree.
  *  Now one record is measured when the resolver asks for it (the
  *  resolver only asks about its own type's pool), memoised per data
  *  generation, and the same function serves the build and the icon. */
-/** MW-LOAD: the mesh a CLOT record's colour is measured off - its first
+/** The mesh a CLOT record's colour is measured off - its first
  *  part reference's BODY mesh, male side, falling back to the record's
  *  own model. Split out so the preload and the measure derive the path
  *  from ONE line of code and cannot drift apart. */
@@ -2011,7 +1935,7 @@ function clothingMeshPath(rec, parts) {
   return `meshes/${model}`;
 }
 
-/** AUDIT MW-TEXTHREAD F2: the texture a CLOT record's colour is measured
+/** The texture a CLOT record's colour is measured
  *  off - the mesh clothingMeshPath names, parsed, and the first texture
  *  it carries, through rule 36's ladder. ONE derivation for the measure
  *  on this thread and the one in the pool, so the two cannot measure
@@ -2026,7 +1950,7 @@ function clothingTexturePath(rec, parts, archives) {
   const file = batches.map((b) => b.material && b.material.textureFile).find(Boolean);
   return file ? correctTexturePath(file, (p) => archives.some((a) => a.has(p))) : null;
 }
-/** MW-D37: a garment's colour, off its texture's level 0 - the
+/** A garment's colour, off its texture's level 0 - the
  *  alpha-weighted mean, in bytes; null when nothing measures. */
 function garmentColourOf(m0) {
   const f = hairFeatures(m0.rgba, m0.width, m0.height, 0);   // alpha-weighted mean
@@ -2038,7 +1962,7 @@ function clothingColourOf(rec, parts, archives, gen) {
   if (CLOT_COLOUR_CACHE.has(key)) return CLOT_COLOUR_CACHE.get(key);
   let rgb = null;
   try {
-    // MW-LOAD: both reads below are covered by preloadClothingColour,
+    // Both reads below are covered by preloadClothingColour,
     // which prepareClothingColours runs over the resolver's own pool
     // before this synchronous callback is ever handed to it - and which
     // measures them in the pool (AUDIT MW-TEXTHREAD F2), so a prepared
@@ -2046,12 +1970,12 @@ function clothingColourOf(rec, parts, archives, gen) {
     const tpath = clothingTexturePath(rec, parts, archives);
     const tarc = tpath && findLoaded(archives, tpath);
     if (tarc) {
-      // MW-TEXTHREAD: level 0 alone - the measure reads no other, and the chain below it is a third again of the
+      // Level 0 alone - the measure reads no other, and the chain below it is a third again of the
       // decode (MW-LOAD's face-match finding, the same measure)
       rgb = garmentColourOf(decodeTextureImage(tpath, colourBytes(tpath, tarc.get(tpath)).slice(), { levels: 1 }).mips[0]);
     }
   } catch (err) {
-    // MW-LOAD: a measure that ran ahead of its bytes is NOT a null to
+    // A measure that ran ahead of its bytes is NOT a null to
     // remember. The memo outlives the whole data generation, and a
     // cached null here would make the dye pick wrong for the session
     // even after the preload had brought the texture in.
@@ -2062,12 +1986,12 @@ function clothingColourOf(rec, parts, archives, gen) {
   return rgb;
 }
 
-/** MW-LOAD: the bytes clothingColourOf reads synchronously, brought in
+/** The bytes clothingColourOf reads synchronously, brought in
  *  first - the part mesh, and THEN the texture the parsed mesh names,
  *  because which texture that is cannot be known until the mesh is
  *  parsed. Two loads deep, exactly as the measure is two reads deep.
  *
- *  AUDIT MW-TEXTHREAD F2: AND MEASURED, in the pool. MW-TEXTHREAD moved
+ *  AND MEASURED, in the pool. MW-TEXTHREAD moved
  *  the build's texture decodes and the face match's off the frame's
  *  thread and left this one: every garment candidate's texture was
  *  still decoded synchronously in clothingColourOf, one after another,
@@ -2091,7 +2015,7 @@ async function preloadClothingColour(rec, parts, archives, gen, urgent = false) 
   if (!CLOT_COLOUR_CACHE.has(key)) CLOT_COLOUR_CACHE.set(key, rgb);
 }
 
-/** AUDIT MW-TEXTHREAD F5: THE MEASURES SIDE BY SIDE, A FEW AT A TIME -
+/** THE MEASURES SIDE BY SIDE, A FEW AT A TIME -
  *  `fn` over `list` with at most `lanes` in flight, the answers in the
  *  list's own order (matchFace's ties read it). A measure pool is a
  *  garment type's every record or a race's every head and hair - dozens
@@ -2108,7 +2032,7 @@ export async function inLanes(list, fn, lanes = MEASURE_LANES) {
   return out;
 }
 
-/** MW-LOAD: PREPARE THE COLOURS THE RESOLVER WILL ASK FOR, and do it
+/** PREPARE THE COLOURS THE RESOLVER WILL ASK FOR, and do it
  *  WITHOUT a second copy of "which records are that garment's pool".
  *  `resolve` is the caller's own resolution, run once with a colourOf
  *  that RECORDS every candidate it is handed and answers from the memo
@@ -2123,7 +2047,7 @@ async function prepareClothingColours(resolve, parts, archives, gen, urgent = fa
     return CLOT_COLOUR_CACHE.get(`${gen}:${rec.id}`) ?? null;
   };
   try { resolve(probe); } catch { /* the real run reports what this cannot */ }
-  // MW-TEXTHREAD: the candidates' reads side by side - each is two ranged reads, a parse and a decode in the pool, so
+  // The candidates' reads side by side - each is two ranged reads, a parse and a decode in the pool, so
   // a pool of a dozen garments no longer waits on a dozen round trips. AUDIT MW-TEXTHREAD F5: each record ONCE (the
   // probe hears a candidate once per piece that asks, and the memo is only checked as a measure starts), and a few
   // at a time (inLanes)
@@ -2132,7 +2056,7 @@ async function prepareClothingColours(resolve, parts, archives, gen, urgent = fa
   await inLanes(once, (rec) => preloadClothingColour(rec, parts, archives, gen, urgent));
 }
 
-/** MW-D38: the icon cache, per data generation / record / size / dye. */
+/** The icon cache, per data generation / record / size / dye. */
 const ITEM_ICON_CACHE = new Map();
 
 /** AUDIT 68 S08-fparm-gen-cache-leak: THE MEMOS HOLD ONE GENERATION - the
@@ -2158,10 +2082,10 @@ function adoptMemoGeneration(genOf) {
   }
   return gen;
 }
-/** LOAD-STALL 2: the reach sweep's union, by the arm it measured (buildFpArm) - one generation, the newest
+/** The reach sweep's union, by the arm it measured (buildFpArm) - one generation, the newest
  *  REACH_CACHE_CAP arms. */
 const REACH_CACHE = new Map();
-/** LOAD-STALL 2: the load order's records joined, by generation and order (buildFpArm). */
+/** The load order's records joined, by generation and order (buildFpArm). */
 const ESM_MERGE_CACHE = new Map();
 const REACH_CACHE_CAP = 32;
 function rememberReach(key, union) {
@@ -2169,7 +2093,7 @@ function rememberReach(key, union) {
   REACH_CACHE.set(key, Object.freeze({ ...union }));
   while (REACH_CACHE.size > REACH_CACHE_CAP) REACH_CACHE.delete(REACH_CACHE.keys().next().value);
 }
-/** LOAD-STALL 2: WHICH ARM - each piece's slot, part, batch and size, and a few of its bind-pose floats (a gauntlet's
+/** WHICH ARM - each piece's slot, part, batch and size, and a few of its bind-pose floats (a gauntlet's
  *  for another of the same count is not the same arm). Read off the bind data, never the posed copy. */
 export function armShapeKey(pieces) {
   const out = [];
@@ -2188,7 +2112,7 @@ export function armShapeKey(pieces) {
 export const _memoEntryCount = () => ESM_WALK_CACHE.size + CLIP_REPORT_CACHE.size + TEXTURE_CACHE.size
   + FACE_MATCH_CACHE.size + CLOT_COLOUR_CACHE.size + ITEM_ICON_CACHE.size + REACH_CACHE.size + ESM_MERGE_CACHE.size;
 
-/** MW-MOUNT: THE FACE-ON FRAME a displayed item's picture is taken
+/** THE FACE-ON FRAME a displayed item's picture is taken
  *  under - a thing hung flat on a wall is seen along its thinnest
  *  extent, so the camera looks along that axis with the LONGEST
  *  upright, orthographic round the box with a little air. `w`/`h` are
@@ -2215,7 +2139,7 @@ export function mountFrame(bounds, px, { air = 1.04, cap = CHAR_SPRITE_RT_SIZE }
   };
 }
 
-/** MW-D38: frame a mesh's bounds for the icon camera: a three-quarter
+/** Frame a mesh's bounds for the icon camera: a three-quarter
  *  view from above-front-right, the ortho fitted to the projected
  *  corners with a little air. Pure; pinned. */
 export function iconFrame(bounds, { air = 1.12 } = {}) {
@@ -2238,13 +2162,13 @@ export function iconFrame(bounds, { air = 1.12 } = {}) {
 }
 
 
-/** MW-D35: MEASURE ONE MORROWIND BODY PART - its base texture's level-0
+/** MEASURE ONE MORROWIND BODY PART - its base texture's level-0
  *  RGBA and its mesh height - from the archives. Null-honest at every
  *  step; the matcher names the ones that could not be measured. */
 async function measurePart(record, archives, kind) {
   const exists = (p) => archives.some((a) => a.has(p));
   const path = `meshes/${record.model}`;
-  // MW-LOAD: covers this function's first synchronous read (the part
+  // Covers this function's first synchronous read (the part
   // mesh); the texture's own load is below, once the parse names it.
   await loadFromArchives(archives, [path]);
   const arc = archives.find((a) => a.has(path));
@@ -2254,21 +2178,21 @@ async function measurePart(record, archives, kind) {
   const file = batches.map((b) => b.material && b.material.textureFile).find(Boolean);
   if (!file) return null;
   const tpath = correctTexturePath(file, exists);
-  // MW-LOAD: covers the decode below - the ladder's winning candidate,
+  // Covers the decode below - the ladder's winning candidate,
   // which is only nameable now that the mesh has been parsed.
   await loadFromArchives(archives, [tpath]);
   const tarc = archives.find((a) => a.has(tpath));
   if (!tarc) return null;
   let img;
-  // MW-D34: by extension - the ladder legitimately answers .tga/.bmp.
-  // MW-LOAD: level 0 only - it is the one level measured below, and
+  // By extension - the ladder legitimately answers .tga/.bmp.
+  // Level 0 only - it is the one level measured below, and
   // the chain under it was a third again of the decode for nothing.
-  // MW-TEXTHREAD: in the pool - the same decoder, off the frame's thread
+  // In the pool - the same decoder, off the frame's thread
   // (formats/morrowind/mwTextureClient.js), and a refusal is still a null.
   try { img = await decodeTextureOffThread(tpath, tarc.get(tpath), { levels: 1 }); } catch { return null; }
   const m0 = img.mips[0];
   if (kind === 'head') {
-    // AUDIT 32 F1: sampled through the mesh's own UVs, so the texture's
+    // Sampled through the mesh's own UVs, so the texture's
     // layout is never assumed.
     return headFeatures(m0.rgba, m0.width, m0.height, batches.map((b) => ({ positions: b.positions, uvs: b.uvs })));
   }
@@ -2277,12 +2201,12 @@ async function measurePart(record, archives, kind) {
   return hairFeatures(m0.rgba, m0.width, m0.height, bounds ? bounds.maxZ - bounds.minZ : 0);
 }
 
-/** MW-D35: THE FACE, MATCHED. The classic portrait the player picked,
+/** THE FACE, MATCHED. The classic portrait the player picked,
  *  measured; every playable head and hair of the race and sex,
  *  measured; the nearest of each chosen - all on the player's own data,
  *  at build time. Returns { head, hair, reasons } with nulls where a
  *  half could not be measured (the walk then stands for that half).
- *  AUDIT MW-HEADS1: `pools` are the build's (facePools over the archives'
+ *  `pools` are the build's (facePools over the archives'
  *  directory) - the ones the rows walk and the verdict's key names, so
  *  what is measured is what is chosen among, by construction. */
 export async function matchFaceFor({ race, female, faceIndex, pools, archives, deps }) {
@@ -2300,7 +2224,7 @@ export async function matchFaceFor({ race, female, faceIndex, pools, archives, d
     reasons.push(`portrait unreadable: ${err.message}`);
   }
   if (!portrait) return { head: null, hair: null, reasons: [...reasons, 'the walk stands'] };
-  // MW-TEXTHREAD: every candidate measured side by side - its reads concurrent and its decode in the pool - in the
+  // Every candidate measured side by side - its reads concurrent and its decode in the pool - in the
   // pools' own order, which matchFace's ties read. AUDIT MW-TEXTHREAD F5: a few at a time (inLanes), heads and hairs
   // in one set of lanes
   const measured = await inLanes([...pools.heads.map((rec) => [rec, 'head']), ...pools.hairs.map((rec) => [rec, 'hair'])],
@@ -2314,7 +2238,7 @@ export async function matchFaceFor({ race, female, faceIndex, pools, archives, d
   return { head: m.head, hair: m.hair, reasons: [...reasons, ...m.reasons] };
 }
 
-/** MW-D33: one line per worn piece for the card - what it resolved to
+/** One line per worn piece for the card - what it resolved to
  *  and what it dressed, or why it kept its sprite. Pure over the
  *  composer's own output; the adds name their record in `slot`. */
 export function wornVerdicts(pieces, worn) {
@@ -2322,7 +2246,7 @@ export function wornVerdicts(pieces, worn) {
   for (const p of pieces ?? []) {
     const label = p.kind === 'clothing'
       ? (p.name ?? `garment ${p.templateIndex}`)
-      : p.kind === 'outfit' ? `outfit ${p.id}`   // MW-FOLK1: a townsperson's whole outfit
+      : p.kind === 'outfit' ? `outfit ${p.id}`   // A townsperson's whole outfit
         : `armor ${p.templateIndex} (material ${p.material ?? 0})`;
     const dressed = (worn?.adds ?? []).filter((a) => a.piece === p).map((a) => a.slot);
     const reason = (worn?.notes ?? []).find((n) => n.startsWith(label.split(' (')[0]) || (p.kind !== 'clothing' && n.startsWith(`armor ${p.templateIndex}:`)));
@@ -2332,15 +2256,15 @@ export function wornVerdicts(pieces, worn) {
 }
 
 export function wornEquipKeyOf(pieces) {
-  // MW-D37: the dye is part of a garment's identity now - a re-dyed
+  // The dye is part of a garment's identity now - a re-dyed
   // shirt resolves to a different MW shirt, so it is a change.
-  return (pieces ?? []).map((p) => `${p.kind || 'armor'}:${p.templateIndex ?? p.id}:${p.material ?? ''}:${p.dye ?? ''}${p.ownStyle ? ':'+p.ownStyle : ''}`).join('|');   // MW-FOLK1: an outfit by its id
+  return (pieces ?? []).map((p) => `${p.kind || 'armor'}:${p.templateIndex ?? p.id}:${p.material ?? ''}:${p.dye ?? ''}${p.ownStyle ? ':' + p.ownStyle : ''}`).join('|');   // An outfit by its id
 }
 
 /** APPEARANCES: a build's hands as they are drawn - its opts themselves where neither hand wears a look. */
 const drawnOpts = (o) => (o && (drawnPiece(o.weapon) !== o.weapon || drawnPiece(o.offWeapon) !== o.offWeapon) ? { ...o, weapon: drawnPiece(o.weapon), offWeapon: drawnPiece(o.offWeapon) } : o);
 export function fpWeaponKey(item, hasAmmo) {
-  // MW-D38: the MATERIAL IS READ, at last. `item.materialName` was a
+  // The MATERIAL IS READ, at last. `item.materialName` was a
   // field no item ever carried - the name lives behind itemInfo's
   // materialName(item) - so every weapon of a type keyed the same and
   // resolved to the type's first record: a daedric longsword drew as
@@ -2357,18 +2281,18 @@ export function fpWeaponKey(item, hasAmmo) {
   const drawsAmmo = hasAmmo && ammoTypeFor(type) !== MW_WEAPON_TYPE.None && (pick || !ownWeaponModelFor(hand));
   return `${type}:${hand ? materialName(hand) : ''}:${drawsAmmo ? 1 : 0}:${dfWeaponShape(hand, WEAPONS) ?? ''}${itemOwnStyle(hand) ? `:${itemOwnStyle(hand)}` : ''}${pick ? `:${pick}` : ''}`;   // MODEL-LOOKS: a chosen record is another weapon
 }
-/** HAND-WRAPS: the key of the empty hand - what the arm holds with the Hand Wraps on, or nothing. */
+/** The key of the empty hand - what the arm holds with the Hand Wraps on, or nothing. */
 const EMPTY_HAND_KEY = fpWeaponKey(null, false);
 
 /**
- * MW-D22: WHICH SIDE the weapon's attach bone rests on, made legible.
+ * WHICH SIDE the weapon's attach bone rests on, made legible.
  * In Morrowind's basis an actor faces +Y with +Z up, so the actor's
  * right hand is +X (right = forward x up = y x z). The card prints this
  * beside the bone so a bug report can tell "the weapon hangs on the
  * wrong copy of the bone" (rule 16's duplicate trap) from "the view is
  * mirrored" without a screenshot argument.
  */
-/** SHADOW-CLOAK: A RIG POINT IN THE BODY'S OWN FRAME - `t` [x, y, z] in the third-person rig's Morrowind units (x its
+/** A RIG POINT IN THE BODY'S OWN FRAME - `t` [x, y, z] in the third-person rig's Morrowind units (x its
  *  right, y its forward, z up, its feet at the origin) to [right, up, forward] in metres, the race's `weight` across and
  *  `height` up: exactly where drawThird's model (its feet and yaw, NIF_TO_PASS) puts it about the feet. Pure. */
 export function rigPointToBody(t, { weight = 1, height = 1 } = {}) {
@@ -2376,7 +2300,7 @@ export function rigPointToBody(t, { weight = 1, height = 1 } = {}) {
   return [t[0] * u * weight, t[2] * u * height, t[1] * u * weight];
 }
 
-/** SHADOW-CLOAK: a posed arm's named bones in the body's own frame (rigPointToBody) - its skeleton's byName and its
+/** A posed arm's named bones in the body's own frame (rigPointToBody) - its skeleton's byName and its
  *  pose's mats - null for a bone it lacks; null whole for an arm not posed. Pure. */
 export function armBonesInBody(arm, names, raceScale = null) {
   if (!arm || !arm.mats || !arm.skeleton) return null;
@@ -2412,7 +2336,7 @@ export const hasDaggerfallArrows = (items) => ammoCountFor(items, null) > 0;
 export const hasAmmoFor = (items, weapon) => ammoCountFor(items, weapon) > 0;
 
 /**
- * MW-LOAD: THE ARCHIVE PATHS resolveWeaponParts WILL READ, before it
+ * THE ARCHIVE PATHS resolveWeaponParts WILL READ, before it
  * reads them - the picked weapon's model, and the ammunition's when the
  * type takes one and the player has it.
  *
@@ -2426,17 +2350,17 @@ export const hasAmmoFor = (items, weapon) => ammoCountFor(items, weapon) > 0;
  */
 export function weaponPartPaths({ weapon, hasAmmo = false, allWeapons, has = null }) {
   const paths = [];
-  // FIELD-GUN-MW2: the same first question resolveWeaponParts asks, in
+  // The same first question resolveWeaponParts asks, in
   // the same order. A preload that skipped this would leave the read
   // below it calling `arc.get` on a lazy archive that had not loaded -
   // which MW-LOAD's findLoaded exists to catch and name, and which is a
   // defect in THIS file every time it fires.
-  const pick = modelLookFor(weapon);   // MODEL-LOOKS: the player's chosen record stands over the port's own model too
+  const pick = modelLookFor(weapon);   // The player's chosen record stands over the port's own model too
   const own = pick ? null : ownWeaponModelFor(weapon);
   if (own) return [`meshes/${own.model}`];
   const mwType = dfWeaponToMw(weapon, WEAPONS);
   if (mwType === MW_WEAPON_TYPE.None) return paths;
-  const rec = pickWeaponRecord(allWeapons, mwType, weapon ? materialName(weapon) : null, { has, shape: dfWeaponShape(weapon, WEAPONS), pick });   // MW-D50: a record the archives carry
+  const rec = pickWeaponRecord(allWeapons, mwType, weapon ? materialName(weapon) : null, { has, shape: dfWeaponShape(weapon, WEAPONS), pick });   // A record the archives carry
   if (rec) paths.push(`meshes/${rec.model}`);
   const ammoType = ammoTypeFor(mwType);
   if (ammoType !== MW_WEAPON_TYPE.None && hasAmmo) {
@@ -2446,7 +2370,7 @@ export function weaponPartPaths({ weapon, hasAmmo = false, allWeapons, has = nul
   return paths;
 }
 
-/** MW-D51: THE HELD TORCH's mesh paths, for the build's one preload
+/** THE HELD TORCH's mesh paths, for the build's one preload
  *  round - weaponPartPaths' twin. */
 export function torchPartPaths({ torch = false, allLights, has = null }) {
   if (!torch) return [];
@@ -2626,9 +2550,9 @@ function fitCloakGear(arm, underSlots, cloak) {
   // until they clear the cloak; the larger clearance is isolated to this call
   // so ordinary holsters keep their existing fit.
   const hasBackShield = arm.pieces.some((p) => /^shield-back\b/i.test(p.slot ?? ''));
-  const gear = fitStowedGear(arm, { isCloak, isGear: underSlots ? isGear : (p) => HOLSTER_SLOTS.includes(p.slot), shieldClearance: hasBackShield ? 1.5 : undefined, pressed: vanillaAnimatedCloaksEnabled() || simplyAnimatedCloaksEnabled(), seatToBody: vanillaAnimatedCloaksEnabled() || simplyAnimatedCloaksEnabled(), compressPelt: vanillaAnimatedCloaksEnabled(), isUnder: (p) => (underSlots ? cloakCovers(underSlots, p.slot) : !/^(shield\b|tail$)/.test(p.slot ?? '')) });   // SHIELD-SEAT: animated cloth is pressed under the shield, the shield stops short of the body
-  const follow = vanillaAnimatedCloaksEnabled() && arm.pieces.some((p) => isWolfCloakSlot(p.slot))
-    ? null : followCloak(arm, { isCloak, isGear: isFollowGear });
+  const compressPelt = vanillaAnimatedCloaksEnabled() && arm.pieces.some(p => isWolfCloakSlot(p.slot));
+  const gear = fitStowedGear(arm, { isCloak, isGear, stableHip: isHipSheath, compressPelt, shieldClearance: hasBackShield ? 1.5 : undefined, pressed: vanillaAnimatedCloaksEnabled() || simplyAnimatedCloaksEnabled(), isUnder: (p) => (underSlots ? cloakCovers(underSlots, p.slot) : !/^(shield\b|tail$)/.test(p.slot ?? '')) });   // SHIELD-SEAT: animated cloth is pressed under the shield, the shield stops short of the body
+  const follow = compressPelt ? null : followCloak(arm, { isCloak, isGear: isFollowGear });
   const notes = (gear ?? []).filter((r) => r.how === 'unresolved').map((r) => (r.slung
     ? `holster @ ${r.bone}: over the cloak it would hang more than ${SLUNG_MOVE_LIMIT} units off the back - it hangs as it was`
     : `holster @ ${r.bone}: no pitch within ${HIP_PITCH_LIMIT} degrees keeps it in front of the cloak - it hangs as it was`));
@@ -2648,6 +2572,7 @@ export const archiveHas = (archives) => (p) => (archives ?? []).some((a) => a.ha
  *  a fault the player sees from the chair and could not name - the
  *  card's note is the same sentence, but the card is a menu away. */
 import { ammoCountFor } from '../systems/inventory.js';   // AUDIT 68 S27-ammoCount-dup: the ammunition count's one home, beside the spend law
+import { WEAPON_LOOKS_PREF, weaponLookKey } from '../characters/ownModels/localWeaponModels.js';
 import { ownWeaponModelFor } from '../characters/ownModels/ownWeaponModels.js';   // FIELD-GUN-MW2: the weapons Morrowind does not have - a leaf too
 import { glowUnit } from '../render/weaponGlowGlsl.js';   // WEAPON-GLOW1: the glow's unit off the lens's rows - a leaf
 import { drawnPiece } from '../net/appearanceLaw.js';   // APPEARANCES: a worn piece's look - a leaf
@@ -2922,9 +2847,8 @@ export function resolveWeaponParts({ weapon, hasAmmo = false, allWeapons, find, 
         const bone = typed === 'Weapon Bone' || skeletonHasBone(skeletonBytes, typed)
           ? typed : 'Weapon Bone';
         const weaponBytes = nifBytes(arc, path);
-        const attitude = firstPerson ? rec.firstPersonAttitude : rec.thirdPersonAttitude;
-        parts.push({ slot: 'weapon', bones: [bone], bytes: weaponBytes, ...(attitude ? { preTransform: attitude } : {}) });
-        weaponInfo = { id: rec.id, name: rec.name, model: rec.model, type: mwType, bone, ...(rec.enhancedAxe ? { enhancedAxe: true } : {}),
+        parts.push({ slot: 'weapon', bones: [bone], bytes: weaponBytes, ...(firstPerson && rec.firstPersonAttitude ? { preTransform: rec.firstPersonAttitude } : {}) });
+        weaponInfo = { id: rec.id, name: rec.name, model: rec.model, type: mwType, bone,
           // MW-D28: the record's own attack speed (character.cpp:1326).
           speed: rec.speed || 1 };
 
@@ -3144,12 +3068,7 @@ async function buildTpBody({
     }
     if (modSetting('morrowind-textures', 'BetterBodiesSource') === 2 && !beast && !werewolf && !vampire) {
       try {
-        const orcInArmor = race === 'orc' && npcHint?.spriteKit != null;
-        const asset = betterBodiesAssetUrls({
-          race, female,
-          ...(remoteBodySkin ? { underwear: !showNudity() || remoteBodySkin.underwear !== false, bodyHair: remoteBodySkin.bodyHair === true } : {}),
-          ...(orcInArmor ? { underwear: true } : {}),
-        });
+        const asset = betterBodiesAssetUrls({ race, female, ...(remoteBodySkin ? { underwear: !showNudity() || remoteBodySkin.underwear !== false, bodyHair: remoteBodySkin.bodyHair === true } : {}) });
         if (!asset) throw new Error(`no Better Bodies asset for race "${String(race)}" / ${female ? 'female' : 'male'}`);
         // UV-EDITS-OFF (Gleb, 2026-10-27, from play: the bra at the waist, "stockings" at the thighs and knees): the
         // checked-in bb_skinf_no-uv-edits.json was cut to fit the high-resolution female skin onto Better Bodies' own
@@ -3572,9 +3491,9 @@ async function buildTpBody({
       }
     }
     if (werewolf) await preskinTextures(arm.pieces, textures, skin);   // SHADOW-FANG (AUDIT D2): the skin, here and not in the frame
-
     const chosenHairColor = werewolf ? null : (npcHair?.color ?? hairColor);
     const hairTints = await prepareHairTints(arm.pieces, textures, chosenHairColor);
+
     const sourcePaths = tpAnimSources(skeletonPath, exists, { werewolf });   // WEREWOLF1: the wolf's .kf alone
     if (!sourcePaths.length) {
       return {
@@ -4140,16 +4059,16 @@ async function renderHeadAssembly(renderer, cat, { skeletonPath, skinRows, heads
   if (texturesUnread(pieces, cat.archives, cat.gen)) return null;   // a texture whose bytes never came is no portrait (AUDIT DYE-ICON r3 2's law)
   const w = Math.min(CHAR_SPRITE_RT_SIZE, Math.max(16, pw | 0)), h = Math.min(CHAR_SPRITE_RT_SIZE, Math.max(16, ph | 0));
   const { view, proj } = headFrame(bounds, { aspect: w / h });
+  const textures = collectArmTextures(pieces, cat.archives, cat.gen);
+  const hairTints = await prepareHairTints(pieces, textures, skin || werewolf ? null : hairColor);
   const packed = packFpArm(pieces);
   const mesh = renderer.createCharacterMesh(packed.packed, { uv: true });
   mesh.ranges = packed.ranges;
-  const textures = collectArmTextures(pieces, cat.archives, cat.gen);
-  const hairTints = await prepareHairTints(pieces, textures, skin || werewolf ? null : hairColor);
   for (const r of mesh.ranges) {
     const entry = r.textureFile ? textures.get(r.textureFile) : null;
     if (!entry) continue;
     const m = r.piece.material;
-    r.tex = acquireCharacterTexture(renderer, skin ? skinnedMipsOf(entry.image, skin, skinUseOf(r.piece, r.textureFile)) : rangeHairMips(entry.image.mips, r.slot, werewolf ? null : hairColor, m, hairTints), wrapModes(m ? m.clampMode : 3));   // SHADOW-FANG: the wolf in its skin
+    r.tex = acquireCharacterTexture(renderer, skin ? skinnedMipsOf(entry.image, skin, skinUseOf(r.piece, r.textureFile)) : rangeHairMips(entry.image.mips, r.slot, werewolf ? null : hairColor, m, hairTints), wrapModes(m ? m.clampMode : 3));
     r.alphaCut = m && m.alphaTest ? (m.alphaThreshold || 0) / 255 : 0;
   }
   try {
@@ -4276,6 +4195,7 @@ export async function buildFpArm({
       void loadFromArchives(archives, ['pixal_barbarian'+suffix,'pixal_barbarian_helmet',
         'pixal_wolf_hide'+suffix,'pixal_wolf_clumps'+suffix].map(name=>'textures/'+name+'.dds'), urgent);
     }
+
 
     // EVERY .esm, not the first one.
     //
@@ -4430,9 +4350,10 @@ export async function buildFpArm({
     // references the whole body (getBodyParts answers nothing for a werewolf, npcanimation.cpp:1200-1203). No
     // Daggerfall piece is composed and no garment's colour is measured.
     const robe = werewolf ? werewolfRobeOf(clothes) : null;
-    const helmStyle = ownHeads ? getPref('mwSteelHelm') : undefined;
-    const looks = ownHeads ? getPref('mwArmorLooks') : null;
-    const cloakLooks = ownHeads ? getPref('mwCloakLooks') : null;
+    // MW-STEEL1: THE STEEL HELM SWITCH (systems/features.js, pref `mwSteelHelm`) - closed or open, read here where the
+    // worn set is composed, so the player's own figure and every peer's are drawn by the viewer's switch, as Show
+    // Nudity's weld below is. A switch thrown rebuilds the player (ui/enhanced/enhancedMenu.js TILE_AFTER); a peer, its next build.
+    const helmStyle = getPref('mwSteelHelm');
     const beastWear = beastWearPref();   // BEAST-BOOTS: the two beast switches, the viewer's as the Steel Helm's is
     // MW-LOAD: covers clothingColourOf's two synchronous reads (a
     // garment's part mesh and its texture) for every candidate the
@@ -4441,7 +4362,7 @@ export async function buildFpArm({
     // not carry a second copy of mwClothingRecord's pool law.
     if (!werewolf) {
       await prepareClothingColours(
-        (probe) => composeWornArmor({ pieces: armor ?? [], armors: armors ?? [], clothes: clothes ?? [], bodyPool: parts, female, colourOf: probe, helmStyle, looks, cloakStyle: simplyAnimatedCloaksEnabled() ? 'simply-animated' : 'classic', cloakLooks, beast, beastWear }),
+        (probe) => composeWornArmor({ pieces: armor ?? [], armors: armors ?? [], clothes: clothes ?? [], bodyPool: parts, female, colourOf: probe, helmStyle, looks: getPref('mwArmorLooks'), cloakStyle: simplyAnimatedCloaksEnabled() ? 'simply-animated' : 'classic', cloakLooks: getPref('mwCloakLooks'), beast, beastWear }),
         parts, archives, gen, urgent);
     }
     // NUDE-FLATS: and a woman's bare chest wears the upper weld while Show Nudity is off - this body is the
@@ -4453,7 +4374,7 @@ export async function buildFpArm({
     const bareChestShown = () => ownModesty || showNudity();
     const worn = werewolf
       ? composeWornArmor({ pieces: robe ? [{ kind: 'record', record: robe, reserve: 'robe' }] : [], armors: [], clothes: [], bodyPool: parts, female })
-      : composeWornModest({ pieces: armor ?? [], armors: armors ?? [], clothes: clothes ?? [], bodyPool: parts, female, colourOf, helmStyle, looks, cloakStyle: simplyAnimatedCloaksEnabled() ? 'simply-animated' : 'classic', cloakLooks, beast, beastWear, hasMesh: archiveHas(archives) }, bareChestShown());
+      : composeWornModest({ pieces: armor ?? [], armors: armors ?? [], clothes: clothes ?? [], bodyPool: parts, female, colourOf, helmStyle, looks: getPref('mwArmorLooks'), cloakStyle: simplyAnimatedCloaksEnabled() ? 'simply-animated' : 'classic', cloakLooks: getPref('mwCloakLooks'), beast, beastWear, hasMesh: archiveHas(archives) }, bareChestShown());
     // AUDIT C7: which of the two it is - Bloodmoon.esm not attached, or attached and naming no robe (a mod's master)
     if (werewolf && !robe) {
       worn.notes.push(esmNames.some((n) => /^bloodmoon\.esm$/i.test(n))
@@ -4520,7 +4441,7 @@ export async function buildFpArm({
       let wornBuilt = worn;
       const lost = third?.ok ? worn.adds.filter((a) => isOutfitSlot(a.slot) && !third.arm.pieces.some((p) => p.slot === a.slot)) : [];
       if (lost.length) {
-        const without = composeWornModest({ pieces: (armor ?? []).filter((p) => !lost.some((a) => a.piece === p)), armors: armors ?? [], clothes: clothes ?? [], bodyPool: parts, female, colourOf, helmStyle, looks, cloakStyle: simplyAnimatedCloaksEnabled() ? 'simply-animated' : 'classic', cloakLooks, beast, beastWear, hasMesh: archiveHas(archives) }, bareChestShown());
+        const without = composeWornModest({ pieces: (armor ?? []).filter((p) => !lost.some((a) => a.piece === p)), armors: armors ?? [], clothes: clothes ?? [], bodyPool: parts, female, colourOf, helmStyle, looks: getPref('mwArmorLooks'), cloakStyle: simplyAnimatedCloaksEnabled() ? 'simply-animated' : 'classic', cloakLooks: getPref('mwCloakLooks'), beast, beastWear, hasMesh: archiveHas(archives) }, bareChestShown());
         without.notes.push(...lost.map((a) => `outfit ${a.recordId}: ${t('body.outfit.unbound', 'none of it bound - drawn without it')}`));   // the label outside the language, as the composer's notes
         const again = await tpBody(without);
         if (again.ok) { third = again; wornBuilt = without; }
@@ -6039,7 +5960,9 @@ export function createFpArm({ playerAppearance = false } = {}) {
       const entry = textures.get(r.textureFile);
       if (!entry) continue;
       const m = r.piece.material;
-      r.tex = acquireCharacterTexture(renderer, skin ? skinnedMipsOf(entry.image, skin, skinUseOf(r.piece, r.textureFile)) : rangeHairMips(modelDyeMips(entry.image.mips, r.slot, r.textureFile, cosmeticDyes ? cosmeticDyes.get(r.slot) ?? null : undefined), r.slot, hairColor, m, hairTints), wrapModes(m ? m.clampMode : 3));   // MWNPC3: one GL copy a picture, every body
+      const mips = skin ? skinnedMipsOf(entry.image, skin, skinUseOf(r.piece, r.textureFile))
+        : rangeHairMips(modelDyeMips(entry.image.mips, r.slot, r.textureFile, cosmeticDyes ? cosmeticDyes.get(r.slot) ?? null : undefined), r.slot, hairColor, m, hairTints);
+      r.tex = acquireCharacterTexture(renderer, mips, wrapModes(m ? m.clampMode : 3));
       r.alphaCut = m && m.alphaTest ? (m.alphaThreshold || 0) / 255 : 0;
     }
   }
@@ -6313,44 +6236,29 @@ export function createFpArm({ playerAppearance = false } = {}) {
     const cloakMotion = cloakRun
       ? Math.max(0.9, cloakStride.move)
       : Math.max(clipMove, cloakStride.move);
-    const cloakAttackGroup = attackType ?? '';
-    const cloakAttack = attackingNow() && actionState ? 1 : 0;
-    const cloakAttackProgress = cloakAttack && blowPlan?.seconds > 0
-      ? blowPlan.clock / blowPlan.seconds
-      : cloakAttack * ((upper === UPPER_BODY.AttackEnd ? 2 : upper === UPPER_BODY.AttackRelease ? 1 : 0)
-        + clipCompletion(actionState)) / 3;
-    const cloakPhase = cloakStride.move > 0.05 ? cloakStride.phase : movementState ? clipCompletion(movementState) % 1 : 0;
-    const attackSide = attackType === 'slash' ? (attackReversed ? -1 : 1) : 0;
+    const cloakAttackGroup = String(actionState?.group ?? '').toLowerCase();
+    const cloakAttack = actionState && weaponInHand() ? 1 : 0;
+    const cloakAttackProgress = actionState ? clipCompletion(actionState) : 0;
+    // The shield-covered cloth is frozen only while the shield is stowed.
+    // Release its per-vertex pins before this frame's solve when combat
+    // returns the shield to the arm, so the original cloth dynamics resume immediately.
     const shieldCombatReadyNow = weaponInHand() && !sheathed && !spellStance() && !climbHands;
-    const backGear = (piece) => {
-      if (/^shield-back\b/i.test(piece.slot ?? '')) return modGroupEnabled('bodies') && !shieldCombatReadyNow;
-      if (piece.kind !== 'rigid' || !HOLSTER_SLOTS.includes(piece.slot)
-          || holsterHidden(piece.slot, weaponShown, { arrowShown, tag: piece.tag })) return false;
-      const bone = t.arm.skeleton.nodes.get(piece.attachRef);
-      if (/^bip01 (shortblade|longblade|blunt)onehand$/i.test(bone?.name ?? '')) return false;
-      for (let at = bone?.parent; at != null && at >= 0; at = t.arm.skeleton.nodes.get(at)?.parent) {
-        if (/^bip01 spine1$/i.test(t.arm.skeleton.nodes.get(at)?.name ?? '')) return true;
-      }
-      return false;
-    };
-    const hasBackGear = firstCloth < pieces.length && pieces.some(backGear);
-    for (let i = firstCloth; i < pieces.length; i++) {
-      const piece = pieces[i];
+    for (const piece of t.arm.pieces) {
+      if (shieldCombatReadyNow && piece.clothPhysics && isCloakSlot(piece.slot)) releaseCloakShieldContact(piece);
       if (!piece.clothPhysics) continue;
       const stepped = stepCloakPhysics(piece, dt, {
         gait: cloakMotion,
-        gaitPhase: cloakPhase,
+        // Lock the alternating cloth wave to the same phase that drives the legs.
+        gaitPhase: Number.isFinite(cloakStride.phase)
+          ? cloakStride.phase
+          : movementState ? ((clipCompletion(movementState) % 1) + 1) % 1 : 0,
         turn: cloakStride.hipYaw,
         attack: cloakAttack,
         attackProgress: cloakAttackProgress,
         attackGroup: cloakAttackGroup,
-        attackSide,
-        liveContact: true,
-        colliders: cloakColliders(t.arm, piece),
-        gear: hasBackGear ? cloakColliders(t.arm, piece, backGear, true) : null,
+        colliders: cloakColliders(t.arm, piece),   // CLOAK-CONTACT
       });
       if (stepped) {
-        poseSolvedCloth(t.arm, piece);
         // Keep the first sample and then one sample every 60 successful frames. A
         // one-shot first-frame measurement cannot show whether Verlet motion grows,
         // settles, or is continually reset by the pose/upload path.
@@ -6383,7 +6291,7 @@ export function createFpArm({ playerAppearance = false } = {}) {
             details: {
               slot: piece.slot,
               fallbackMesh: piece.clothPhysicsFallbackMesh ?? null,
-              dt, motion: cloakMotion, gaitPhase: cloakPhase, runWeight: cloakStride.run,
+              dt, motion: cloakMotion, gaitPhase: cloakStride.phase, runWeight: cloakStride.run,
               turn: cloakStride.hipYaw, attack: cloakAttack, attackProgress: cloakAttackProgress,
               step: sampleStep, vertices: cloth.pos.length / 3,
               pinnedVertices: cloth.pinned.reduce((sum, pinned) => sum + pinned, 0),
@@ -6394,11 +6302,64 @@ export function createFpArm({ playerAppearance = false } = {}) {
         }
       }
     }
+    // Resolve the animated cloak against rigid gear worn over the back. Include
+    // every holster/scabbard/quiver whose attachment bone descends from Spine1,
+    // plus the back-mounted shield. Their bones remain authoritative; only the
+    // cloth vertices beneath their live posed surfaces are held clear.
+    if (t.arm.pose && t.arm.mats) {
+      const shieldBack = modGroupEnabled('bodies') && !shieldCombatReadyNow
+        ? t.arm.pieces.find((piece) => /^shield-back\b/i.test(piece.slot ?? ''))
+        : null;
+      // Hip-mounted one-handed scabbards are not back gear. Their narrow,
+      // animated footprint can overlap the cloak in projection and make the
+      // cloth contact solver repeatedly grab/release the same vertices.
+      // Keep them on their authored sheathing bone; only solve cloth contact
+      // against genuinely back-mounted holsters, scabbards and quivers.
+      const HIP_SHEATH_BONES = new Set([
+        'bip01 shortbladeonehand', 'bip01 longbladeonehand',
+        'bip01 bluntonehand',
+      ]);
+      const backSheaths = t.arm.pieces.filter((piece) => {
+        if (piece.kind !== 'rigid' || !HOLSTER_SLOTS.includes(piece.slot) || piece.attachRef == null) return false;
+        const attachName = String(t.arm.skeleton.nodes.get(piece.attachRef)?.name ?? '').toLowerCase();
+        if (HIP_SHEATH_BONES.has(attachName)) return false;
+        for (let at = t.arm.skeleton.nodes.get(piece.attachRef)?.parent; at != null && at >= 0; at = t.arm.skeleton.nodes.get(at)?.parent) {
+          if (String(t.arm.skeleton.nodes.get(at)?.name ?? '').toLowerCase() === 'bip01 spine1') return true;
+        }
+        return false;
+      });
+      const rigidGear = [...(shieldBack ? [shieldBack] : []), ...backSheaths];
+      const clothPieces = t.arm.pieces.filter((piece) => piece.clothPhysics && isCloakSlot(piece.slot));
+      if (rigidGear.length && clothPieces.length && cloakGearDue(t.arm, dt)) {
+        const requests = [
+          ...rigidGear.map((piece) => ({ piece })),
+          // SHIELD-SINK: each cloth as it stands and as fitted - the press is taken from the fit, not from the last press
+          ...clothPieces.flatMap((piece) => [piece.clothPhysics.pos, piece.clothPhysics.base].map((positions) => ({ piece, batch: { ...piece.batch, positions } }))),
+        ];
+        const posed = posePiecePositions(t.arm, t.arm.pose, requests);
+        const surfaces = rigidGear.map((piece, i) => ({ positions: posed[i], indices: piece.indices }));
+        for (let i = 0; i < clothPieces.length; i++) {
+          resolveCloakShieldContact(clothPieces[i], posed[rigidGear.length + 2 * i], surfaces, null, posed[rigidGear.length + 2 * i + 1]);
+        }
+      }
+      for (const piece of clothPieces) poseSolvedCloth(t.arm, piece);
+    }
     if (t.arm.wolfPeltMotion) {
+      const backGear = (piece) => {
+        if (/^shield-back\b/i.test(piece.slot ?? '')) return modGroupEnabled('bodies') && !shieldCombatReadyNow;
+        if (piece.kind !== 'rigid' || !HOLSTER_SLOTS.includes(piece.slot)
+            || holsterHidden(piece.slot, weaponShown, { arrowShown, tag: piece.tag })) return false;
+        const bone = t.arm.skeleton.nodes.get(piece.attachRef);
+        if (/^bip01 (shortblade|longblade|blunt)onehand$/i.test(bone?.name ?? '')) return false;
+        for (let ref = bone?.parent; ref != null && ref >= 0; ref = t.arm.skeleton.nodes.get(ref)?.parent) {
+          if (/^bip01 spine1$/i.test(t.arm.skeleton.nodes.get(ref)?.name ?? '')) return true;
+        }
+        return false;
+      };
       stepWolfPeltMotion(t.arm.wolfPeltMotion, t.arm, dt > 0 && Number.isFinite(dt) ? dt : 1 / 60, {
         gait: cloakMotion,
-        gaitPhase: cloakPhase,
-        yaw: cam?.yaw, attack: cloakAttack, attackProgress: cloakAttackProgress, attackGroup: cloakAttackGroup, attackSide,
+        gaitPhase: Number.isFinite(cloakStride.phase) ? cloakStride.phase : movementState ? clipCompletion(movementState) % 1 : 0,
+        yaw: cam?.yaw, attack: cloakAttack, attackProgress: cloakAttackProgress, attackGroup: cloakAttackGroup,
       }, t.arm.wolfPeltUnderSlots, backGear);
     }
   }
@@ -7821,9 +7782,6 @@ export function createFpArm({ playerAppearance = false } = {}) {
         // pack's Off, Remove data): the result is dead on arrival, not
         // installed over the unload.
         if (gen !== buildGen) return { ok: false, stage: 'build', error: 'unloaded while building' };
-        if (res?.third?.error?.includes('Outfit texture unavailable:')) {
-          return {ok:false, stage:'textures', error:res.third.error};
-        }
         releaseMesh();
         releaseThirdMesh();
         built = res;
@@ -10029,7 +9987,7 @@ export function createFpArm({ playerAppearance = false } = {}) {
       // what this getter reads until it is asked to; the first ask kicks
       // those loads and answers null, and the repaint the kick triggers
       // asks again with everything in hand.
-      const askKey = `${cat.gen}:${itemOwnStyle(item) ?? ''}:${modelLookFor(item) ?? ''}:${item.group ?? ''}:${item.templateIndex}:${item.material ?? ''}:${item.dye ?? ''}:${cloakLook ?? ''}:${shieldLook ?? ''}`;
+      const askKey = `${cat.gen}:${itemOwnStyle(item) ?? ''}:${modelLookFor(item) ?? ''}:${item.group ?? ''}:${item.templateIndex}:${item.material ?? ''}:${item.dye ?? ''}:${cloakLook ?? ''}:${shieldLook ?? ''}:${getPref(WEAPON_LOOKS_PREF)?.[weaponLookKey(item)] ?? 'classic'}`;
       if (archivesAreLazy(cat.archives) && !iconReady.has(askKey)) {
         preloadIcon(cat, item, askKey, cloakLook, shieldLook);
         return null;
@@ -10347,7 +10305,6 @@ export function createFpArm({ playerAppearance = false } = {}) {
     mesh: () => mesh,
     /** HT-WAIST: the third-person body's GPU mesh, mesh()'s twin - the pins that must see ITS ranges (the lantern
      *  at the waist is on this body alone). */
-    figureFrameInfo: () => renderer?.frameInfo,
     thirdMesh: () => thirdMesh,
     // Read on demand by the lifecycle probe, outside frame timings.
     skinInfluenceMemory() {
