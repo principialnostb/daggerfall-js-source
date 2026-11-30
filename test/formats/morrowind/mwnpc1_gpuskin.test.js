@@ -24,7 +24,13 @@ import { skinNormalMatrix, skinFaceFs } from '../../../src/render/renderer.js';
 import { EL_CHAR_FS } from '../../../src/render/enhancedLighting.js';
 import { classicLook } from '../../../src/render/classicShadowLane.js';
 import { lookAt, mirrorProjectionX, multiply, perspective, transformPoint, trs } from '../../../src/world/mat4.js';
-import { fixtureBodyDeps, countingRenderer } from '../../fixtures/mw/bodyRig.mjs';
+import { fixtureBodyDeps, countingRenderer, retailBodyDeps, shippedArchive } from '../../fixtures/mw/bodyRig.mjs';
+
+import { getPref, setPref } from '../../../src/systems/uiPrefs.js';
+import { modGroupEnabled, setModGroupEnabled } from '../../../src/systems/enhancedModResources.js';
+import { ARMOR_MATERIAL } from '../../../src/systems/armorMaterials.js';
+import { composeWornArmor } from '../../../src/formats/morrowind/mwItemMap.js';
+import { set, CLOAK, isCloak } from '../../fixtures/mw/cloakRig.mjs';
 
 const f = (n) => new Uint8Array(readFileSync(new URL(`../../fixtures/mw/${n}`, import.meta.url)));
 const rd = (p) => readFileSync(new URL(`../../../${p}`, import.meta.url), 'utf8');
@@ -440,12 +446,75 @@ test('MWNPC1i the rig: a third-person body on a renderer with the skinned path i
   assert.ok(src.includes('const at = thirdMesh && thirdMesh.skin && thirdSkin ? skinnedVertex(thirdSkin, piece, muzzleIndexOf(piece)) : posedVertex(piece.positions, muzzleIndexOf(piece));'));
 });
 
+test('the local rig keeps its indexed body when the classic cape is worn, removed and equipped again', async () => {
+  const previous = getPref('modelCustomization');
+  const enabled = modGroupEnabled('cloak-animation');
+  const storage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null, setItem() {} } });
+  const renderer = skinRenderer();
+  renderer.indexedCharacterMeshes = true;
+  const changes = [];
+  renderer.updateSkinStream = (mesh, offset, data, positionsOnly) => changes.push({ mesh, offset, data, positionsOnly });
+  const arm = createFpArm({ playerAppearance: true });
+  arm.attach(renderer, cam);
+  const steel = set(ARMOR_MATERIAL.Steel).map(piece => ({ ...piece, kind: 'armor' }));
+  const dressed = [...steel, CLOAK];
+  const models = composeWornArmor({ pieces: dressed, armors: [], bodyPool: [], helmStyle: 'open' })
+    .adds.map(row => 'meshes/' + row.model);
+  try {
+    setPref('modelCustomization', true);
+    setModGroupEnabled('cloak-animation', true);
+    const built = await arm.build({ race: 'fprace', armor: dressed, deps: retailBodyDeps({ before: [shippedArchive(models)] }) });
+    assert.ok(built.ok && built.third?.ok, built.error ?? built.third?.error);
+    const frame = () => {
+      arm.setViewMode('third');
+      arm.update(1 / 60);
+      assert.equal(arm.status().third.skin, 'gpu');
+      const mesh = arm.thirdMesh();
+      assert.ok(mesh.skin.indices instanceof Uint32Array);
+      return mesh;
+    };
+    const first = frame();
+    const cloak = first.ranges.find(range => isCloak(range.piece));
+    assert.ok(cloak?.piece.clothPhysics);
+    assert.ok(first.ranges.some(range => !isCloak(range.piece) && range.count > 0));
+    assert.equal(frame(), first);
+    assert.equal(changes.length, 1, 'only the cloak needs a per-frame vertex upload');
+    const [patch] = changes;
+    const vertices = new Set(first.skin.indices.subarray(cloak.first, cloak.first + cloak.count));
+    assert.equal(patch.mesh, first);
+    assert.equal(patch.positionsOnly, true);
+    assert.equal(patch.offset, Math.min(...vertices));
+    assert.equal(patch.data.length, vertices.size * 6);
+    assert.ok(patch.data.every(Number.isFinite));
+    const before = renderer.c.palettes;
+    const removed = await arm.setWorn(steel);
+    assert.ok(removed.ok && removed.third?.ok, removed.error ?? removed.third?.error);
+    const bare = frame();
+    assert.notEqual(bare, first);
+    assert.equal(bare.ranges.some(range => isCloak(range.piece)), false);
+    const restored = await arm.setWorn(dressed);
+    assert.ok(restored.ok && restored.third?.ok, restored.error ?? restored.third?.error);
+    const wornAgain = frame();
+    assert.notEqual(wornAgain, bare);
+    assert.equal(renderer.c.palettes, before + 2);
+    assert.deepEqual(wornAgain.ranges.map(range => [range.slot, range.count]), first.ranges.map(range => [range.slot, range.count]));
+  } finally {
+    arm.unload();
+    setPref('modelCustomization', previous);
+    setModGroupEnabled('cloak-animation', enabled);
+    if (storage) Object.defineProperty(globalThis, 'localStorage', storage);
+    else delete globalThis.localStorage;
+  }
+});
+
 test('indexed skin packets expand bit-for-bit after posing, source updates and repacking', async () => {
   const { arm } = await fixtureArm();
   const pieces = arm.pieces.filter(p => p.positions && p.indices);
   const posed = pieces.find(p => p.kind !== 'skinned');
   const movingSkin = pieces.find(p => p.kind === 'skinned');
   const rigid = pieces.find(p => p !== posed && p.kind !== 'skinned');
+  posed.indices = Uint16Array.of(0, 1, 2, 2, 1, 0);
   const flat = skinLayout(pieces, new Set([posed]));
   const compact = skinLayout(pieces, new Set([posed]));
   assert.ok(flat.ok && compact.ok && rigid && movingSkin);
@@ -479,6 +548,9 @@ test('indexed skin packets expand bit-for-bit after posing, source updates and r
   const changes = restreamMovedRows(compact, pieceLanes);
   assert.equal(changes.length, 3);
   assert.equal(changes.filter(row => row.positionsOnly).length, 1);
+  const movedPose = changes.find(row => row.positionsOnly);
+  assert.equal(movedPose.data.length, 3 * 6, 'the upload stops before the next body piece');
+  assert.ok(movedPose.data.every(Number.isFinite));
   apply(packed, changes);
   apply(original, restreamMovedRows(flat, pieceLanes));
   compare();

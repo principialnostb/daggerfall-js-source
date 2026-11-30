@@ -66,7 +66,7 @@
 import { isMorphedBodySlot } from '../../characters/bodyShape.js';
 import { skinPost, affineMulInto } from './mwSkin.js';
 import { hangAffine } from './mwFirstPerson.js';
-import { poseLabOn, fitOver } from './mwPoseLab.js'; // The Animation Lab's seam, off in the game
+import { poseLabOn, fitOver } from './mwPoseLab.js'; // POSE-LAB: the Animation Lab's seam, off in the game
 import { SKIN_PAL_ROW } from '../../render/skinPalette.js'; // the palette's shape, one home
 
 export { SKIN_PAL_ROW };
@@ -193,7 +193,7 @@ export function skinLayout(pieces, posedRows = null) {
           grow(b, x, y, z);
         }
       }
-      // The authored normals, when the piece poses them (packFpArm reads `p.normals` beside its positions)
+      // MW-SMOOTH: the authored normals, when the piece poses them (packFpArm reads `p.normals` beside its positions)
       const nrm =
         p.normals && p.normals.length === pos.length && batch.normals && batch.normals.length === pos.length
           ? batch.normals
@@ -228,6 +228,7 @@ export function skinLayout(pieces, posedRows = null) {
         pos,
         nrm,
         batch,
+        clothPositionsOnly: !!p.clothPhysics,
         influenceStride: k8,
         infE,
         infW,
@@ -287,7 +288,7 @@ export function skinLayout(pieces, posedRows = null) {
   const palette = new Float32Array(width * height * 4);
   const byPiece = new Map(rows.map((r) => [r.piece, r]));
   return { ok: /** @type {const} */ (true), entries, pairs: most > 4 ? 2 : 1, most, width, height, rows, pieces: list, byPiece, palette,
-    mutablePositions: rows.some(row => row.kind === 'posed') };
+    mutablePositions: rows.some(row => row.kind === 'posed' || row.clothPositionsOnly) };
 }
 
 function mixedFaceNormals(normals, indices) {
@@ -439,8 +440,8 @@ export function packSkinStream(layout, lanesOf, { indexed = false } = {}) {
       throw new Error(`MWNPC1: ${p.slot}'s vertices begin at ${o / floats}, the layout says ${r.vertex0}`);
     const start = o;
     o = writeRowCorners(layout, r, lanesOf, stream, o);
-    if (r.kind === 'posed') {
-      r.sub = new Float32Array(Math.floor(p.indices.length / 3) * 18);
+    if (r.kind === 'posed' || r.clothPositionsOnly) {
+      r.sub = new Float32Array((o - start) / floats * 6);
       r.gen = p.sourceGen | 0;
     }
     const textured = !!(p.uvs && p.material && p.material.textureFile);
@@ -560,12 +561,17 @@ export function restreamMovedRows(layout, lanesOf) {
   out.length = 0;
   const floats = skinStreamFloats(layout.pairs);
   for (const r of layout.rows) {
-    if (r.kind === 'posed') {
+    if (r.kind === 'posed' || r.clothPositionsOnly) {
       const gen = r.piece.sourceGen | 0;
-      if (!layout.morph && r.gen === gen) continue;
+      // Nonlinear morph rows may change without a source revision. Cloth bind vertices cannot.
+      if (!(layout.morph && r.kind === 'posed') && r.gen === gen) continue;
       r.gen = gen;
-      r.pos = r.piece.positions;
-      r.nrm = r.piece.normals;
+      if (r.kind === 'posed') {
+        r.pos = r.piece.positions;
+        r.nrm = r.piece.normals;
+      } else {
+        syncSkinnedSource(r);
+      }
       const { indices } = r.piece;
       for (let i = 0, o = 0; o < r.sub.length; i++, o += 6) {
         const v = indices[r.firstCorners ? r.firstCorners[i] : i] * 3;
