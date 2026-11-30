@@ -1,6 +1,7 @@
 name: 13.11 test client
 
 on:
+  workflow_dispatch:
   push:
     branches: [13.11-build, codex/1311-launcher-preview]
     paths-ignore: ['test-channel/13.11-invites.json', 'test-channel/13.11-releases.json']
