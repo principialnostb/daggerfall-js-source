@@ -2,7 +2,7 @@ import { itemAppearanceKey } from '../systems/item/itemAppearanceKey.js';
 import { getAppearanceIdentity } from '../characters/bodyMorphs.js';
 import { preloadClothReplacement } from '../systems/clothReplacementDye.js';
 import { indexedAppearancePaint } from '../systems/appearanceDyes.js';
-import { clothingDisplayTemplate } from '../systems/item/clothingDisplay.js';
+import { clothingDisplayLook, clothingDisplayTemplate } from '../systems/item/clothingDisplay.js';
 import { ITEM_TEMPLATES } from '../systems/item/itemTemplates.js';
 // U8f/U8g: the PAPERDOLL - the avatar with its equipped items (DFU
 // PaperDoll + PaperDollRenderer + ItemHelper.GetItemImage, MIT
@@ -57,7 +57,7 @@ import { isProvinceRegion } from '../formats/mapsTables.js';   // AUDIT TAMRIEL-
 import { EQUIP_SLOTS, equipTableOf, getItemHands, ITEM_HANDS } from '../systems/equip.js';
 import { getTemplate, paperdollOrder } from '../characters/paperdoll/paperdoll.js';
 import { applyDyeToIndex, DYE_TARGETS, DYE_COLORS, CLOTHING_DYES } from '../characters/dyes.js';
-import { topDownRgba, decodedTextureTopDown, preloadTextureRecord, textureReplacementRect } from '../systems/textureReplacement.js';
+import { topDownRgba, decodedTextureTopDown, preloadTextureRecord, textureReplacementRect, textureTierEpoch } from '../systems/textureReplacement.js';
 import { dfmodCifRciRect, dfmodGeneration, resampleRgba, dfmodCarriesDollArt } from '../systems/dfmodTextures.js';
 import { cifPictureName, hasPlayerPicture, hasPlayerFile, playerPictureNames, playerFileNames, playerPicturesGeneration } from '../systems/replacements/playerPictures.js';
 import { ownOrModImg, ownOrModCifRecord } from '../systems/replacements/ownOrMod.js';   // the player's picture, then a mod's   // DFMOD1: an attached mod's backdrop, body, head and hi-res items   // DW3: GetItemImage's import arm, by the item's dye; AUDIT-DW F1: decoded when the doll asks
@@ -166,7 +166,7 @@ export function paperdollItemImage(worn, { gender = 'male', race = 'Breton' } = 
   if (helmetVariant !== undefined) look = helmetVariant === null ? null : { v: helmetVariant };
   const { piece: item, variant: lookVariant } = lookedPiece(drawnPiece(worn), look);
   const morph = raceByKey(race)?.morphologyIndex ?? HUMAN_MORPHOLOGY;
-  const t = clothingDisplayTemplate(getTemplate(item.templateIndex), gender, ITEM_TEMPLATES);
+  const { template: t, variant: displayVariant } = clothingDisplayLook(getTemplate(item.templateIndex), gender, ITEM_TEMPLATES, lookVariant ?? item.variant);
   if (!t || isHandWraps(item)) return null;   // HAND-WRAPS: worn on the fists, no layer of the doll's own
   // RRI1: GetItemImage(forPaperDoll) reads the same two virtuals the
   // inventory does (ItemHelper.cs:405-406), then bumps an Either-hand
@@ -198,7 +198,7 @@ export function paperdollItemImage(worn, { gender = 'male', race = 'Breton' } = 
   const variants = t.variants ?? 0;
   if (item.group === 'MensClothing' || item.group === 'WomensClothing') {
     let record = t.playerTextureRecord;
-    if (variants > 0) record += (CLOAK_TEMPLATES.has(item.templateIndex) ? 1 : 0) + Math.min(lookVariant ?? item.variant ?? 0, variants - 1);
+    if (variants > 0) record += (CLOAK_TEMPLATES.has(t.index) ? 1 : 0) + Math.min(displayVariant, variants - 1);
     // PAPERDOLL-LOOKS (the owner, 2026-11-08: a yellow short shirt drew blue on the doll and its cards, yellow in the list):
     // the garment's dye as the icon reads it (systems/item/itemDye.js itemDyeColor: `dye`, else `dyeColor`), Blue - the
     // identity table - only when it has neither
@@ -368,7 +368,7 @@ async function loadArtSet(deps, { race = 'Breton', gender = 'male', faceIndex = 
 }
 
 /** The doll's art set is made again when the mods or the player's own pictures (the Replacements pane) change. */
-const artGeneration = () => `${dfmodGeneration()}.${playerPicturesGeneration()}`;
+const artGeneration = () => `${dfmodGeneration()}.${playerPicturesGeneration()}.${textureTierEpoch()}`;
 /** A mod's box for a CIF record's picture - none while the player's own stands in for it. */
 const modRect = (file, record) =>
   hasPlayerPicture(cifPictureName(file, record, 0)) || hasPlayerFile(file) ? null : dfmodCifRciRect(file, record, 0);

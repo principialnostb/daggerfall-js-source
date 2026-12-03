@@ -9,7 +9,7 @@ import { inventoryItemImage } from '../../src/systems/item/itemTemplates.js';
 import { paperdollItemImage, paperdollCloakLining } from '../../src/ui/paperDoll.js';
 import { getTemplate } from '../../src/characters/paperdoll/paperdoll.js';
 import { EQUIP_SLOTS } from '../../src/systems/equip.js';
-import { clothingDisplayTemplate } from '../../src/systems/item/clothingDisplay.js';
+import { clothingDisplayLook } from '../../src/systems/item/clothingDisplay.js';
 import { clothingKind } from '../../src/systems/item/clothingKinds.js';
 import { ITEM_TEMPLATES } from '../../src/systems/item/itemTemplates.js';
 import { dedupeAndFrame, unionBounds, artBounds, lookLabel } from '../../src/ui/enhanced/paperdollAppearancePicker.js';
@@ -53,10 +53,11 @@ test('GARMENT-KINDS: a garment is offered every style of every garment of its ki
   const straps = { group: 'MensClothing', templateIndex: 141, variant: 1, dye: 3 };
   const choices = paperdollLookChoices(straps);
   assert.ok(choices.some((c) => c.v === 0 && c.t === undefined), 'its own other styles, as before');
-  assert.ok(choices.some((c) => getTemplate(c.t)?.name === 'Short Shirt'), 'a shirt is a top too');
+  assert.ok(choices.some((c) => getTemplate(c.t)?.name === 'Champion Straps'));
+  assert.ok(!choices.some((c) => ['Short Shirt', 'Armbands'].includes(getTemplate(c.t)?.name)));
   assert.ok(!choices.some((c) => ['Plain Robes', 'Casual Pants', 'Shoes'].includes(getTemplate(c.t)?.name)), 'never a whole outfit, legs or feet');
   assert.ok(choices.every((c) => c.t === undefined || (c.t >= 141 && c.t <= 181)), 'the men sheet alone');
-  const shirt = choices.find((c) => getTemplate(c.t)?.name === 'Long Shirt');
+  const shirt = choices.find((c) => getTemplate(c.t)?.name === 'Champion Straps');
   assert.equal(setPaperdollLook(straps, shirt), true);
   const layer = paperdollItemImage(straps, { gender: 'male', race: 'Breton' });
   assert.equal(layer.record, getTemplate(shirt.t).playerTextureRecord + shirt.v);
@@ -77,22 +78,29 @@ test('all clothing choices preserve coverage and use the requested body sheet, i
   assert.equal(clothingKind(getTemplate(176)), 'top', 'Anticlere Surcoat is a top');
   assert.equal(clothingKind(getTemplate(143)), 'top', 'the native Kimono art covers the torso');
   assert.equal(clothingKind(getTemplate(185)), 'sash', 'Eodoric is a sash');
-  assert.deepEqual(paperdollLookChoices({ group: 'WomensClothing', templateIndex: 183, variant: 4 }, { gender: 'female' }), []);
+  assert.deepEqual(paperdollLookChoices({ group: 'WomensClothing', templateIndex: 183, variant: 4 }, { gender: 'female' }), [{ t: 185, v: 0 }]);
   for (let index = 141; index <= 216; index++) for (const gender of ['male', 'female']) {
-    const template = getTemplate(index), kind = clothingKind(template);
-    assert.ok(kind, `unclassified clothing ${index}`);
-    const display = clothingDisplayTemplate(template, gender, ITEM_TEMPLATES);
-    const sheet = gender === 'female' ? 235 : 239;
-    assert.equal(clothingKind(display), kind, `${index} changes coverage for ${gender}`);
-    const item = { group: index < 182 ? 'MensClothing' : 'WomensClothing', templateIndex: index, variant: 0, dye: 3 };
-    assert.equal(display.playerTextureArchive, sheet, `${index} retains wrong gender`);
-    for (const look of paperdollLookChoices(item, { gender })) {
-      const chosen = getTemplate(look.t ?? display.index);
-      assert.equal(chosen.playerTextureArchive, sheet);
-      assert.equal(clothingKind(chosen), kind, `${index} offers ${chosen.name}`);
-      const layer = paperdollItemImage(item, { gender }, { look });
-      assert.equal(layer.archive, sheet + 2);
-      assert.equal(layer.record, chosen.playerTextureRecord + (chosen.name.includes('Cloak') ? 1 : 0) + (look.v ?? 0));
+    const template = getTemplate(index);
+    for (let variant = 0; variant < Math.max(template.variants, 1); variant++) {
+      const kind = clothingKind(template, variant), sheet = gender === 'female' ? 235 : 239;
+      assert.ok(kind, `unclassified clothing ${index}:${variant}`);
+      const display = clothingDisplayLook(template, gender, ITEM_TEMPLATES, variant);
+      assert.equal(clothingKind(display.template, display.variant), kind, `${index} changes coverage for ${gender}`);
+      const item = { group: index < 182 ? 'MensClothing' : 'WomensClothing', templateIndex: index, variant, dye: 3 };
+      const identity = { gender };
+      const own = paperdollItemImage(item, identity, { look: null });
+      assert.equal(inventoryItemImage(item, identity).record, own.record);
+      const choices = paperdollLookChoices(item, identity);
+      if (kind === 'armband' && gender === 'female') assert.deepEqual(choices, []);
+      else assert.equal(display.template.playerTextureArchive, sheet, `${index} retains wrong gender`);
+      for (const look of choices) {
+        const chosen = getTemplate(look.t ?? display.template.index);
+        assert.equal(chosen.playerTextureArchive, sheet);
+        assert.equal(clothingKind(chosen, look.v), kind, `${index} offers ${chosen.name}`);
+        const layer = paperdollItemImage(item, identity, { look });
+        assert.equal(layer.archive, sheet + 2);
+        assert.equal(layer.record, chosen.playerTextureRecord + (chosen.name.includes('Cloak') ? 1 : 0) + (look.v ?? 0));
+      }
     }
   }
   const shirt = { group: 'WomensClothing', templateIndex: 202, variant: 0 };
@@ -156,7 +164,7 @@ test('the picker drops pixel-equal cards (the original first) and frames every c
   assert.equal(lookLabel({ t: 119 }), getTemplate(119).name);
 });
 
-test('a dye-only Eodoric can change colour in the 3D inventory', keep(async () => {
+test('a sash can change its 2D colour in the 3D inventory', keep(async () => {
   const { setItemFields } = await import('../../src/systems/item/itemTemplates.js');
   const { paperdollAppearancePicker } = await import('../../src/ui/enhanced/paperdollAppearancePicker.js');
   const previousDocument = globalThis.document, previousView = getPref('morrowindThirdPersonOnly');
@@ -171,13 +179,14 @@ test('a dye-only Eodoric can change colour in the 3D inventory', keep(async () =
   try {
     const item = setItemFields({ group: 'WomensClothing', templateIndex: 185, variant: 0, dye: 3 });
     const identity = { gender: 'female', race: 'Breton' };
-    assert.deepEqual(paperdollLookChoices(item, identity), []);
+    assert.deepEqual(paperdollLookChoices(item, identity), [{ t: 183, v: 4 }]);
     const picker = paperdollAppearancePicker({ item, identity, onChange() {}, layerPixels: async () => null });
     const dyes = picker.children[1].children[0];
     assert.equal(dyes.className, 'look-dyes');
     dyes.children.find(chip => chip.title === 'Red').onclick();
     assert.equal(paperdollLookOf(item).d, 2);
     assert.equal(paperdollItemImage(item, identity).dye, 2);
+    assert.equal(inventoryItemImage(item, identity).dye, 2);
   } finally { globalThis.document = previousDocument; setPref('morrowindThirdPersonOnly', previousView); }
 }));
 

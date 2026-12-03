@@ -23,7 +23,7 @@ import { customItemClass, rriNativeMaterialValue } from './roleplayRealismItems/
 import { familyOfNative } from './armorMaterials.js';
 import { drawnPiece } from '../net/appearanceLaw.js';
 import { setModelDyeSource, setModelLookSource } from './modelLookSource.js';
-import { armorRowOf, armorWeightOf, armorWeightOfMaterial, armorStemOf, armorSideOf, armorLookRecords, mwArmorRecords, mwClothingRecord, isReservedClothingLook, DF_CLOTHING_ROWS, CLOTHING_NAME, WEREWOLF_ROBE_ID } from '../formats/morrowind/mwItemMap.js';
+import { armorRowOf, armorWeightOf, armorWeightOfMaterial, armorStemOf, armorSideOf, armorLookRecords, mwArmorRecords, mwClothingRecord, isReservedClothingLook, clothingFitsModelFamily, DF_CLOTHING_ROWS, CLOTHING_NAME, WEREWOLF_ROBE_ID } from '../formats/morrowind/mwItemMap.js';
 import { dfWeaponToMw, pickWeaponRecord, dfWeaponShape, MW_WEAPON_TYPE } from '../formats/morrowind/mwFirstPerson.js';
 import { WEAPONS } from '../characters/weapons.js';
 import { materialName } from './item/itemInfo.js';
@@ -127,7 +127,7 @@ export function modelLookChoices(item, catalog) {
     const own = mwClothingRecord(catalog.clothes, name, { dye: piece.dye ?? 0, colourOf: catalog.clothingColour }).record;
     if (own) seen.add(clothingPrint(own));
     for (const c of (catalog.clothes ?? []).filter((x) => x.type === row.type && !x.enchanted && x.model && x.parts?.length &&
-      x.id !== WEREWOLF_ROBE_ID && !isReservedClothingLook(x.id)).sort(byId)) {
+      x.id !== WEREWOLF_ROBE_ID && clothingFitsModelFamily(x)).sort(byId)) {
       const print = clothingPrint(c);
       if (seen.has(print)) continue;
       seen.add(print);

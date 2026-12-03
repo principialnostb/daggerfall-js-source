@@ -8,12 +8,13 @@ import { MODEL_LOOKS_PREF, modelLookChoices, modelLookOf, modelLookOwnRecords, s
 import { modelLookFor } from '../../src/systems/modelLookSource.js';
 import { modelDyeOf } from '../../src/systems/modelDye.js';
 import { PAPERDOLL_LOOKS_PREF, paperdollLookOf } from '../../src/systems/paperdollLooks.js';
-import { mwArmorRecords, mwClothingRecord, dfWornEquipment, CLOTHING_NAME, armorWeightOf, armorStemOf, armorSideOf } from '../../src/formats/morrowind/mwItemMap.js';
+import { mwArmorRecords, mwClothingRecord, dfWornEquipment, CLOTHING_NAME, DF_CLOTHING_ROWS, MW_CLOTHING_TYPE, armorWeightOf, armorStemOf, armorSideOf } from '../../src/formats/morrowind/mwItemMap.js';
 import { pickWeaponRecord, MW_WEAPON_TYPE } from '../../src/formats/morrowind/mwFirstPerson.js';
+import { SLOT_RULES } from '../../src/characters/equipRules.js';
 import { EQUIP_SLOTS } from '../../src/systems/equip.js';
 import { ARMOR_MATERIAL } from '../../src/systems/armorMaterials.js';
 
-const part = (id) => ({ part: 1, male: id, female: id });
+const part = (id, slot = 3) => ({ part: slot, male: id, female: id });
 const armo = (id, model = `a/${id}.nif`) => ({ id, model, name: id.replace(/_/g, ' '), enchanted: false, parts: [part(`${id}_part`)] });
 const CAT = {
   armors: [
@@ -29,7 +30,7 @@ const CAT = {
     { id: 'common_shirt_01', type: 2, model: 'c/s1.nif', name: 'Common Shirt', parts: [part('s1')] },
     { id: 'common_shirt_02', type: 2, model: 'c/s2.nif', name: 'Common Shirt', parts: [part('s2')] },
     { id: 'common_shirt_03', type: 2, model: 'c/s3.nif', name: 'Common Shirt', parts: [part('s1')] },   // draws as 01: one choice
-    { id: 'common_pants_01', type: 0, model: 'c/p1.nif', name: 'Common Pants', parts: [part('p1')] },
+    { id: 'common_pants_01', type: 0, model: 'c/p1.nif', name: 'Common Pants', parts: [part('p1', 4)] },
   ],
   weapons: [
     { id: 'iron longsword', type: MW_WEAPON_TYPE.LongBladeOneHand, model: 'w/il.nif', name: 'Iron Longsword' },
@@ -145,6 +146,45 @@ test('Westly smith shirts are selectable and Twilight Cape is excluded from the 
   assert.equal(setModelLook(item, shirts[0]), true);
   assert.equal(modelLookOf(item), shirts[0]);
 }));
+
+test('3D clothing looks keep slot families and refuse saved outfit records as shirts', keep(() => {
+  const [plain] = CAT.clothes;
+  const skirtAndCape = { ...plain, id: 'expensive_shirt_mournhold', parts: [part('mournhold')] };
+  const shirtAndPants = { ...plain, id: 'outfit_shirt', parts: [part('shirt'), part('pants', 4)] };
+  const hidesKnee = { ...plain, id: 'overlapping_shirt', parts: [part('shirt'), { part: 20 }] };
+  const robe = { ...plain, id: 'common_robe_02', type: 4, parts: [part('robe'), { part: 17 }, { part: 18 }] };
+  const clothes = [...CAT.clothes, skirtAndCape, shirtAndPants, hidesKnee, robe];
+  for (const [templateIndex, group] of [[165, 'MensClothing'], [202, 'WomensClothing']]) {
+    const item = { templateIndex, group };
+    assert.deepEqual(modelLookChoices(item, { clothes }).map(choice => choice.id), ['common_shirt_02']);
+  }
+  for (const record of [skirtAndCape, shirtAndPants, hidesKnee]) {
+    const options = { recordId: record.id };
+    assert.equal(mwClothingRecord(clothes, 'Short Shirt', options).record, plain);
+    assert.equal(mwClothingRecord(clothes, 'Short Shirt', { ...options, authoredOutfit: true }).record, record);
+  }
+  for (const name of ['Kimono', 'Dwynnen Surcoat', 'Anticlere Surcoat']) {
+    assert.equal(mwClothingRecord(clothes, name).record, plain);
+  }
+  assert.equal(mwClothingRecord(clothes, 'Formal Eodoric').record, robe);
+  assert.equal(mwClothingRecord(clothes, 'Khajiit Suit', { recordId: plain.id }).record, CAT.clothes[3]);
+}));
+
+test('every male and female clothing family uses its equipment slot in 3D', () => {
+  const { Shirt, Belt, Robe, Pants, Skirt, Shoes } = MW_CLOTHING_TYPE;
+  const allowed = {
+    ChestClothes: [Shirt, Belt, Robe],
+    LegsClothes: [Pants, Skirt],
+    Feet: [Shoes],
+    Cloak2: [Robe],
+  };
+  for (const group of ['MensClothing', 'WomensClothing']) {
+    for (const [index, rule] of Object.entries(SLOT_RULES[group])) {
+      const name = CLOTHING_NAME[index];
+      assert.ok(allowed[rule.slot ?? rule.pair[0]].includes(DF_CLOTHING_ROWS[name]?.type), `${group} ${index}: ${name}`);
+    }
+  }
+});
 
 test('a look answers for the player\'s own pieces alone - a peer or a townsperson in the same cuirass keeps its own', keep(() => {
   const mine = { group: 'Armor', templateIndex: 102, material: steel };

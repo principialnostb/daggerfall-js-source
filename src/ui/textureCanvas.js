@@ -43,7 +43,7 @@ import { clampDpr, ICON_CAP } from './iconFit.js'; // UI1: the fit law's numbers
 // (scenes/dataPipeline.js getTexture). A vendored archive has no
 // TEXTURE.### to fetch, so `getArchive` below cached it as a miss and
 // every DOM screen drew initials where the mod's art should be.
-import { isVendorArchive, vendorRecordCount, hasTextureReplacement } from '../systems/textureReplacement.js';
+import { isVendorArchive, vendorRecordCount, hasTextureReplacement, textureTierEpoch } from '../systems/textureReplacement.js';
 import { dyeToken } from '../characters/dyes.js'; // DW3: the dye is part of the ask, so it is part of the key
 // The name rule lives with the READER (U54 moved it there): both this
 // module and scenes/shared.js need it, and neither can import the
@@ -140,7 +140,7 @@ const iconKey = (archive, record, scale, dye, dyeTarget) => {
  */
 let _iconsGen = ''; // DFMOD1-E: the attached-mod set the icon cache was drawn from
 /** DFMOD1-E's key, and STUDIO1's: an icon drawn before the studio's pictures registered is not the answer after. */
-const iconsGeneration = () => `${dfmodGeneration()}:${studioGeneration()}`;
+const iconsGeneration = () => `${dfmodGeneration()}:${studioGeneration()}:${textureTierEpoch()}`;
 export function requestIcon(archive, record, { scale = 2, onReady = null, dye = null, dyeTarget = null } = {}) {
   if (!Number.isInteger(archive) || !Number.isInteger(record) || record < 0) return null;
   // DFMOD1-E: an icon drawn before the attached texture mods landed (or changed) is not the answer after - the

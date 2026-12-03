@@ -387,15 +387,20 @@ export function fitTrousersUnderGreaves(arm, wornAdds, { poseOnly = false } = {}
       if (!fit?.candidate.rings) return null;
       const { candidate, x, y, z } = fit;
       const rimDistance = candidate.lastCovered - x;
-      const rimBlend = Math.max(0, Math.min(1, rimDistance / (candidate.chain ? 8 : 3)));
+      // Carry some of the tuck past the chain hem. Releasing it at the
+      // edge leaves a visible step on trousers with a wide knee.
+      const coveredBlend = Math.max(0, Math.min(1, rimDistance / (candidate.chain ? 8 : 3)));
+      const seamBlend = candidate.chain ? 0.55 * Math.max(0, 1 - Math.abs(rimDistance) / 6) : 0;
+      const rimBlend = Math.max(coveredBlend, seamBlend);
       if (!rimBlend) return null;
       // Spread the tightest neighbouring profile into the seam so long cloth
       // triangles cannot bridge two fitted rings and cross the plate.
       let scale = 1;
       const direction = candidate.chain ? (Math.atan2(z, y) * 8 / Math.PI + 16) % 16 : 0;
       const sector = Math.floor(direction), next = (sector + 1) % 16;
-      for (let i = Math.max(0, Math.ceil(x - 4)); i <= Math.min(candidate.rings.length - 1, Math.floor(x + 4)); i++) {
-        const weight = Math.min(1, (4 - Math.abs(x - i)) / 2);
+      const sampleHeight = candidate.chain ? Math.min(x, candidate.lastCovered - 2) : x;
+      for (let i = Math.max(0, Math.ceil(sampleHeight - 4)); i <= Math.min(candidate.rings.length - 1, Math.floor(sampleHeight + 4)); i++) {
+        const weight = Math.min(1, (4 - Math.abs(sampleHeight - i)) / 2);
         const ring = candidate.rings[i];
         const localScale = typeof ring === 'number' ? ring : ring[sector] + (ring[next] - ring[sector]) * (direction - sector);
         scale = Math.min(scale, 1 - (1 - localScale) * weight);

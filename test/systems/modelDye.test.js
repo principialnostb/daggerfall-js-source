@@ -72,6 +72,18 @@ test('black linen removes the white cutout edge and carries the dye into authore
   assert.equal(modelDyeMips(mips, 'cloak (daggerfall_cloak)', 'textures/common_linen_cloak_blue_n.dds', MODEL_BLACK_DYE), mips);
 });
 
+test('light blacksmith shirt dye recolors opaque dark folds and preserves brown trim', () => {
+  const mips = [{ width: 5, height: 1, rgba: Uint8Array.of(
+    0, 0, 0, 255, 75, 12, 12, 255, 150, 30, 30, 255, 91, 79, 29, 255, 0, 0, 0, 0,
+  ) }];
+  const slot = 'left forearm (war_blacksmith_shirt01e)';
+  const file = 'war_blksmth_01fe_shirt.tga';
+  const [{ rgba }] = modelDyeMips(mips, slot, file, DYE_COLORS.White);
+  assert.ok(rgba[0] > 95 && rgba[0] < rgba[4] && rgba[4] < rgba[8]);
+  assert.deepEqual(rgba.slice(12), mips[0].rgba.slice(12));
+  assert.equal(modelDyeMips(mips, slot, file, null), mips);
+});
+
 test('custom 2D dye can replace brown cloth without touching a secondary palette band', () => {
   const bitmap = { data: new Uint8Array([0, 0x40, 0x41, 0x42, 0x80]) };
   assert.deepEqual([...changeDyeBitmap(bitmap, 9, 2).data], [0, 0xa0, 0xa1, 0xa2, 0x80]);

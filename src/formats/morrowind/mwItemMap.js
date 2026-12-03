@@ -53,10 +53,10 @@ export const CLOTHING_NAME = Object.freeze(
  *  - CLOAKS wear MW ROBES. Morrowind has no cloak; a robe is the one
  *    garment that drapes, and a cloak kept as a sprite would leave
  *    the most visible garment in the game undressed.
- *  - GOWNS, DRESSES, SURCOATS, TOGA, KIMONO wear robes for the same
+ *  - GOWNS, DRESSES, and TOGA wear robes for the same
  *    reason - MW's wardrobe has no separates that drape.
- *  - KHAJIIT SUIT wears a shirt: one garment cannot become two CLOT
- *    records, and the top half is the visible one under pants.
+ *  - KHAJIIT SUIT uses trousers. Daggerfall equips it on the legs,
+ *    so its appearance must leave the separately equipped top alone.
  *  - SASH wears a belt, and retail belts carry no worn part
  *    references - the composer will say so and the sprite stands,
  *    which is the honest outcome for a garment MW does not draw.
@@ -68,8 +68,8 @@ export const DF_CLOTHING_ROWS = Object.freeze({
   'Champion Straps': { type: MW_CLOTHING_TYPE.Shirt },
   'Armbands': { type: MW_CLOTHING_TYPE.Shirt },
   'Fancy Armbands': { type: MW_CLOTHING_TYPE.Shirt },
-  'Eodoric': { type: MW_CLOTHING_TYPE.Shirt },
-  'Formal Eodoric': { type: MW_CLOTHING_TYPE.Shirt },
+  'Eodoric': { type: MW_CLOTHING_TYPE.Belt },
+  'Formal Eodoric': { type: MW_CLOTHING_TYPE.Robe, reserve: 'robe' },
   'Short Tunic': { type: MW_CLOTHING_TYPE.Shirt },
   'Formal Tunic': { type: MW_CLOTHING_TYPE.Shirt },
   'Reversible Tunic': { type: MW_CLOTHING_TYPE.Shirt },
@@ -80,7 +80,7 @@ export const DF_CLOTHING_ROWS = Object.freeze({
   'Brassiere': { type: MW_CLOTHING_TYPE.Shirt },
   'Formal Brassiere': { type: MW_CLOTHING_TYPE.Shirt },
   'Peasant Blouse': { type: MW_CLOTHING_TYPE.Shirt },
-  'Khajiit Suit': { type: MW_CLOTHING_TYPE.Shirt },
+  'Khajiit Suit': { type: MW_CLOTHING_TYPE.Pants },
   'Casual Pants': { type: MW_CLOTHING_TYPE.Pants },
   'Breeches': { type: MW_CLOTHING_TYPE.Pants },
   'Loincloth': { type: MW_CLOTHING_TYPE.Pants },
@@ -93,7 +93,7 @@ export const DF_CLOTHING_ROWS = Object.freeze({
   'Long Skirt': { type: MW_CLOTHING_TYPE.Skirt, reserve: 'skirt' },
   'Wrap': { type: MW_CLOTHING_TYPE.Skirt, reserve: 'skirt' },
   'Sash': { type: MW_CLOTHING_TYPE.Belt },
-  'Kimono': { type: MW_CLOTHING_TYPE.Robe, reserve: 'robe' },
+  'Kimono': { type: MW_CLOTHING_TYPE.Shirt },
   'Toga': { type: MW_CLOTHING_TYPE.Robe, reserve: 'robe' },
   'Plain Robes': { type: MW_CLOTHING_TYPE.Robe, reserve: 'robe' },
   'Priest Robes': { type: MW_CLOTHING_TYPE.Robe, reserve: 'robe' },
@@ -102,8 +102,8 @@ export const DF_CLOTHING_ROWS = Object.freeze({
   // icon's record now, nothing on the body
   'Casual Cloak': { type: MW_CLOTHING_TYPE.Robe, reserve: 'robe' },
   'Formal Cloak': { type: MW_CLOTHING_TYPE.Robe, reserve: 'robe' },
-  'Dwynnen Surcoat': { type: MW_CLOTHING_TYPE.Robe, reserve: 'robe' },
-  'Anticlere Surcoat': { type: MW_CLOTHING_TYPE.Robe, reserve: 'robe' },
+  'Dwynnen Surcoat': { type: MW_CLOTHING_TYPE.Shirt },
+  'Anticlere Surcoat': { type: MW_CLOTHING_TYPE.Shirt },
   'Casual Dress': { type: MW_CLOTHING_TYPE.Robe, reserve: 'robe' },
   'Strapless Dress': { type: MW_CLOTHING_TYPE.Robe, reserve: 'robe' },
   'Evening Gown': { type: MW_CLOTHING_TYPE.Robe, reserve: 'robe' },
@@ -246,8 +246,23 @@ export const CLOTH_PICK_NEAREST = 3;
  *  to three of a type) the three nearest were the whole rung, so a red dye drew a blue shirt as often as a red one. */
 export const CLOTH_PICK_BAND = Object.freeze([1.5, 32]);
 
-/** Westly's Twilight Cape is reserved for explicit outfit records. */
-export const isReservedClothingLook = (id) => /^war_barenziah_cape2$/i.test(id);
+/** These torso meshes include a cape or an entire outfit. Keep them for authored outfits. */
+export const isReservedClothingLook = (id) => /^(?:war_barenziah_cape2|expensive_shirt_mournhold)$/i.test(id);
+
+const CLOTHING_LOOK_PARTS = {
+  [MW_CLOTHING_TYPE.Shirt]: new Set([3, 8, 9, 11, 12, 13, 14]),
+  [MW_CLOTHING_TYPE.Pants]: new Set([4, 17, 18, 19, 20, 21, 22]),
+  [MW_CLOTHING_TYPE.Shoes]: new Set([15, 16, 17, 18]),
+  [MW_CLOTHING_TYPE.Skirt]: new Set([4, 5, 21, 22]),
+  [MW_CLOTHING_TYPE.Robe]: new Set([...RESERVES.robe, 8, 9, 17, 18]),
+};
+
+/** Match what the garment claims on the rig, including references that only hide a part. */
+export function clothingFitsModelFamily(record) {
+  if (isReservedClothingLook(record.id)) return false;
+  const allowed = CLOTHING_LOOK_PARTS[record.type];
+  return !allowed || (record.parts ?? []).every(ref => allowed.has(ref.part));
+}
 
 /** Resolve one DF garment against the CLOT records: BY TYPE, id-sorted,
  *  enchanted excluded - and on retail the id sort puts common_ ahead of
@@ -261,7 +276,7 @@ export const isReservedClothingLook = (id) => /^war_barenziah_cape2$/i.test(id);
 export function mwClothingRecord(
   clothes,
   name,
-  { dye = null, colourOf = null, tier = null, pick = null, recordId = null } = {},
+  { dye = null, colourOf = null, tier = null, pick = null, recordId = null, authoredOutfit = false } = {},
 ) {
   const row = DF_CLOTHING_ROWS[name];
   if (!row) return { record: null, row: null, note: `"${name}" is not a garment row` };
@@ -274,10 +289,10 @@ export function mwClothingRecord(
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   // MODEL-LOOKS: the player's chosen garment of this type, when the archives hold it
   if (recordId) {
-    const chosen = pool.find((c) => c.id === recordId);
+    const chosen = pool.find((c) => c.id === recordId && (authoredOutfit || clothingFitsModelFamily(c)));
     if (chosen) return { record: chosen, row, note: 'the chosen look' };
   }
-  if (row.type === MW_CLOTHING_TYPE.Shirt) pool = pool.filter((c) => !isReservedClothingLook(c.id));
+  pool = pool.filter(clothingFitsModelFamily);
   if (!pool.length)
     return {
       record: null,
@@ -1048,6 +1063,7 @@ export function composeWornArmor({
         tier: piece.tier ?? null,
         pick: piece.pick ?? null,
         recordId: piece.mwRecord ?? null,
+        authoredOutfit: piece.templateIndex == null,
       }); // MODEL-LOOKS: the player's chosen garment   // MWNPC17: a person's rung and pick (characters/wardrobe.js)
       if (!res.record) {
         notes.push(`${name ?? piece.templateIndex}: ${res.note}`);

@@ -134,7 +134,8 @@ test('a single trouser mesh fits beneath a bound greave while its uncovered wais
   exposed.attachRef = 'thigh';
   arm.pieces[1] = exposed;
   assert.equal(fitTrousersUnderGreaves(arm, chainRows), true, 'the mail can still open at the contact line');
-  assert.equal(exposed.source[1], 7, 'the cloth below the rim keeps its width');
+  assert.ok(exposed.source[1] > 6 && exposed.source[1] < 7, 'the cloth tapers gently at the hem');
+  assert.equal(exposed.source[25], 7, 'the cloth beyond the hem transition keeps its width');
   arm.pieces.shift();
   assert.equal(fitTrousersUnderGreaves(arm, rows), false, 'an unresolved plate leaves clothing intact');
 });

@@ -7,6 +7,7 @@ import { getPref } from '../../systems/uiPrefs.js';
 import { paperdollLookChoices, paperdollLookOf, paperdollLookId, setPaperdollLook, paperdollDyeForLook, paperdollDyeChoices, setPaperdollDye } from '../../systems/paperdollLooks.js';
 import { appearanceDyeName, appearanceDyeRgb } from '../../systems/appearanceDyes.js';
 import { dfmodGeneration } from '../../systems/dfmodTextures.js';
+import { textureTierEpoch } from '../../systems/textureReplacement.js';
 import { itemDyeColor } from '../../systems/item/itemDye.js';
 import { getTemplate } from '../../characters/paperdoll/paperdoll.js';
 import { paperdollLayerPixels } from '../paperDoll.js';
@@ -21,6 +22,7 @@ export const paperdollAppearanceMode = item => states.get(stateKey(item))?.mode 
   lastMode ?? (isPaperdollHelmet(item) || !getPref('morrowindThirdPersonOnly') ? '3d' : '2d');
 /** Drawn choices per piece, identity and saved-looks set: { looks, urls } once ready. */
 const drawn = new Map();
+const artEpoch = () => `${dfmodGeneration()}:${textureTierEpoch()}`;
 
 /** The visible pixels' box of an RGBA picture, or null when it is empty. */
 export function artBounds(rgba, width, height) {
@@ -139,7 +141,7 @@ export function paperdollAppearancePicker({ item, identity, modelRow = null, onC
   const buttons = [];
   // What the pictures are drawn from. The DYE too (the owner, 2026-11-08: a yellow short shirt's cards showed blue): two
   // pieces of one template and material in different dyes, or one piece re-dyed, are different pictures.
-  const drawKey = () => `${key}|${item.variant ?? 0}|${item.dye ?? ''}|${itemDyeColor(item) ?? ''}|${allLooks.map(look => paperdollDyeForLook(item, look) ?? '-').join(',')}|${identity?.gender}|${identity?.race}|${dfmodGeneration()}`;
+  const drawKey = () => `${key}|${item.variant ?? 0}|${item.dye ?? ''}|${itemDyeColor(item) ?? ''}|${allLooks.map(look => paperdollDyeForLook(item, look) ?? '-').join(',')}|${identity?.gender}|${identity?.race}|${artEpoch()}`;
   let framed = drawn.get(drawKey()) ?? null;
   const draw = () => {
     for (const [mode, button] of buttons) {
@@ -227,7 +229,7 @@ export function paperdollAppearancePicker({ item, identity, modelRow = null, onC
     return bounds ? windowUrl(pixels, bounds) : null;
   }
   function uncoloredGallery() {
-    const gen = dfmodGeneration();
+    const gen = artEpoch();
     if (baseGeneration !== gen) { baseGallery = null; baseGeneration = gen; coloredUrls.clear(); }
     return baseGallery ??= Promise.all(allLooks.map(look => pixelsFor(look, null).then(pixels => ({ look, pixels }))))
       .then(entries => {
