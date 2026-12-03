@@ -2,8 +2,23 @@ import { itemAppearanceKey } from './item/itemAppearanceKey.js';
 import { clothingKind } from './item/clothingKinds.js';
 import { clothingDisplayTemplate } from './item/clothingDisplay.js';
 import { ITEM_TEMPLATES } from './item/itemTemplates.js';
-// Paperdoll and inventory icon choices are local cosmetics. Preserve the item's gameplay variant and equipment
-// data.
+// PAPERDOLL-LOOKS (BLOODBATH, 2026-11-08; bible/10-UI/Enhanced-Mod-Compatibility.md "2D card looks"): THE 2D LOOK OF A
+// PIECE ON THE PLAYER'S OWN INVENTORY CARD - the paperdoll figure and the piece's icon in the player's lists. Local and
+// cosmetic only: it never changes item.variant or item.templateIndex (shared with gameplay, the Wardrobe, 3D imports and
+// the wire), never reaches a peer, and is not the Wardrobe's look (net/appearanceLaw.js), which is drawn first - a
+// piece wearing a Wardrobe look is customised as the piece it is drawn as.
+//
+// DEPARTURE from DFU: Daggerfall Unity draws a piece's own record only (ItemHelper.GetItemImage); this picks another of
+// the game's own records for it. Paperdoll Enhanced replaces the same records (it adds none), so the same choice works
+// with the mod and without it.
+//
+// What a piece may wear:
+// - armour 102-108: its template's styles inside its OWN material family (armorMaterials.js clampArmorVariant - the
+//   owner's choice, 2026-11-08: "только своего материала"); a helm keeps its six;
+// - clothing with styles: any of its template's styles;
+// - weapons and shields: the record of another template of the same class and hands (PAPERDOLL_CLASSES below), so the
+//   doll's either-hand record law still holds for the drawn picture.
+// Choices that resolve to the same record as the piece's own, or as an earlier choice, are dropped: no duplicates.
 import { getPref, setPref } from './uiPrefs.js';
 import { getTemplate } from '../characters/paperdoll/paperdoll.js';
 import { resolvePaperdollRecord } from '../characters/paperdoll/paperdollArt.js';
@@ -11,8 +26,8 @@ import { clampArmorVariant } from './armorMaterials.js';
 import { getItemHands } from './equip.js';
 import { drawnPiece } from '../net/appearanceLaw.js';
 import { setPaperdollLookSource } from './paperdollLookSource.js';
-import { hoodCapable, hoodUp } from './survival/temperature.js';   // The one hood law (cloakState)
-import { CLOTHING_DYES } from '../characters/dyes.js';   // The ten cloth dyes
+import { hoodCapable, hoodUp } from './survival/temperature.js';   // HOOD-LOOKS: the one hood law (cloakState)
+import { APPEARANCE_CLOTH_DYES } from './appearanceDyes.js';
 
 export const PAPERDOLL_LOOKS_PREF = 'paperdollLooks';
 /** The helmet-only store this module grew from; read for helms that have no entry in the new one. */
@@ -29,7 +44,11 @@ export const PAPERDOLL_CLASSES = Object.freeze({
   129: 'bow', 130: 'bow',
 });
 
-/** Group garments by body coverage so a chosen style uses a compatible paperdoll slot. */
+/** GARMENT-KINDS (BLOODBATH, 2026-11-08, the owner: "нет смысла ограничивать по цвету и форме вещи ... подобрать хотя бы
+ *  где футболка где полное облачение"): A GARMENT'S 2D KIND, by what it covers. A garment may be drawn as any style of any
+ *  garment of its kind on its own body's sheet (Daggerfall's men's 141-181 on archive 239, women's 182-216 on 235), its
+ *  dye kept. Paperdoll Enhanced adds no record to choose (it repaints the same 111 clothing and 37 armour records, by dye
+ *  and metal, women's archives alone - measured 2026-11-08), so the kinds are what widen the choice. */
 export { GARMENT_KINDS } from './item/clothingKinds.js';
 const CLOTHING_TEMPLATES = Array.from({ length: 216 - 141 + 1 }, (_, i) => 141 + i);
 /** A garment template's kind, or null. */
@@ -43,7 +62,8 @@ const stylesOf = (t) => Math.max(1, getTemplate(t)?.variants ?? 0);
 
 const groupOf = (t) => (t >= 109 && t <= 112 ? 'Armor' : 'Weapons');
 const classKey = (t) => `${PAPERDOLL_CLASSES[t]}:${getItemHands({ group: groupOf(t), templateIndex: t })}`;
-// A cloak's and plain robes' styles are hood-up and hood-down pictures (temperature.js
+// HOOD-LOOKS (BLOODBATH, 2026-11-08, the owner: "учитывался какой плащ поднят капюшон или нет ... а то там щас всё
+// вперемешку"): a cloak's and plain robes' styles are hood-up and hood-down pictures (temperature.js
 // HOODED_CLOAK_VARIANTS, HOODED_ROBES' variant 1). A garment that carries a hood is offered only the styles drawn as it is
 // worn now, and keeps one choice for each - raising the hood shows the hood-up choice, lowering it the other.
 const hoodKey = (piece) => (hoodCapable(piece) ? (hoodUp(piece) ? ':hood' : ':bare') : '');
@@ -100,7 +120,7 @@ export function paperdollLookChoices(item, identity = undefined) {
   const out = [];
   const own = mode === 'template' ? { t: piece.templateIndex } : { v: naturalVariant(piece, t) };
   seen.add(drawnIdentity(piece, own));
-  const hooded = hoodUp(piece);   // A style drawn hood up only while the hood is up, never on a garment that has none
+  const hooded = hoodUp(piece);   // HOOD-LOOKS: a style drawn hood up only while the hood is up, never on a garment that has none
   const candidates = mode === 'variant'
     ? Array.from({ length: t.variants }, (_, v) => ({ v }))
     : mode === 'garment'
@@ -123,19 +143,29 @@ const allBodyChoices = (item) => [...paperdollLookChoices(item), ...paperdollLoo
 const sameLook = (a, b) => !!a && !!b && a.v === b.v && a.t === b.t;
 const validLook = (raw) => !!raw && typeof raw === 'object' && (Number.isInteger(raw.v) || Number.isInteger(raw.t));
 const storedLook = (look) => (look.t !== undefined && look.v !== undefined ? { t: look.t, v: look.v } : look.v !== undefined ? { v: look.v } : { t: look.t });
-/** A garment's 2D colour is chosen apart from
- *  its shape - one of Daggerfall's ten cloth dyes, kept beside the shape in the same entry (`d`). Paperdoll Enhanced paints
- *  every record in every one of them, so its pictures follow too. */
-const dyesFor = (piece) => piece && !piece.artifact && piece.rarity !== 'gilded' && CLOTHING_GROUPS.has(piece.group) ? CLOTHING_DYES : [];
+const dyesFor = (piece) => piece && !piece.artifact && piece.rarity !== 'gilded' && CLOTHING_GROUPS.has(piece.group) ? APPEARANCE_CLOTH_DYES : [];
 export const paperdollDyeChoices = (item) => dyesFor(drawnPiece(item));
 const defaultDye = (piece) => Number.isInteger(piece.dye) ? piece.dye : Number.isInteger(piece.dyeColor) ? piece.dyeColor : 0;
 const shapeOf = (look) => (look && (look.t !== undefined || look.v !== undefined) ? look : null);
+export const paperdollLookId = look => look === null ? 'own' :
+  `${look.t !== undefined ? `t${look.t}` : ''}${look.v !== undefined ? `v${look.v}` : ''}`;
+const localDyes = (raw) => raw?.dyes ?? (Number.isInteger(raw?.d) ? { [paperdollLookId(shapeOf(raw))]: raw.d } : {});
+const localDye = (item, raw, look) => {
+  const dye = localDyes(raw)[paperdollLookId(look)];
+  return paperdollDyeChoices(item).includes(dye) ? dye : null;
+};
+
+/** Custom colour of a single picker card; null leaves its authored colour. */
+export function paperdollDyeForLook(item, look) {
+  if (!paperdollCustomizationOn()) return null;
+  return localDye(item, getPref(PAPERDOLL_LOOKS_PREF)?.[storeKey(item)], look);
+}
 
 /** Whether paperdoll customization is switched on (the EMC catalog's switch). */
 export const paperdollCustomizationOn = () => getPref('paperdollCustomization') !== false;
 
 /** The look the player chose for this piece, still one of its choices, or null (its own). */
-export function paperdollLookOf(item) {
+export function paperdollLookOf(item, identity = undefined) {
   if (!paperdollCustomizationOn()) return null;
   const piece = drawnPiece(item);
   if (!piece || piece.artifact || piece.rarity === 'gilded') return null;
@@ -143,8 +173,9 @@ export function paperdollLookOf(item) {
   if (!key) return null;
   let raw = getPref(PAPERDOLL_LOOKS_PREF)?.[key];
   if (!raw || typeof raw !== 'object') return null;
-  const shape = validLook(raw) ? allBodyChoices(item).find((c) => sameLook(c, raw)) ?? null : null;
-  const dye = dyesFor(piece).includes(raw.d) ? raw.d : null;
+  const shape = validLook(raw) ? (identity?.gender ? paperdollLookChoices(item, identity) : allBodyChoices(item))
+    .find((c) => sameLook(c, raw)) ?? null : null;
+  const dye = localDye(item, raw, shape);
   if (dye === null) return shape;
   return { ...(shape ?? {}), d: dye };
 }
@@ -158,19 +189,22 @@ export function paperdollDyeOf(item) {
 }
 
 /** Choose an item's 2D dye or null for its original colour; keep its chosen shape. False when nothing changed. */
-export function setPaperdollDye(item, d) {
+export function setPaperdollDye(item, d, identity = undefined) {
   const piece = item ? drawnPiece(item) : null;
   const dyes = dyesFor(piece);
   if (!dyes.length || !paperdollCustomizationOn()) return false;
-  const own = defaultDye(piece);
-  const want = d === null || d === own ? null : d;
+  const want = d;
   if (want !== null && !dyes.includes(want)) return false;
   const key = storeKey(item, true);
   const looks = { ...(getPref(PAPERDOLL_LOOKS_PREF) ?? {}) };
   const raw = looks[key] && typeof looks[key] === 'object' ? looks[key] : {};
-  if ((dyes.includes(raw.d) ? raw.d : null) === want) return false;
-  const next = { ...raw };
-  if (want === null) delete next.d; else next.d = want;
+  const active = shapeOf(paperdollLookOf(item, identity));
+  if (localDye(item, raw, active) === want) return false;
+  const next = shapeOf(raw) ? storedLook(raw) : {};
+  const byLook = { ...localDyes(raw) };
+  if (want === null) delete byLook[paperdollLookId(active)];
+  else byLook[paperdollLookId(active)] = want;
+  if (Object.keys(byLook).length) next.dyes = byLook;
   if (Object.keys(next).length) looks[key] = next; else delete looks[key];
   setPref(PAPERDOLL_LOOKS_PREF, looks);
   return true;
@@ -185,7 +219,8 @@ export function setPaperdollLook(item, look) {
   if (sameLook(now, look) || (look === null && now === null)) return false;
   const key = storeKey(item, true);
   const looks = { ...(getPref(PAPERDOLL_LOOKS_PREF) ?? {}) };
-  const dye = looks[key] && dyesFor(drawnPiece(item)).includes(looks[key].d) ? { d: looks[key].d } : {};   // The colour stays when the shape changes
+  const dyes = localDyes(looks[key]);
+  const dye = Object.keys(dyes).length ? { dyes } : {};
   if (look === null && !Object.keys(dye).length) delete looks[key];
   else looks[key] = { ...(look ? storedLook(look) : {}), ...dye };
   setPref(PAPERDOLL_LOOKS_PREF, looks);
@@ -219,6 +254,6 @@ setPaperdollLookSource(paperdollLookOf);
 export function peerPaperdollLook(item, raw, identity) {
   if (!raw || typeof raw !== 'object') return null;
   const look = paperdollLookChoices(item, identity).find((choice) => sameLook(choice, raw));
-  const dye = CLOTHING_GROUPS.has(drawnPiece(item)?.group) && CLOTHING_DYES.includes(raw.d) ? raw.d : null;
+  const dye = paperdollDyeChoices(item).includes(raw.d) ? raw.d : null;
   return dye === null ? look ?? null : { ...look, d: dye };
 }

@@ -6,13 +6,14 @@
 // placed figure is - characters/peopleBodies.js figureLook) can take its place, its billboard drawing nothing while one
 // does. THE ONE CONSTRUCTION SEAM: both exterior hosts (scenes/world.js's streamed pixels, scenes/exterior.js's one
 // location) mint the record here.
-import { isNpcFlat } from './npcFlatArchives.js';
+import { isGuardFlat, isNpcFlat } from './npcFlatArchives.js';
 import { isStandingHorseFlat, standingHorseYaw, standingHorseSeed } from './standingHorses.js';
 import { strangerHorseLook } from '../systems/horse/horseCoats.js';
 
 /** Does this flat stand for a body - a town horse, or a person's flat (one a StaticNPC holds is the NPC pass's, never
  *  asked here)? */
-export const isStandFlat = (archive, record) => isStandingHorseFlat(archive, record) || isNpcFlat(archive);
+export const isStandFlat = (archive, record) =>
+  isStandingHorseFlat(archive, record) || isNpcFlat(archive) || isGuardFlat(archive, record);
 
 /** A stand flat's identity - its host's place and its own, to the centimetre - the seed of its heading, its look and
  *  its person. */

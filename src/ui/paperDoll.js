@@ -1,6 +1,7 @@
 import { itemAppearanceKey } from '../systems/item/itemAppearanceKey.js';
 import { getAppearanceIdentity } from '../characters/bodyMorphs.js';
 import { preloadClothReplacement } from '../systems/clothReplacementDye.js';
+import { indexedAppearancePaint } from '../systems/appearanceDyes.js';
 import { clothingDisplayTemplate } from '../systems/item/clothingDisplay.js';
 import { ITEM_TEMPLATES } from '../systems/item/itemTemplates.js';
 // U8f/U8g: the PAPERDOLL - the avatar with its equipped items (DFU
@@ -45,22 +46,22 @@ import { ITEM_TEMPLATES } from '../systems/item/itemTemplates.js';
 // identity and this file reloads on identity change - AUDIT 23).
 
 import { ImgFile } from '../formats/imgFile.js';
-import { paperdollLookOf, lookedPiece, peerPaperdollLook } from '../systems/paperdollLooks.js';   // The player's 2D card look
+import { paperdollLookOf, lookedPiece, peerPaperdollLook } from '../systems/paperdollLooks.js';   // PAPERDOLL-LOOKS: the player's 2D card look
 import { activeAppearanceIdentity, appearanceDisplayKey, appearanceEditorEnabled } from '../characters/activeAppearance.js';
 import { modGroupEnabled } from '../systems/enhancedModResources.js';
-import { packImgTexture } from './packArt.js';   // A worn UI pack's backdrop
-import { racialPaperDollBackground, racialOverrideHeadArt, racialSuppressPaperDollBodyAndItems } from '../systems/vampirism.js';   // The curse art laws, both curses' one switch
+import { packImgTexture } from './packArt.js';   // OVH2: a worn UI pack's backdrop
+import { racialPaperDollBackground, racialOverrideHeadArt, racialSuppressPaperDollBodyAndItems } from '../systems/vampirism.js';   // V5: the curse art laws, both curses' one switch
 import { CifRciFile } from '../formats/cifRciFile.js';
-import { getBool } from '../systems/settings/settings.js';   // EnableGeographicBackgrounds; ChildGuard/PlayerNudity gates the welds
+import { getBool } from '../systems/settings/settings.js';   // UI3: EnableGeographicBackgrounds; ChildGuard/PlayerNudity gates the welds
 import { isProvinceRegion } from '../formats/mapsTables.js';   // AUDIT TAMRIEL-WIDE C6
 import { EQUIP_SLOTS, equipTableOf, getItemHands, ITEM_HANDS } from '../systems/equip.js';
 import { getTemplate, paperdollOrder } from '../characters/paperdoll/paperdoll.js';
-import { dyeIndexRemap, applyDyeToIndex, DYE_TARGETS, DYE_COLORS, CLOTHING_DYES } from '../characters/dyes.js';
+import { applyDyeToIndex, DYE_TARGETS, DYE_COLORS, CLOTHING_DYES } from '../characters/dyes.js';
 import { topDownRgba, decodedTextureTopDown, preloadTextureRecord, textureReplacementRect } from '../systems/textureReplacement.js';
 import { dfmodCifRciRect, dfmodGeneration, resampleRgba, dfmodCarriesDollArt } from '../systems/dfmodTextures.js';
 import { cifPictureName, hasPlayerPicture, hasPlayerFile, playerPictureNames, playerFileNames, playerPicturesGeneration } from '../systems/replacements/playerPictures.js';
 import { ownOrModImg, ownOrModCifRecord } from '../systems/replacements/ownOrMod.js';   // the player's picture, then a mod's   // DFMOD1: an attached mod's backdrop, body, head and hi-res items   // DW3: GetItemImage's import arm, by the item's dye; AUDIT-DW F1: decoded when the doll asks
-import { itemDyeColor, itemDyeTarget } from '../systems/item/itemDye.js';   // DaggerfallUnityItem.dyeColor, as the port's items carry it
+import { itemDyeColor, itemDyeTarget } from '../systems/item/itemDye.js';   // DW3: DaggerfallUnityItem.dyeColor, as the port's items carry it
 import { ARTIFACT_MALE_TEXTURE_ARCHIVE, ARTIFACT_FEMALE_TEXTURE_ARCHIVE } from '../systems/loot/loot.js';   // ART-DOLL: an artifact's own doll archive
 import { customItemClass } from '../systems/roleplayRealismItems/rriItems.js';   // RRI1: a custom class's own archive and record on the doll
 import { ownItemImage } from '../systems/item/itemTemplates.js';   // THUNDERLOCK-ART: a weapon of the port's own wears its own doll layer
@@ -148,7 +149,7 @@ export function paperDollBackground(raceBackground, {
 export { clampArmorVariant };
 
 /** The cloak lining shares the outer layer's local dye and display sheet. */
-export function paperdollCloakLining(worn, identity = {}, look = paperdollLookOf(worn)) {
+export function paperdollCloakLining(worn, identity = {}, look = paperdollLookOf(worn, identity)) {
   const image = paperdollItemImage(worn, identity, { look });
   const piece = lookedPiece(drawnPiece(worn), look).piece;
   if (!image || !CLOAK_TEMPLATES.has(piece.templateIndex)) return null;
@@ -158,7 +159,7 @@ export function paperdollCloakLining(worn, identity = {}, look = paperdollLookOf
 
 /** GetItemImage(forPaperDoll) resolution: {archive, record, dye,
  *  target} or null for groups with no paperdoll layer. */
-export function paperdollItemImage(worn, { gender = 'male', race = 'Breton' } = {}, { look = paperdollLookOf(worn), helmetVariant } = {}) {
+export function paperdollItemImage(worn, { gender = 'male', race = 'Breton' } = {}, { look = paperdollLookOf(worn, { gender, race }), helmetVariant } = {}) {
   // APPEARANCES (bible/04-Characters/Wardrobe.md): a piece wearing a look is drawn as the look - the player's doll and every peer's.
   // PAPERDOLL-LOOKS (systems/paperdollLooks.js): then the player's own 2D card look over it - another style or another
   // template's record of the same class; `look: null` previews the piece's own. `helmetVariant` is the old option's name.
@@ -464,7 +465,7 @@ export const paperDollArtLoaded = () => !!_art;
    mask is skipped, which is what the body and head layers get (no
    item, no shader). A doll composed with no background (another's,
    ONLINE1) copies `under`'s alpha too, so its mask is a see-through. */
-function blit(out, img, palette, { rows = null, remap = null, atOffset = null, under = null, S = 1 } = {}) {
+function blit(out, img, palette, { rows = null, remap = null, paint = null, atOffset = null, under = null, S = 1 } = {}) {
   if (img.alt) {   // DFMOD1: a mod's truecolor body/head, at the classic size and offset; DFMOD4: S times as dense
     const box = altBox(img);   // FACE-RECT: or the box its xml's <rect> names
     const k = box.height / img.bmp.height;   // the classic rows, carried into the box's
@@ -492,7 +493,7 @@ function blit(out, img, palette, { rows = null, remap = null, atOffset = null, u
         fromUnder = true;
       } else {
         if (remap) idx = remap(idx);
-        const c = palette.get(idx);
+        const c = paint ? paint(idx) : palette.get(idx);
         r = c.r; g = c.g; b = c.b;
       }
       // DFMOD4: one classic texel is an S x S block of the composite (S = 1: the classic compose, texel for texel)
@@ -645,7 +646,8 @@ async function composeDoll(art, deps, entity, { background = true, scale: S = 1 
   // drawn as its own pieces, never in this viewer's choices; and a garment drawn as another (GARMENT-KINDS) is layered and
   // lined as the one it is drawn as (a shirt drawn as a robe goes over the cuirass)
   const mine = entity?.isPlayer === true && !entity?.isPeer;
-  const lookOf = (it) => mine ? paperdollLookOf(it) : peerPaperdollLook(it, it.cosmeticPaperdoll, { gender: deps.gender, race: deps.race });
+  const identity = { gender: deps.gender, race: deps.race };
+  const lookOf = (it) => mine ? paperdollLookOf(it, identity) : peerPaperdollLook(it, it.cosmeticPaperdoll, identity);
   const drawnTemplate = (it) => lookedPiece(drawnPiece(it), lookOf(it)).piece.templateIndex;
   const worn = table.filter(Boolean).map((it) => ({ it, t: getTemplate(drawnTemplate(it)) })).filter((w) => w.t);
   // cloak interiors first (BlitCloakInterior: cloak2 then cloak1,
@@ -657,7 +659,7 @@ async function composeDoll(art, deps, entity, { background = true, scale: S = 1 
     const img = lining ? await loadRecord(lining.archive, lining.record, deps.getTexture, lining.dye, S, lining.target === 2) : null;
     if (img) {
       if (img.bmp?.rgba) blitRgba(out, img, { under, S });   // DFMOD4: a mod's cloak lining is truecolor
-      else blit(out, img, art.palette, { remap: dyeIndexRemap(img.bmp, lining.dye, lining.target), under, S });
+      else blit(out, img, art.palette, { paint: indexedAppearancePaint(img.bmp, art.palette, lining.dye, lining.target), under, S });
       // AUDIT 18: BlitCloakInterior passes the cloak to DrawTexture
       // (PaperDollRenderer.cs:384-400), whose tail (:284-292) pushes
       // an ItemElement into itemLayout - so the interior IS in the
@@ -699,8 +701,8 @@ async function composeDoll(art, deps, entity, { background = true, scale: S = 1 
     // port's own art rather than DFU's, so it takes neither the dye
     // nor the helm mask.
     if (img.bmp?.rgba) { blitRgba(out, img, { under, S }); layout.push({ slot: it.equipSlot, img }); continue; }   // RRI1: the imported helmet's mask erases the hair under it
-    const remap = res.target == null ? null : dyeIndexRemap(img.bmp, res.dye, res.target);
-    blit(out, img, art.palette, { remap, under, S });   // HM1: the helm's mask erases the hair
+    const paint = indexedAppearancePaint(img.bmp, art.palette, res.dye, res.target);
+    blit(out, img, art.palette, { paint, under, S });   // HM1: the helm's mask erases the hair
     layout.push({ slot: it.equipSlot, img });
   }
   return { out, layout, bgSize: [bg.width, bg.height], width: OW, height: OH };
@@ -788,14 +790,15 @@ async function loadRecord(archive, record, getTexture, dye = null, S = 1, custom
       // areas of image and alpha 1 are masked areas" - the helmet's
       // hair cutout. Asked by the same name with `_Mask`; absent for
       // everything that has none.
-      let mask = (await preloadTextureRecord(archive, record, 0, 'Mask', dye)) ? decodedTextureTopDown(archive, record, 0, 'Mask', dye) : null;
+      const sourceDye = Object.hasOwn(replacement ?? {}, 'clothSourceDye') ? replacement.clothSourceDye : dye;
+      let mask = (await preloadTextureRecord(archive, record, 0, 'Mask', sourceDye)) ? decodedTextureTopDown(archive, record, 0, 'Mask', sourceDye) : null;
       // DFMOD1: A HI-RES SPRITE TAKES ITS CLASSIC PLACE. The doll composes at 110x184, and a mod's paperdoll art is
       // several times that (DREAM's is 8x): drawn raw it covered the panel. DFU draws an imported item into the
       // classic record's rect, or the `<rect>` its xml gives (TextureReplacement.OverridePaperdollItemRect) - the
       // same here, box-filtered to that size. Same-size art (every vendored set) passes through untouched.
       let pic = { width: swap.width, height: swap.height, data: swap.rgba };
       let place = off;
-      const rect = textureReplacementRect(archive, record, 0, 'Albedo', dye);
+      const rect = textureReplacementRect(archive, record, 0, 'Albedo', sourceDye);
       const classic = tex.vendor ? (tex.getBox?.(record) ?? null) : tex.getSize(record);   // STUDIO1: a studio picture over a stand-in fits the stand-in's box
       // DFMOD4: fitted at S texels per doll pixel - the composite's own density - and marked so
       let scale = 1;
@@ -823,7 +826,7 @@ export async function paperdollLayerPixels(worn, identity, look) {
   const OW = PAPERDOLL_W * S, OH = PAPERDOLL_H * S;
   const out = new Uint8Array(OW * OH * 4);
   if (img.bmp?.rgba) blitRgba(out, img, { S });
-  else blit(out, img, _art.palette, { remap: res.target == null ? null : dyeIndexRemap(img.bmp, res.dye, res.target), S });
+  else blit(out, img, _art.palette, { paint: indexedAppearancePaint(img.bmp, _art.palette, res.dye, res.target), S });
   return { width: OW, height: OH, rgba: out, density: S };
 }
 

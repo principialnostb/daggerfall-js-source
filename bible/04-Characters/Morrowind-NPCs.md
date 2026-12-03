@@ -26,14 +26,17 @@ The player turns it on and sizes it under Settings, Combat > With Morrowind data
   noble, priest, knight and others) off the person's own seed: a silhouette, Daggerfall garments, dyes, a cloak chance,
   armour kits for martial roles, and a wealth tier on Morrowind's clothing ladder. The look carries an `npc` hint so
   the build picks each garment's record and walks the head and hair off the seed. It is pure: every machine dresses
-  the same person the same way.
+  the same person the same way. Unique adult figures without a finished outfit or pose use an existing dressed 3D
+  person from the same wardrobe. The original flat still supplies the identity. The completed seated figures and
+  palace guard uniforms use their own 3D forms.
 - **Lower-leg seams.** Better Bodies can store both knees, ankles or feet in one named section. If equipment
   covers one side, the rig keeps the other side using the mesh's skin weights. Westly's full-length miscellaneous
   trousers and paired miscellaneous or Summerset boots cover the bare ankle when both meshes are present.
   The third-person rig fits trouser cuffs to the measured boot shafts during assembly. The fitted geometry keeps
   its skin weights and serves both the GPU and CPU render paths. Empty or failed trouser knee panels leave skin
   on the leg when the rest of the garment does not cover it. Whole trouser meshes stay beneath the hip panel of greaves
-  and taper within the covered thigh. The taper fades out at the lower edge of the armour. Separate knee panels keep
+  and taper within the covered thigh. Imperial chain greaves open slightly at the hem where they meet full trousers.
+  The fabric fits by direction and keeps its width at the exposed knee. Separate knee panels keep
   their width when a greave replaces the thigh above them.
 - **Legwear on morphed bodies.** Short Summerset robes leave the knees and ankles below their hems visible. Open steel, Dwemer and Daedric
   thigh plates fit their lower rims to the wearer's exposed knees during assembly. One-piece trousers keep their bind fit. Other cuffs

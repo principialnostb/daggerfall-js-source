@@ -18,7 +18,8 @@ export function captureCosmeticProfile(entity, appearanceSet = appearanceSetFor(
     if (!item) continue;
     const model = modelLookOf(item);
     const style = CLOAK_TEMPLATES.includes(item.templateIndex) ? itemOwnStyle(item) ?? getPref(CLOAK_LOOKS_PREF)?.[item.templateIndex] ?? null : modelCustomizationOn() ? itemOwnStyle(item) : null;
-    const dye = modelDyeOf(itemAppearanceKey(item));
+    const cloak = CLOAK_TEMPLATES.includes(item.templateIndex);
+    const dye = cloak && style?.startsWith('wolf-') ? null : modelDyeOf(itemAppearanceKey(item));
     const paperdoll = paperdollLookOf(item);
     if (model || style || dye != null || paperdoll) {
       slots.push({

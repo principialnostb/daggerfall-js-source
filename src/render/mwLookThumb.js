@@ -1,6 +1,13 @@
 import { modelDyeOf, modelDyeMips } from '../systems/modelDye.js';
-// Draw the selected model's thumbnail from the player's attached archives using the same rasterizer as the
-// locally authored looks.
+// LOOK-THUMBS-MW (BLOODBATH, 2026-11-08; systems/modelLooks.js, ui/enhanced/modelLookRow.js): A MORROWIND RECORD'S
+// PICTURE FOR THE 3D TAB, drawn as the own looks' are (render/lookThumbRaster.js) from the player's own archives.
+//
+// A worn piece is drawn AS WORN, not as its ground mesh (the owner: "сапоги и перчатки нужно парными сделать"): every
+// body part its record names (the BODY record's mesh - a skinned file's own shapes for the part's bone, a rigid mesh
+// placed at its bone with the left side mirrored, mwFirstPerson.js rule 13 placeAtBone) on the skeleton at rest. So a
+// pair of boots stands as two boots and a pair of gauntlets is both hands, drawn side by side rather than an arm's span
+// apart. A weapon and a shield are their ground mesh - a blade turned on the diagonal, a shield stood up - as is any
+// piece whose parts the archives do not answer.
 import { parseNif } from '../formats/morrowind/mwNifFile.js';
 import { flattenNif } from '../formats/morrowind/mwNifMesh.js';
 import { buildSkeleton, skeletonSpaceMatrices, skinBatch, GRAPH_ROOT } from '../formats/morrowind/mwSkin.js';
@@ -66,7 +73,7 @@ async function wornCopies(records, catalog, { partFilter = null } = {}) {
   const done = new Set();
   for (const rec of records) {
     for (const ref of rec.parts ?? []) {
-      const id = String(ref.male || ref.female || '').toLowerCase();
+      const id = String((catalog.female && ref.female) || ref.male || ref.female || '').toLowerCase();
       const body = bodies.get(id);
       const row = ARMO_PART[ref.part];
       const boneName = row?.bones?.[0];
@@ -102,7 +109,7 @@ async function wornCopies(records, catalog, { partFilter = null } = {}) {
 export function mwLookThumb(records, kind, catalog, { size = 96, pauldron = false, dye = undefined } = {}) {
   const live = (records ?? []).filter(Boolean);
   if (!live.length || !catalog?.archives) return Promise.resolve(null);
-  const key = `${catalog.gen ?? 0}:${kind}:${size}:${live.map((r) => `${r.id}:${r.model}:${dye === undefined ? modelDyeOf(r.id) : dye}`).join('+')}`;
+  const key = `${catalog.gen ?? 0}:${catalog.female ?? false}:${kind}:${size}:${live.map((r) => `${r.id}:${r.model}:${dye === undefined ? modelDyeOf(r.id) : dye}`).join('+')}`;
   if (!cache.has(key)) {
     if (cache.size > 400) cache.clear();
     cache.set(key, (async () => {
@@ -124,9 +131,9 @@ export function mwLookThumb(records, kind, catalog, { size = 96, pauldron = fals
       const textures = collectArmTextures(all, catalog.archives, catalog.gen ?? null);
       const textureOf = (file) => {
         const e = textures.get(file);
-        const m0 = e?.ok ? e.image?.mips?.[0] : null;
-        if (!m0) return null;
-        const dyed = modelDyeMips([{ ...m0, rgba: m0.data ?? m0.rgba }], `clothing (${live[0].id})`, file, dye)[0];
+        const mips = e?.ok ? e.image?.mips : null;
+        if (!mips?.length) return null;
+        const dyed = modelDyeMips(mips, `clothing (${live[0].id})`, e.path ?? file, dye)[0];
         return { width: dyed.width, height: dyed.height, data: dyed.rgba };
       };
       return rasterLook(copies, textureOf, { size });

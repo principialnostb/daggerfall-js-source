@@ -10,7 +10,8 @@ import { modelLookOf, setModelLook, noteModelLookPlayer } from '../../src/system
 import { lookVariantsOf, setLookVariant } from '../../src/systems/lookVariants.js';
 import { itemAppearanceKey, itemOwnStyleFields } from '../../src/systems/item/itemAppearanceKey.js';
 import { modelDyeKey, modelDyeOf, setModelDye, modelDyeMips } from '../../src/systems/modelDye.js';
-import { dfWornArmor } from '../../src/formats/morrowind/mwItemMap.js';
+import { dfWornArmor, dfWornEquipment } from '../../src/formats/morrowind/mwItemMap.js';
+import { wornEquipKeyOf } from '../../src/combat/fpArm.js';
 import { EQUIP_SLOTS } from '../../src/systems/equip.js';
 
 const mint = (template) => {
@@ -58,7 +59,15 @@ test('two identical 3D garments have independent dyes and only the equipped one 
   assert.notEqual(key1,key2);setModelDye(key1,2);setModelDye(key2,9);
   const slots=[];slots[EQUIP_SLOTS.ChestClothes]=one;noteModelLookPlayer({items:[one,two],equip:{slots}});
   assert.equal(modelDyeOf('same_shirt'),2);
+  const firstWorn = dfWornEquipment(slots, EQUIP_SLOTS, {});
+  assert.equal(firstWorn[0].cosmeticDye, 2);
+  assert.equal(firstWorn[0].mwRecord, undefined, 'the original record is free to resolve by its native color');
   slots[EQUIP_SLOTS.ChestClothes]=two;assert.equal(modelDyeOf('same_shirt'),9);
+  const secondWorn = dfWornEquipment(slots, EQUIP_SLOTS, {});
+  assert.equal(secondWorn[0].cosmeticDye, 9);
+  assert.notEqual(wornEquipKeyOf(firstWorn), wornEquipKeyOf(secondWorn));
+  const strangerSlots = []; strangerSlots[EQUIP_SLOTS.ChestClothes] = mint(165);
+  assert.equal(dfWornEquipment(strangerSlots, EQUIP_SLOTS, {})[0].cosmeticDye, undefined);
   assert.equal(modelDyeOf(key1),2);assert.equal(modelDyeOf(key2),9);
   const source=[{width:1,height:1,rgba:new Uint8Array([180,50,30,255])}];
   assert.equal(modelDyeMips(source,'chest (same_shirt)','cloth.dds',null),source,'an untouched preview cannot borrow the equipped copy dye');

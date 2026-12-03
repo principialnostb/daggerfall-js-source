@@ -125,7 +125,7 @@ MOD-BOOSTS (2026-11-08). The owner asked to mark which mods improve the 2D and 3
 Fixes of 2026-11-08 (the owner: "6 in a row, many duplicate textures, one colour, what you put on is not always what goes on"):
 - A card's id was the style alone. With `{ t, v }` looks every garment's style 0 shared one id, so their cards showed one picture and the card pressed was not the look worn. The id is now template and style (`lookId`), labels read "Long Shirt 2", and the vanilla records themselves are all distinct (a shirt's 62 choices are 62 different pictures, measured).
 - The picker is three cards a page again.
-- GARMENT-DYES: a garment's colour is chosen apart from its shape, from a row of Daggerfall's ten cloth dyes above the cards (`setPaperdollDye`, `d` beside the shape in the same entry). The doll, the list icon and the cards wear it, and Paperdoll Enhanced's pictures follow because the mod paints every record in every dye. With the shape choices, a shirt now has 62 shapes × 10 colours.
+- Garments remember a separate dye for each 2D and 3D appearance. The palettes share black, light white, and the original-colour reset. The 2D preview and list use the same icon, and the doll and style cards use the corresponding worn sprite. Custom dyes preserve the shading, trim and transparency. Unavailable saved 3D looks fall back to the original model and its palette.
 
 
 ## Textures and optional-enhancement presentation (2026-11-08)

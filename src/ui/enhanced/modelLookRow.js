@@ -3,10 +3,14 @@ import { pixelatedPreviewUrl, previewPixelKey, itemPreviewImageRendering } from 
 import { ownCloakFor } from '../../characters/ownModels/ownClothingModels.js';
 import { armorRowOf, CLOTHING_NAME } from '../../formats/morrowind/mwItemMap.js';
 import { appearanceFigure } from './appearanceFigure.js';
-import { modelDyeKey, modelDyeOf, setModelDye } from '../../systems/modelDye.js';
-import { CLOTHING_DYES, DYE_NAMES } from '../../characters/dyes.js';
-import { DF_CLOTHING_DYE_RGB } from '../../formats/morrowind/mwItemMap.js';
-// Display eligible 3D looks in one selectable row in the equipment card.
+import { modelDyeKey, modelDyeForLook, modelDyeRgb, setModelDye, MODEL_BLACK_DYE, MODEL_CLOTHING_DYES } from '../../systems/modelDye.js';
+import { DYE_NAMES } from '../../characters/dyes.js';
+// MODEL-LOOKS (BLOODBATH, 2026-11-08; systems/modelLooks.js): THE 3D TAB'S ONE ROW - every look a piece may wear on the
+// player's body in one list (the owner: "не должно быть таких разделений на старое и новое а все в одну кучу"): the
+// port's own looks first (the Skyrim set, the helm's styles, the shields, the wolf pelts - systems/lookVariants.js, each
+// its own switch), then every Morrowind record; with no own look, "Original" (the resolver's own record) leads. Paged
+// three at a time like the 2D tab. Each card is a picture drawn the own looks' way (render/mwLookThumb.js: the record as
+// worn, a pair as a pair), or the own look's baked picture; its name until the picture lands.
 import { modelLookChoices, modelLookOf, setModelLook, modelLookOwnRecords, modelLookOwnChoice, modelLookKind } from '../../systems/modelLooks.js';
 import { setLookVariant } from '../../systems/lookVariants.js';
 import { mwLookThumb } from '../../render/mwLookThumb.js';
@@ -46,14 +50,18 @@ export function modelLookRow({ item, fpArm, ownLooks = null, onChange, catalog =
   // an own look's "classic" carries no baked picture: it is the resolver's own record, drawn as one
   for (const l of looks) if (l.kind === 'own' && !l.picture && l.value === 'classic') l.records = modelLookOwnRecords(item, catalog);
   for (const look of looks) {
-    const cloak = ownCloakFor({ kind: 'clothing', name: CLOTHING_NAME[item.templateIndex], dye: item.dye ?? 0 }, { look: look.value ?? 'classic' });
-    if (cloak) { look.picture = null; look.records = [{ id: cloak.id, model: cloak.model }]; }
+    const cloak = ownCloakFor({ kind: 'clothing', name: CLOTHING_NAME[item.templateIndex], dye: item.dye ?? 0, ownStyle: look.value });
+    if (cloak) look.records = [{ id: cloak.id, model: cloak.model, wornModel: true }];
   }
   const kind = modelLookKind(item);
   const pauldron = armorRowOf(item.templateIndex)?.tokens.includes('pauldron') ?? false;
   const key = `${itemAppearanceKey(item, true)}|${item.group}:${item.templateIndex}:${item.material ?? 0}`;
   const make = (tag, cls, text = '') => { const n = document.createElement(tag); n.className = cls; n.textContent = text; return n; };
-  const activeKey = () => { const id = modelLookOf(item); if (id) return `rec:${id}`; const on = own.find((l) => l.on); return on ? on.key : 'original'; };
+  const activeKey = () => {
+    const id = modelLookOf(item);
+    if (id && looks.some(look => look.kind === 'record' && look.id === id)) return `rec:${id}`;
+    return own.find(look => look.on)?.key ?? 'original';
+  };
   if (!pages.has(key)) pages.set(key, Math.max(0, Math.floor(looks.findIndex((l) => l.key === activeKey()) / PAGE)));
   const root = make('div', 'look-row model-look-row');
   root.setAttribute('aria-label', '3D-модели');
@@ -66,23 +74,30 @@ export function modelLookRow({ item, fpArm, ownLooks = null, onChange, catalog =
     pages.set(key, page);
     root.replaceChildren();
     const active = looks.find((l) => l.key === current);
-    const dyeKey = modelDyeKey(item, active);
-    if (kind === 'clothing' && dyeKey) {
+    const wearable = active?.records?.some(record => record.wornModel ||
+      record.parts?.some(part => part.male || part.female));
+    const dyeKey = kind === 'clothing' && wearable && modelDyeKey(item, active);
+    if (dyeKey) {
       const dyes = make('div', 'look-dyes');
       dyes.setAttribute('role', 'group'); dyes.setAttribute('aria-label', 'Цвет ткани');
-      for (const d of [null, ...CLOTHING_DYES]) {
-        const button = make('button', `look-dye${modelDyeOf(dyeKey) === d ? ' on' : ''}`, d === null ? '↺' : '');
-        button.type = 'button'; button.title = d === null ? 'Исходный цвет' : DYE_NAMES[d];
+      const selectedDye = modelDyeForLook(item, active);
+      for (const d of [null, ...MODEL_CLOTHING_DYES]) {
+        const button = make('button', `look-dye${selectedDye === d ? ' on' : ''}`, d === null ? '↺' : '');
+        button.type = 'button'; button.title = d === null ? 'Исходный цвет' : d === MODEL_BLACK_DYE ? 'Чёрный' : DYE_NAMES[d];
         button.setAttribute('aria-label', button.title);
-        button.setAttribute('aria-pressed', String(modelDyeOf(dyeKey) === d));
-        if (d !== null) button.style?.setProperty('background', `rgb(${DF_CLOTHING_DYE_RGB[d].join(',')})`);
-        button.onclick = () => { if (setModelDye(dyeKey, d)) { urls.clear(); preview.pending(); draw(); onChange(); } };
+        button.setAttribute('aria-pressed', String(selectedDye === d));
+        if (d !== null) button.style?.setProperty('background', `rgb(${modelDyeRgb(d).join(',')})`);
+        button.onclick = () => { if (setModelDye(dyeKey, d)) { preview.pending(); draw(); onChange(); } };
         dyes.append(button);
       }
       root.append(dyes);
+    } else if (kind === 'clothing' && !wearable && catalog) {
+      root.append(make('p', 'look-name', 'Нет модели для 3D-примерки.'));
+      if (visible.length < 2) return;
     }
     const cards = make('div', 'look-cards');
     for (const look of visible.slice(page * PAGE, page * PAGE + PAGE)) {
+      const dye = modelDyeForLook(item, look);
       const on = look.key === current;
       const button = make('button', `look-pick${on ? ' on' : ''}`);
       button.type = 'button'; button.title = look.label;
@@ -91,11 +106,11 @@ export function modelLookRow({ item, fpArm, ownLooks = null, onChange, catalog =
       const name = make('span', 'look-name', look.label);
       const show = (src) => { if (!src) return; const image = make('img', ''); image.style?.setProperty('image-rendering', itemPreviewImageRendering()); image.alt = look.label; pixelatedPreviewUrl(src).then((url) => { image.src = url; }); name.remove(); button.replaceChildren(image); };
       button.append(name);
-      if (look.picture) show(look.picture);
+      if (look.picture && (dye === null || !catalog || !look.records?.length)) show(look.picture);
       else if (look.records?.length && catalog) {
-        const rk = `${previewPixelKey()}:${itemAppearanceKey(item)}:${modelDyeOf(itemAppearanceKey(item))}:${catalog.gen ?? 0}:${look.records.map((r) => `${r.id}:${r.model}`).join('+')}`;
+        const rk = `${previewPixelKey()}:${itemAppearanceKey(item)}:${dye}:${catalog.gen ?? 0}:${catalog.female ?? false}:${look.records.map((r) => `${r.id}:${r.model}`).join('+')}`;
         if (urls.has(rk)) show(urls.get(rk));
-        else Promise.resolve(thumb(look.records, kind, catalog, { pauldron, dye: modelDyeOf(itemAppearanceKey(item)) })).then((img) => { const u = dataUrl(img); if (u) { urls.set(rk, u); show(u); } }).catch(() => {});
+        else Promise.resolve(thumb(look.records, kind, catalog, { pauldron, dye })).then((img) => { const u = dataUrl(img); if (u) { urls.set(rk, u); show(u); } }).catch(() => {});
       }
       button.onclick = () => {
         let changed = false;

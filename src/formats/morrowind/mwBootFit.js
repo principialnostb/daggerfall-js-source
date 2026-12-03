@@ -290,6 +290,20 @@ export function isGreavesPanel(row) {
   return row.legWear === 'thighPlate' || (row.piece?.kind === 'armor' && / (?:upper leg|knee)$/.test(row.partName));
 }
 
+function chainHemOpening(armour, cloth, rim) {
+  let overlap = 0;
+  for (let x = Math.max(0, rim - 8); x <= rim; x++) {
+    for (const [y, z] of LEG_DIRECTIONS) {
+      const shell = legSurfaceRadius(armour[x], x, y, z);
+      if (shell < 0.8) continue;
+      const fabric = legSurfaceRadius(cloth[x], x, y, z);
+      if (fabric < 14) overlap = Math.max(overlap, fabric * 0.8 + 0.65 - shell);
+    }
+  }
+  const opening = Math.min(2, overlap);
+  return x => opening * Math.max(0, Math.min(1, (x - rim + 14) / 12));
+}
+
 export function bakeSourceDisplacement(arm, piece, original) {
   moveVertices(arm, piece, (point, v) => {
     const shift = subtract(point, original.subarray(v * 3, v * 3 + 3));
@@ -306,9 +320,10 @@ export function fitTrousersUnderGreaves(arm, wornAdds, { poseOnly = false } = {}
   const clothes = arm.pieces.filter(piece => trousers.has(piece.slot));
   if (!clothes.length) return false;
   const fittings = [];
+  let fitted = false;
   for (const [side, boneSide] of [['left', 'l'], ['right', 'r']]) {
-    const slots = new Set(wornAdds.filter(row => isGreavesPanel(row) &&
-      (row.partName ?? row.slot).startsWith(side + ' ')).map(row => row.slot));
+    const panels = wornAdds.filter(row => isGreavesPanel(row) && (row.partName ?? row.slot).startsWith(side + ' '));
+    const slots = new Set(panels.map(row => row.slot));
     const plates = arm.pieces.filter(piece => slots.has(piece.slot));
     const thigh = arm.mats.get(arm.skeleton.byName.get('bip01 ' + boneSide + ' thigh'));
     const calf = arm.mats.get(arm.skeleton.byName.get('bip01 ' + boneSide + ' calf'));
@@ -324,22 +339,41 @@ export function fitTrousersUnderGreaves(arm, wornAdds, { poseOnly = false } = {}
     }
     const armour = legRings(plates, local, count);
     const cloth = legRings(clothes, local, count);
+    const lastCovered = armour.findLastIndex(section => section.length);
+    const chain = panels.some(row => row.slot.endsWith(' (imperial_chain_greaves)'));
+    // The mail hem can open over the knee while the upper leg keeps its cut.
+    // Shape variants start from this fitted source and only refit the cloth.
+    const opening = chain && !poseOnly ? chainHemOpening(armour, cloth, lastCovered) : () => 0;
+    if (opening(lastCovered) > 0) for (const plate of plates) {
+      fitted = moveVertices(arm, plate, point => {
+        const [x, y, z] = local(point), radius = Math.hypot(y, z);
+        const push = opening(x);
+        return push > 0 && radius > 0.5 ? mat33Apply(thigh.a, 0, y * push / radius, z * push / radius) : null;
+      }) || fitted;
+    }
+    let needsFit = false;
     const rings = armour.map((section, height) => {
       if (!section.length) return 1;
-      let scale = 1;
+      const scales = chain ? [] : null;
+      const margin = 0.65 - opening(height);
+      let tightest = 1;
       for (const [y, z] of LEG_DIRECTIONS) {
         const outside = legSurfaceRadius(section, height, y, z);
-        if (outside < 0.8) continue;
-        const inside = legSurfaceRadius(cloth[height], height, y, z);
-        if (inside > outside - 0.65 && inside < 14) scale = Math.min(scale, Math.max(0.35, (outside - 0.65) / inside));
+        const inside = outside < 0.8 ? 0 : legSurfaceRadius(cloth[height], height, y, z);
+        const clearance = outside - margin;
+        const scale = inside > 0 && inside > clearance && inside < 14 ? Math.max(0.35, clearance / inside) : 1;
+        scales?.push(scale);
+        tightest = Math.min(tightest, scale);
       }
-      return scale;
+      needsFit ||= tightest < 1;
+      return scales ?? tightest;
     });
-    const lastCovered = armour.findLastIndex(section => section.length);
-    fittings.push({ thigh, local, count, lastCovered, rings: rings.some(scale => scale < 1) ? rings : null });
+    fittings.push({
+      thigh, local, count, lastCovered, chain,
+      rings: needsFit ? rings : null,
+    });
   }
-  if (!fittings.some(fit => fit.rings)) return false;
-  let fitted = false;
+  if (!fittings.some(fit => fit.rings)) return fitted;
   for (const piece of clothes) {
     fitted = moveVertices(arm, piece, point => {
       let fit = null, nearest = 14;
@@ -352,14 +386,25 @@ export function fitTrousersUnderGreaves(arm, wornAdds, { poseOnly = false } = {}
       }
       if (!fit?.candidate.rings) return null;
       const { candidate, x, y, z } = fit;
-      const rimBlend = Math.max(0, Math.min(1, (candidate.lastCovered - x) / 3));
+      const rimDistance = candidate.lastCovered - x;
+      const rimBlend = Math.max(0, Math.min(1, rimDistance / (candidate.chain ? 8 : 3)));
       if (!rimBlend) return null;
       // Spread the tightest neighbouring profile into the seam so long cloth
       // triangles cannot bridge two fitted rings and cross the plate.
       let scale = 1;
+      const direction = candidate.chain ? (Math.atan2(z, y) * 8 / Math.PI + 16) % 16 : 0;
+      const sector = Math.floor(direction), next = (sector + 1) % 16;
       for (let i = Math.max(0, Math.ceil(x - 4)); i <= Math.min(candidate.rings.length - 1, Math.floor(x + 4)); i++) {
         const weight = Math.min(1, (4 - Math.abs(x - i)) / 2);
-        scale = Math.min(scale, 1 - (1 - candidate.rings[i]) * weight);
+        const ring = candidate.rings[i];
+        const localScale = typeof ring === 'number' ? ring : ring[sector] + (ring[next] - ring[sector]) * (direction - sector);
+        scale = Math.min(scale, 1 - (1 - localScale) * weight);
+      }
+      if (candidate.chain) {
+        // The soft chain hem should meet the knee without pinching the
+        // entire trouser leg at a narrow point on the armour mesh.
+        const kneeBlend = Math.max(0, Math.min(1, (18 - rimDistance) / 10));
+        scale = Math.max(scale, 0.35 + (0.78 - 0.35) * kneeBlend);
       }
       return scale < 1 ? mat33Apply(candidate.thigh.a, 0, y * (scale - 1) * rimBlend, z * (scale - 1) * rimBlend) : null;
     }, poseOnly) || fitted;

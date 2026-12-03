@@ -78,6 +78,7 @@ import { CAPSULE_HEIGHT } from '../../player/motor.js';
 import { dissolveShadowless } from '../../systems/dissolve.js'; // AUDIT MWNPC16-18 R1: a body burnt more than half away casts none
 import { applyCosmeticItems, cosmeticBodyMorphs, cosmeticIdentityOptions } from '../cosmetics/identityOptions.js';
 import { enemySpriteKitOf } from '../../characters/enemySpriteKits.js';
+import { flatNudeBodyOf } from '../../characters/flatNudePose.js';
 import { peerStubEntity, lookKey } from '../remotePlayers.js';
 import { POSE_STRIKES } from '../wire.js'; // MAC7 #1: the swing's kind, by the wire's index
 import { handDesc } from '../../combat/playerWeapon.js'; // AUDIT MIXED-PAIR L4-3: the look's hands, read as the local rig reads its own
@@ -407,6 +408,8 @@ function bodyLookKey(look) {
         : lookKey(look)) +
       npcKeyOf(look) +
       outfitKeyOf(look) + (look.cosmeticKey ?? '') +
+      (look.flatIdentity ? `|flatIdentity:${look.flatIdentity}` : '') +
+      (look.flatNude ? '|flatNude' : '') +
       (look.npcFrame ? `|frame:${look.npcFrame.width}/${look.npcFrame.height}` : '');
     _bodyLookKeys.set(look, k);
   }
@@ -431,6 +434,7 @@ export function peerBuildOpts(look, shown = null, glyphs = null) {
   const wolf = peerIsWolf(shown);
   const skin = wolf ? werewolfSkinOf(glyphs) : null; // SHADOW-FANG: the glyphs the relay read off the peer's own token
   const npc = wolf ? null : npcHintOf(look); // MWNPC17: a dressed NPC's seed and rung (characters/wardrobe.js) - a player's look carries none
+  const flatIdentity = npc ? flatNudeBodyOf(look.flatIdentity) : null;
   // A profile can explicitly clear a previously advertised outfit. Older profiles lack this field.
   const profile = look?.cosmetic;
   const appearanceSet = profile?.version === 1 && Object.hasOwn(profile, 'appearanceSet') ? profile.appearanceSet : look?.outfit;
@@ -446,7 +450,12 @@ export function peerBuildOpts(look, shown = null, glyphs = null) {
     reachSweep: false, // MWNPC3: a peer is never looked out of - no first-person reach sweep in its build
     ...(wolf ? { werewolf: true, ...(skin ? { skin } : {}) } : {}), // WEREWOLF1: Bloodmoon's wolf - its skeleton, head, hair and robe; SHADOW-FANG: its skin
     ...(look?.vampire && !wolf ? { vampire: true } : {}), // MWNPC14: a vampire foe's face (an NPC's look - the wire's never carries it)
-    ...(npc ? { npcFace: npcFaceOf(npc), npcHint: npc, ...(look.npcFrame ? { npcFrame: look.npcFrame } : {}) } : {}), // MWNPC17: its head, hair and deterministic animation seed
+    ...(npc ? { npcFace: flatIdentity ? null : npcFaceOf(npc), npcHint: npc, ...(look.npcFrame ? { npcFrame: look.npcFrame } : {}) } : {}), // MWNPC17: its head, hair and deterministic animation seed
+    ...(flatIdentity ? {
+      appearanceHeadId: flatIdentity.appearanceHeadId,
+      appearanceHairId: flatIdentity.appearanceHairId, hairColor: flatIdentity.hairColor,
+    } : {}),
+    ...(flatIdentity && look.flatNude === true ? { flatNude: true } : {}),
   };
 }
 
@@ -1464,6 +1473,11 @@ export class PeerBodies {
       b.ammo = currentPose?.am ? 1 : 0;
       const worldModelOnly = !!(b.wolf || look?.creature || currentPose?.passivePopulation);
       res = await b.rig.build({ ...opts, worldModelOnly, measureWorldHands: !worldModelOnly, firstPersonLens: false, hasAmmo: !!b.ammo });
+      if ((!res?.ok || !b.rig.canThirdPerson()) && opts.flatNude && look?.fallbackItems?.length &&
+        this._bodies.get(b.id) === owner) {
+        const fallback = this._buildOpts({ ...look, flatNude: false, items: look.fallbackItems }, null, glyphs);
+        res = await b.rig.build({ ...fallback, worldModelOnly, firstPersonLens: false });
+      }
     } catch (e) {
       res = null;
       reason = `threw: ${e?.message ?? e}`;

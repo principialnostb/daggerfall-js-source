@@ -125,15 +125,39 @@ export function getDyeColorTable(dye, target) {
 // Native dyes keep DFU's exact band law.
 export function dyeIndexRemap(bitmap, dye, target) {
   if (target !== 2) return (index) => applyDyeToIndex(index, dye, target);
-  const starts = [0x60, ...Array.from({ length: 14 }, (_, i) => (i + 1) * 16).filter((n) => n !== 0x60), 0xef];
-  const counts = starts.map((start) => {
-    let count = 0;
-    for (const index of bitmap?.data ?? []) if (index >= start && index < start + 16) count++;
-    return count;
-  });
-  const source = starts[counts[0] ? 0 : counts.indexOf(Math.max(...counts))];
+  const source = clothSourceBand(bitmap);
   return (index) =>
-    index >= source && index < source + 16 ? applyDyeToIndex(0x60 + index - source, dye, DYE_TARGETS.Clothing) : index;
+    index > 0 && index < 255 && index >= source && index < source + 16
+      ? applyDyeToIndex(0x60 + index - source, dye, DYE_TARGETS.Clothing) : index;
+}
+
+const CLOTH_BANDS = [0x60, ...Object.values(CLOTHING_STARTS).filter(start => start !== 0x60)];
+export function clothSourceBand(bitmap) {
+  const counts = new Uint32Array(256);
+  for (const index of bitmap?.data ?? []) if (index > 0 && index < 255) counts[index]++;
+  let best = -16, max = 0, blue = 0;
+  for (const start of CLOTH_BANDS) {
+    let count = 0;
+    for (let i = start; i < start + 16; i++) count += counts[i];
+    if (start === 0x60) blue = count;
+    if (count > max) {
+      best = start;
+      max = count;
+    }
+  }
+  if (!max) {
+    // Some original outfits use a palette range outside the ten dye bands.
+    // Use their dominant painted range and keep the remaining trim indices.
+    for (let start = 0x10; start <= 0xf0; start += 16) {
+      let count = 0;
+      for (let i = start; i < start + 16; i++) count += counts[i];
+      if (count > max) {
+        best = start;
+        max = count;
+      }
+    }
+  }
+  return blue && blue >= max / 4 ? 0x60 : best;
 }
 
 export function changeDyeBitmap(bitmap, dye, target) {

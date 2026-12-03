@@ -27,6 +27,7 @@ import { DF_CLOTHING_ROWS, MW_CLOTHING_TYPE } from '../formats/morrowind/mwItemM
 import { EQUIP_SLOTS } from '../systems/equip.js';
 import { ARMOR_ENUM } from '../combat/enemyEquipment.js';
 import { ARMOR_MATERIAL } from '../systems/armorMaterials.js';
+import { flatId } from '../formats/flatsFile.js';
 
 /** A 32-bit mix (splitmix's finaliser) - the wardrobe's every draw. */
 export function wmix(h) {
@@ -98,7 +99,85 @@ export const WOMENS = Object.freeze({
   vest: 216,
 });
 const M = MENS,
-  W = WOMENS;
+  W = WOMENS,
+  slot = EQUIP_SLOTS;
+
+/**
+ * Refers to the artwork actually on display. DFU's RDBLayout draws the flat
+ * as an NPC billboard. DFO uses 3D where the wardrobe can carry its design.
+ * @type {Map<number, {cut: string, gender?: 'male', clothes: [number, number, number, string?][]} | null>}
+ */
+export const FLAT_WARDROBE = new Map([
+  [flatId(175, 0), null],
+  [flatId(176, 4), null], // halter and draped panels
+  [flatId(176, 6), null], // staff and red panels
+  [flatId(179, 2), null], // staff and open skirt
+  [flatId(179, 4), null], // spear and green wrap
+  [flatId(182, 11), null], // tray and tankard
+  [flatId(182, 12), null], // milk pails
+  [flatId(182, 13), null], // crouched merchant
+  [flatId(182, 14), null], // crouched merchant in a hat
+  [flatId(182, 18), null], // seated
+  [flatId(182, 19), null], // gray hood and shoulder cape
+  [flatId(182, 20), { cut: 'pants', gender: 'male', clothes: [
+    [slot.ChestClothes, M.longShirts[0], 9, 'war_misc_shirt12d'],
+    [slot.LegsClothes, M.breeches, 3, 'war_misc_trsrs_02a'],
+    [slot.Feet, M.boots, 1, 'war_misc_boots_01e'],
+  ] }],
+  [flatId(182, 21), null], // hunched beggar with cane
+  [flatId(182, 23), { cut: 'pants', gender: 'male', clothes: [
+    [slot.ChestClothes, M.longShirts[0], 0, 'war_misc_shirt08a'],
+    [slot.LegsClothes, M.breeches, 3, 'war_misc_trsrs_02a'],
+    [slot.Feet, M.boots, 1, 'war_misc_boots_01e'],
+  ] }],
+  [flatId(182, 24), null], // seated
+  [flatId(182, 26), null], // green dress with white apron
+  [flatId(182, 27), { cut: 'skirt', clothes: [
+    [slot.ChestClothes, W.blouse, 3, 'war_misc_shirt10a'],
+    [slot.LegsClothes, W.longSkirt, 3, 'war_misc_skirt10a'],
+    [slot.Feet, W.shoes, 3, 'common_shoes_02'],
+  ] }],
+  [flatId(182, 28), null], // blue hood and full cloak
+  [flatId(182, 29), null], // seated with a crutch
+  [flatId(182, 30), null], // seated in a loincloth
+  [flatId(182, 33), null], // tied halter and draped skirt
+  [flatId(182, 47), { cut: 'robe', clothes: [
+    [slot.ChestClothes, W.dayGown, 4, 'war_highelf_robe_03d'],
+    [slot.Feet, W.shoes, 4, 'common_shoes_02'],
+  ] }],
+  [flatId(182, 56), null], // hood and full cloak
+  [flatId(182, 57), null], // loincloth and chains
+  [flatId(184, 5), { cut: 'skirt', clothes: [
+    [slot.ChestClothes, W.blouse, 7, 'war_misc_shirt11f'],
+    [slot.LegsClothes, W.longSkirt, 0, 'war_misc_skirt08a'],
+    [slot.Feet, W.shoes, 3, 'common_shoes_02'],
+    [slot.Cloak1, W.formalCloak, 4],
+  ] }],
+  [flatId(184, 8), null], // underwear
+  [flatId(184, 9), null], // corset and open skirt
+  [flatId(184, 10), null], // underwear and tall boots
+  [flatId(184, 23), { cut: 'pants', clothes: [
+    [slot.ChestClothes, W.blouse, 4, 'war_misc_shirt04a'],
+    [slot.LegsClothes, W.casualPants, 9, 'war_misc_trsrs_02d'],
+    [slot.Feet, W.tallBoots, 5, 'war_misc_boots_01a'],
+  ] }],
+  [flatId(184, 26), null], // tankard
+  [flatId(184, 28), { cut: 'skirt', clothes: [
+    [slot.ChestClothes, W.blouse, 6, 'war_misc_shirt05b'],
+    [slot.LegsClothes, W.longSkirt, 9, 'war_misc_skirt12d'],
+    [slot.Feet, W.shoes, 3, 'common_shoes_02'],
+  ] }],
+  [flatId(184, 29), { cut: 'skirt', clothes: [
+    [slot.ChestClothes, W.blouse, 2, 'war_misc_shirt02a'],
+    [slot.LegsClothes, W.longSkirt, 0, 'war_misc_skirt08a'],
+    [slot.Feet, W.shoes, 3, 'common_shoes_02'],
+  ] }],
+  [flatId(184, 33), { cut: 'skirt', clothes: [
+    [slot.ChestClothes, W.blouse, 7, 'war_misc_shirt11f'],
+    [slot.LegsClothes, W.longSkirt, 4, 'war_misc_skirt12e'],
+    [slot.Feet, W.shoes, 3, 'common_shoes_02'],
+  ] }],
+]);
 
 /** The dyes (characters/dyes.js DYE_COLORS: Blue 0, Grey 1, Red 2, Dark Brown 3, Purple 4, Light Brown 5, White 6,
  *  Aquamarine 7, Yellow 8, Green 9), as a role wears them. */
@@ -560,7 +639,7 @@ export function npcHintOf(look) {
 /** The key a hint adds to a body's (net/peer/peerBodies.js peerBodyKey): two people in the same garments are two bodies. */
 export const npcKeyOf = (look) => {
   const n = npcHintOf(look);
-  return n ? `|npc${n.seed}.${n.tier}.${n.lo}${n.hi}${n.role ? '|' + n.role + '.' + n.cut : ''}${n.spriteArchive ? '|flat' + n.spriteArchive : ''}${n.faceSpriteArchive ? '|portrait' + n.faceSpriteArchive : ''}${n.sailorColors != null ? '|ship' + n.sailorColors : ''}${n.enemyCut ? '|enemy' + n.enemyCut : ''}${n.spriteKit != null ? '|kit' + n.spriteKit : ''}${n.watchTown != null ? '|watch' + n.watchTown : ''}${n.sailorTemplates ? '|work' + n.sailorTemplates.join(',') : ''}${n.fabric || n.hairColor || n.face ? '|' + [n.fabric, n.hairColor, n.face].join('/') : ''}` : '';
+  return n ? `|npc${n.seed}.${n.tier}.${n.lo}${n.hi}${n.role ? '|' + n.role + '.' + n.cut : ''}${n.spriteArchive ? '|flat' + n.spriteArchive : ''}${n.flatWardrobe != null ? '|wardrobe' + n.flatWardrobe : ''}${n.faceSpriteArchive ? '|portrait' + n.faceSpriteArchive : ''}${n.sailorColors != null ? '|ship' + n.sailorColors : ''}${n.enemyCut ? '|enemy' + n.enemyCut : ''}${n.spriteKit != null ? '|kit' + n.spriteKit : ''}${n.watchTown != null ? '|watch' + n.watchTown : ''}${n.sailorTemplates ? '|work' + n.sailorTemplates.join(',') : ''}${n.fabric || n.hairColor || n.face ? '|' + [n.fabric, n.hairColor, n.face].join('/') : ''}` : '';
 };
 
 /**
@@ -580,7 +659,6 @@ export function npcGarmentPick(n, piece) {
  *  its worn list is the item map's call for every look, an NPC's and a player's alike, by the viewer's Beast Footwear
  *  and Beast Helmets switches (mwItemMap.js beastCut, BEAST-BOOTS). */
 export const WARDROBE_BEAST_RACES = Object.freeze(['Khajiit', 'Argonian']);
-/** The worn list (mwItemMap.js dfWornEquipment's) with each garment's picks - the armour as it was. @param {any[]} worn @param {any} n */
 // Westly garments chosen against the front frames of the walking sprites.
 const SPRITE_CLOTHING = {
   391: { shirt: ['05a', '05b'], pants: ['03a', '03c'] },
@@ -695,6 +773,11 @@ function clothierSet(n, race) {
 
 /** Civilian clothes use the same set throughout a look. Missing plugin records resolve through the normal dye and tier. */
 export function withNpcPicks(worn, n, race = '') {
+  const flatClothes = FLAT_WARDROBE.get(n.flatWardrobe)?.clothes;
+  if (flatClothes) return worn.map(piece => {
+    const record = flatClothes.find(([, templateIndex]) => templateIndex === piece.templateIndex)?.[3];
+    return piece.kind === 'clothing' && record && !piece.mwRecord ? { ...piece, mwRecord: record } : piece;
+  });
   const set = (n.enemyCut || n.watchTown != null || n.role === 'smith' || n.role === 'sailor' || Object.hasOwn(WARDROBE_ROLES, n.role)) ? clothierSet(n, race) : {};
   // Westly's trousers can leave an open seam between greaves and boots.
   const wearsGreaves = n.enemyCut && worn.some(piece => piece.kind === 'armor' && piece.templateIndex === ARMOR_ENUM.Greaves);
@@ -716,16 +799,10 @@ export const npcFaceOf = (n) => ({
   ...(n.face ? { face: n.face } : {}),
 });
 
-/**
- * DRESS A PERSON: `role` one of WARDROBE_ROLES (an unknown one the commoner's), `gender` 'male' or 'female', `seed` theirs
- * (32-bit), `cut` a silhouette their picture already shows (a walker's sprite - 'robe' a robe, 'pants' or 'skirt'
- * their legs), honoured where the role has it. Answers `{ items, npc, role, cut, tier }` - the items a look wears
- * (Daggerfall's garments and armour, in their equip slots), the hint the build reads.
- * @param {{ role?: string, gender?: string, seed: number, caption?: string, archive?: number, record?: number }} o
- */
+/** @param {{role?: string, gender?: string, seed: number, caption?: string, archive?: number, record?: number}} o */
 export function dressFlatPerson({ role, gender, seed, caption = '', archive = 0, record = 0 }) {
   const text = caption.toLowerCase();
-  const cut = archive === 184 && record === 29 ? 'skirt' : role === 'smith' || (archive === 182 && record === 2) || /\b(?:pants|breeches|tunic|coat)\b/.test(text) ? 'pants'
+  const cut = role === 'smith' || (archive === 182 && record === 2) || /\b(?:pants|breeches|tunic|coat)\b/.test(text) ? 'pants'
     : /\b(?:robe|cowled|hooded|monk)\b/.test(text) ? 'robe'
     : /\b(?:gown|dress)\b/.test(text) ? 'robe' : null;
   const dress = dressPerson({ role, gender, seed, cut });
@@ -738,8 +815,7 @@ export function dressFlatPerson({ role, gender, seed, caption = '', archive = 0,
   const face = /\bbald\b/.test(text) ? 'bald'
     : /\b(?:bearded|beard)\b/.test(text) ? 'bearded'
     : /\b(?:old|crone|wizened)\b/.test(text) ? 'older' : null;
-  const paintedFabric = archive === 182 && record === 2 ? 'greenApron'
-    : archive === 184 && record === 29 ? 'blueRust' : null;
+  const paintedFabric = archive === 182 && record === 2 ? 'greenApron' : null;
   if (!fabric && !hair && !face && !paintedFabric) return dress;
   return { ...dress, npc: { ...dress.npc, fabric: paintedFabric ?? fabric?.[1] ?? fabric?.[2] ?? null, hairColor: hair, face } };
 }
@@ -752,6 +828,13 @@ export function sailorDress(items, gender, seed) {
   return { items: [...items, ...clothes], npc: { ...dress.npc, sailorTemplates: clothes.map(item => item.templateIndex) } };
 }
 
+/**
+ * DRESS A PERSON: `role` one of WARDROBE_ROLES (an unknown one the commoner's), `gender` 'male' or 'female', `seed` theirs
+ * (32-bit), `cut` a silhouette their picture already shows (a walker's sprite - 'robe' a robe, 'pants' or 'skirt'
+ * their legs), honoured where the role has it. Answers `{ items, npc, role, cut, tier }` - the items a look wears
+ * (Daggerfall's garments and armour, in their equip slots), the hint the build reads.
+ * @param {{ role?: string, gender?: string, seed: number, cut?: string|null }} o
+ */
 export function dressPerson({ role = 'commoner', gender = 'male', seed, cut = null }) {
   const wardrobeRole = role === 'smith' || role === 'sailor' ? 'tradesman' : role;
   const name = Object.hasOwn(WARDROBE_ROLES, wardrobeRole) ? wardrobeRole : 'commoner';

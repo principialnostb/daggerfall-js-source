@@ -1,4 +1,4 @@
-// The 2D card look of every
+// PAPERDOLL-LOOKS (systems/paperdollLooks.js, ui/enhanced/paperdollAppearancePicker.js): the 2D card look of every
 // piece - armour in its own material, clothing styles, a weapon or shield drawn as another of its class - local and
 // cosmetic, no duplicate choices, and one scale for every card.
 import test from 'node:test';
@@ -175,7 +175,7 @@ test('a dye-only Eodoric can change colour in the 3D inventory', keep(async () =
     const picker = paperdollAppearancePicker({ item, identity, onChange() {}, layerPixels: async () => null });
     const dyes = picker.children[1].children[0];
     assert.equal(dyes.className, 'look-dyes');
-    dyes.children[2].onclick();
+    dyes.children.find(chip => chip.title === 'Red').onclick();
     assert.equal(paperdollLookOf(item).d, 2);
     assert.equal(paperdollItemImage(item, identity).dye, 2);
   } finally { globalThis.document = previousDocument; setPref('morrowindThirdPersonOnly', previousView); }
@@ -202,21 +202,25 @@ test('a hooded garment is offered only the styles drawn as it is worn - hood up 
   assert.deepEqual(paperdollLookChoices({ group: 'MensClothing', templateIndex: 163, variant: 1 }), [], 'plain robes hood up: no other whole outfit has a hood');
 }));
 
-test('GARMENT-DYES: a garment chooses its colour apart from its shape - the doll, the icon and the cards wear it; its own colour is no choice', keep(async () => {
+test('2D dye is saved per shape and reaches the doll and icon', keep(async () => {
   const { paperdollDyeOf, setPaperdollDye } = await import('../../src/systems/paperdollLooks.js');
   const shirt = { group: 'MensClothing', templateIndex: 165, variant: 0, dye: 3 };
   assert.equal(paperdollDyeOf(shirt), 3);
-  assert.equal(setPaperdollDye(shirt, 3), false, 'its own colour');
+  assert.equal(setPaperdollDye(shirt, null), false, 'already draws its own colour');
   assert.equal(setPaperdollDye(shirt, 8), true);
   assert.equal(paperdollItemImage(shirt, { gender: 'male', race: 'Breton' }).dye, 8);
   assert.equal(inventoryItemImage(shirt).dye, 8);
   const long = paperdollLookChoices(shirt).find((c) => getTemplate(c.t)?.name === 'Long Shirt');
   assert.equal(setPaperdollLook(shirt, long), true);
-  assert.deepEqual(paperdollLookOf(shirt), { ...long, d: 8 }, 'the shape changes, the colour stays');
+  assert.deepEqual(paperdollLookOf(shirt), long, 'another shape starts in the authored colour');
+  assert.equal(setPaperdollDye(shirt, 10), true);
+  assert.equal(inventoryItemImage(shirt).dye, 10);
   assert.equal(setPaperdollLook(shirt, null), true);
   assert.deepEqual(paperdollLookOf(shirt), { d: 8 }, 'back to its own shape, still in the chosen colour');
   assert.equal(setPaperdollDye(shirt, null), true);
   assert.equal(paperdollLookOf(shirt), null);
+  assert.equal(setPaperdollLook(shirt, long), true);
+  assert.deepEqual(paperdollLookOf(shirt), { ...long, d: 10 });
   assert.equal(setPaperdollDye({ group: 'Armor', templateIndex: 102, material: 513 }, 23), false, 'armour retains its own colour');
 }));
 
@@ -229,11 +233,15 @@ test('the 2D picker: every card a look of its own - template AND style - three a
   try {
     const shirt = { group: 'MensClothing', templateIndex: 165, variant: 0, dye: 3 };
     const draws = [];
-    const root = paperdollAppearancePicker({ item: shirt, identity: { gender: 'male', race: 'Breton' }, onChange() {}, layerPixels: async (_item, _identity, look) => { draws.push(look?.d); return null; } });
+    const root = paperdollAppearancePicker({ item: shirt, identity: { gender: 'male', race: 'Breton' }, onChange() {},
+      layerPixels: async (_item, _identity, look) => {
+        draws.push(look?.d);
+        return { width: 1, height: 1, rgba: Uint8Array.of(200, 30, 20, 255) };
+      } });
     const panel = root.children[1];
     const [dyes, row] = panel.children;
     assert.equal(dyes.className, 'look-dyes');
-    assert.equal(dyes.children.length, 10);
+    assert.equal(dyes.children.length, 12);
     assert.equal(dyes.children.filter((c) => c.className.includes(' on')).length, 1);
     const ids = new Set();
     let guard = 0;
@@ -245,12 +253,13 @@ test('the 2D picker: every card a look of its own - template AND style - three a
       nav.children[1].onclick();
     }
     assert.equal(ids.size, paperdollLookChoices(shirt).length + 1);
-    const red = panel.children[0].children[2];
+    const red = panel.children[0].children.find(chip => chip.title === 'Red');
     red.onclick();
-    assert.equal(panel.children[0].children[2].attributes['aria-checked'], 'true');
-    assert.equal(panel.children[0].children[3].attributes['aria-checked'], 'false');
+    assert.equal(panel.children[0].children.find(chip => chip.title === 'Red').attributes['aria-checked'], 'true');
+    assert.equal(panel.children[0].children.find(chip => chip.title === 'Чёрный').attributes['aria-checked'], 'false');
     assert.equal(paperdollItemImage(shirt).dye, 2);
-    assert.ok(draws.includes(2), 'the preserved picker reloads the pictures in the new colour');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(draws.filter(dye => dye === 2).length, 1, 'only the active card uses the chosen colour');
     void row;
   } finally { globalThis.document = previousDocument; setPref('morrowindThirdPersonOnly', prev2D); }
 }));

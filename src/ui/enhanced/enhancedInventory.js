@@ -98,7 +98,7 @@ import { CLOAK_TEMPLATES } from '../../characters/ownModels/wolfCloak.js';
 import { isShieldTemplate } from '../../characters/ownModels/shieldLooks.js';
 import { isPaperdollHelmet, helmetPaperdollVariant } from '../../systems/helmetPaperdollLooks.js';
 import { helmetAppearancePicker, fitHelmetThumbnail } from './helmetAppearancePicker.js';
-import { paperdollAppearancePicker } from './paperdollAppearancePicker.js';   // The 2D look of any piece
+import { paperdollAppearanceMode, paperdollAppearancePicker } from './paperdollAppearancePicker.js';   // PAPERDOLL-LOOKS: the 2D look of any piece
 import { paperdollLookChoices } from '../../systems/paperdollLooks.js';
 import { modelLookRow } from './modelLookRow.js';   // MODEL-LOOKS: the 3D tab's Morrowind records
 import { setModelLook } from '../../systems/modelLooks.js';
@@ -3578,6 +3578,13 @@ const gemHomes = () => (deps.items?.() ?? []).filter((it) => emptySockets(it) > 
 const techniqueKeyWord = () => actionKeyWord(TECHNIQUE_ACTION);
 /** PLUS7: the item's card WITHOUT its buttons - the detail column's, the hover card's. CARD-FIT: `body` puts its words
  *  in a body of their own (`.card-body`), so the detail column can hang its buttons under it, never inside it. */
+function detailPicture(line, side, onReady) {
+  const classic = side === 'local' && getPref('paperdollCustomization') !== false &&
+    paperdollAppearanceMode(line.item) === '2d' && line.image;
+  return (!classic && modelPicture(line.item, SLOT_BOX.card)) ||
+    linePicture(line, { box: SLOT_BOX.card, onReady });
+}
+
 function infoCard(picked, side, ready = render, { body = false, own = true } = {}) {   // AUDIT FB1019 A1: `own` - the pack's own card (its wallet says what it holds), never another window's
   // AUDIT GEM: a well's open chooser, its asked Shatter and a gem's "Set in..." list are the SELECTION's - another piece
   // picked and this one picked again starts clean, never a stale question answered by one press
@@ -3589,8 +3596,7 @@ function infoCard(picked, side, ready = render, { body = false, own = true } = {
   // The detail draws it BIGGER - this is the one place there is room
   // to see what the thing actually looks like.
   // UI1: fitted to the card's box, as every slot's picture is (a staff was a 408px canvas squeezed into 96)
-  const big = modelPicture(line.item, SLOT_BOX.card)
-    || linePicture(line, { box: SLOT_BOX.card, onReady: ready });
+  const big = detailPicture(line, body && own ? side : null, ready);
   if (big) {
     const fig = markItemFrame(el('div', 'bigicon'), picked);   // RARITY-UI: the big picture's frame wears the tier too
     fig.append(fittedImg(big));
@@ -3689,10 +3695,14 @@ function updateAppearancePreview() {
   const saved = appearanceCard;
   if (!saved || saved.item !== picked || !saved.node.isConnected) return;
   const line = itemLine(saved.item, deps.entity);
-  const picture = modelPicture(saved.item, SLOT_BOX.card)
-    || linePicture(line, { box: SLOT_BOX.card, onReady: updateAppearancePreview });
-  const icon = saved.node.querySelector('.bigicon');
-  if (icon && picture) icon.replaceChildren(fittedImg(picture));
+  const picture = detailPicture(line, side, updateAppearancePreview);
+  let icon = saved.node.querySelector('.bigicon');
+  if (!picture) { icon?.replaceChildren(); return; }
+  if (!icon) {
+    icon = markItemFrame(el('div', 'bigicon'), saved.item);
+    saved.node.querySelector('.card-body')?.prepend(icon);
+  }
+  icon.replaceChildren(fittedImg(picture));
 }
 function itemActs(picked, side, { qty = true } = {}) {
   const line = itemLine(picked, deps.entity);
@@ -3941,6 +3951,7 @@ function itemActs(picked, side, { qty = true } = {}) {
     const card = (helmetAppearance ? helmetAppearancePicker : paperdollAppearancePicker)({
       item: picked, identity: paperDollDisplayIdentity(deps.entity), modelRow,
       onChange: () => { retainAppearanceCard(acts, picked); refresh(); render(); refreshFigure(); },
+      onModeChange: () => { retainAppearanceCard(acts, picked); updateAppearancePreview(); },
     });
     if (card) acts.append(card);
   }
@@ -4783,11 +4794,7 @@ function render() {
       const tip = retainedCard ?? detailCol();
       tip.classList.add('packtip');
       frame.append(tip);
-      if (retainedCard) {
-        tip.style.animation = 'none';
-        retainedFocus?.focus?.({ preventScroll: true });
-        updateAppearancePreview();
-      }
+      if (retainedCard) tip.style.animation = 'none';
       // After layout: anchored beside the picked element, flipped
       // left when the right edge refuses, clamped to the frame.
       requestAnimationFrame(() => {
@@ -4854,6 +4861,11 @@ function render() {
     if (list && _scrollMemo.has(tab)) list.scrollTop = _scrollMemo.get(tab);
     _renderedTab = tab;
   });
+  if (retainedCard) {
+    // The preview resolver needs the retained card back in the mounted inventory.
+    retainedFocus?.focus?.({ preventScroll: true });
+    updateAppearancePreview();
+  }
   syncLists();   // VIRT: each long list's window aimed at the scroll it was given back
   if (filterFocus) restoreStoreFilterFocus(filterFocus);
 }

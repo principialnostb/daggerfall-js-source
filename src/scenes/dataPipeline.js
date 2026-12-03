@@ -1,4 +1,5 @@
 import { clothReplacementNow } from '../systems/clothReplacementDye.js';
+import { indexedAppearanceColor32 } from '../systems/appearanceDyes.js';
 // Shared lazy data pipeline (P7): the streaming world's texture/mesh
 // caches, lifted verbatim so any scene that hosts transitions (world,
 // exterior) can lazy-load models and archives it never preloaded -
@@ -227,7 +228,8 @@ export function createDataPipeline({ renderer, arch, palette, fetch = fetchBytes
     // first upload of a key is every later asker's (renderer.js), and a
     // replacement decoded after a classic dyed upload must still land.
     const dyed = mips === false && !swap && dyeTarget != null && dye != null && dye !== '';
-    const variant = mips === false ? (swap && token ? `#ui_${token}` : dyed ? `#ui_dye${dye}_${dyeTarget}` : '#ui') : undefined;
+    const variant = mips === false ? (swap && dyeTarget === 2 ? `#ui_appearance_${dye}` :
+      swap && token ? `#ui_${token}` : dyed ? `#ui_dye${dye}_${dyeTarget}` : '#ui') : undefined;
     // INCIDENT (2026-09-04, the see-through lines in dungeon walls): a
     // MODEL texture is opaque. DaggerfallMesh.cs:141/:169 fetch a mesh's
     // material through MaterialReader.GetMaterial(archive, record) whose
@@ -248,7 +250,9 @@ export function createDataPipeline({ renderer, arch, palette, fetch = fetchBytes
       return variant;
     }
     const masked = swap ? null : removeMask ? changeMask(bitmap) : bitmap;   // HM1: a clone - the cached record keeps its mask for the doll
-    const color32 = swap ?? t.getColor32(dyed ? changeDyeBitmap(masked, dye, dyeTarget) : masked, opaque ? -1 : 0);   // DYE-ICON: the mask first, then the dye (:467-474)
+    const alphaIndex = opaque ? -1 : 0;
+    const color32 = swap ?? (dyed && dyeTarget === 2 ? indexedAppearanceColor32(t, masked, dye, alphaIndex) :
+      t.getColor32(dyed ? changeDyeBitmap(masked, dye, dyeTarget) : masked, alphaIndex));
     // AUDIT RETRO1 A4: a replacement is flagged - TextureReader's retro arm (no mip chain) never reaches TryImportTexture's.
     // AUDIT GN2-PF5: a stand-in the port paints as a hull's classic art (markClassicArt) is no replacement
     const replacement = !!swap && !classicArt.has(Number(archive));

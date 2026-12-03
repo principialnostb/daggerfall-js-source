@@ -85,6 +85,7 @@ import { composeWornArmor, composeWornModest, shadowSkinRows, fpWornAdds, mwArmo
 import { fitThighPlates, fitTrouserCalves, fitTrousersUnderGreaves, isGreavesPanel, tuckTrouserCuffs } from '../formats/morrowind/mwBootFit.js';
 import { prepareEquipmentFit, prepareShirtFitPoses } from '../formats/morrowind/mwPreparedEquipmentFit.js';
 import { showNudity } from '../characters/nudeFlats.js';   // NUDE-FLATS: Show Nudity, the weld's switch
+import { flatNudeMotion } from '../characters/flatNudePose.js';
 import { getPref } from '../systems/uiPrefs.js';   // MW-STEEL1: the Steel Helm switch, read where the worn set is composed
 import { skinMips, skinUseOf, skinUseKey } from '../characters/werewolfSkin.js';   // SHADOW-FANG: the werewolf's skin, a law over its own textures
 import { correctTexturePath, correctActorModelPath, normalizeVfsPath, wrapModes, warningImage, decodeTextureImage } from '../formats/morrowind/mwTexture.js';
@@ -2259,7 +2260,11 @@ export function wornVerdicts(pieces, worn) {
 export function wornEquipKeyOf(pieces) {
   // The dye is part of a garment's identity now - a re-dyed
   // shirt resolves to a different MW shirt, so it is a change.
-  return (pieces ?? []).map((p) => `${p.kind || 'armor'}:${p.templateIndex ?? p.id}:${p.material ?? ''}:${p.dye ?? ''}${p.ownStyle ? ':' + p.ownStyle : ''}`).join('|');   // An outfit by its id
+  return (pieces ?? []).map(p => {
+    const base = `${p.kind || 'armor'}:${p.templateIndex ?? p.id}:${p.material ?? ''}:${p.dye ?? ''}`;
+    return base + (p.ownStyle ? ':' + p.ownStyle : '') +
+      (p.mwRecord ? ':record=' + p.mwRecord : '') + (p.cosmeticDye != null ? ':dye=' + p.cosmeticDye : '');
+  }).join('|');
 }
 
 /** APPEARANCES: a build's hands as they are drawn - its opts themselves where neither hand wears a look. */
@@ -2997,6 +3002,7 @@ async function buildTpBody({
   vampire = false,   // MWNPC14: a vampire - the race's vampire head (getVampireHead)
   walk = null,   // MWNPC17: an NPC's own head and hair, walked off its seed ({ head, hair } - playerBodyRows)
   npcHint = null,   // MWNPC17: stable NPC seed/tier for deterministic animation variant selection
+  flatNude = false,
   ownHeads = false,   // MW-HEADS2: a player's body - the port's own heads where its race has them
   urgent = false,   // LOAD-STALL 3: the player's rig - its pictures ahead of the NPCs' in the pool
 }) {
@@ -3069,9 +3075,15 @@ async function buildTpBody({
         console.warn('[Better Bodies] falling back to the standard beast body:', reason);
       }
     }
-    if (modSetting('morrowind-textures', 'BetterBodiesSource') === 2 && !beast && !werewolf && !vampire) {
+    if ((flatNude || modSetting('morrowind-textures', 'BetterBodiesSource') === 2) && !beast && !werewolf && !vampire) {
       try {
-        const asset = betterBodiesAssetUrls({ race, female, ...(remoteBodySkin ? { underwear: !showNudity() || remoteBodySkin.underwear !== false, bodyHair: remoteBodySkin.bodyHair === true } : {}) });
+        const orcInArmor = race === 'orc' && npcHint?.spriteKit != null;
+        const asset = betterBodiesAssetUrls({
+          race, female,
+          ...(flatNude ? { underwear: false, bodyHair: false, baseOnly: true }
+            : remoteBodySkin ? { underwear: !showNudity() || remoteBodySkin.underwear !== false, bodyHair: remoteBodySkin.bodyHair === true } : {}),
+          ...(orcInArmor ? { underwear: true } : {}),
+        });
         if (!asset) throw new Error(`no Better Bodies asset for race "${String(race)}" / ${female ? 'female' : 'male'}`);
         // UV-EDITS-OFF (Gleb, 2026-10-27, from play: the bra at the waist, "stockings" at the thighs and knees): the
         // checked-in bb_skinf_no-uv-edits.json was cut to fit the high-resolution female skin onto Better Bodies' own
@@ -3101,6 +3113,7 @@ async function buildTpBody({
         });
       } catch (error) {
         const reason = 'Better Bodies race/sex skin unavailable: ' + String(error?.message ?? error);
+        if (flatNude) return { ok: false, stage: 'body', error: reason };
         missing.push(reason);
         console.warn('[Better Bodies] falling back to standard Morrowind body:', reason);
       }
@@ -3498,9 +3511,25 @@ async function buildTpBody({
       }
     }
     if (werewolf) await preskinTextures(arm.pieces, textures, skin);   // SHADOW-FANG (AUDIT D2): the skin, here and not in the frame
+
     const chosenHairColor = werewolf ? null : (npcHair?.color ?? hairColor);
     const hairTints = await prepareHairTints(arm.pieces, textures, chosenHairColor);
-
+    if (flatNude) {
+      // The Better Bodies archive uses untextured single triangles as
+      // placeholders on one side. They have no visible ground contact.
+      arm.pieces = arm.pieces.filter(piece =>
+        piece.slot !== 'betterBodies' || piece.material?.textureFile || piece.indices.length !== 3);
+      poseAssembly(arm, { motion: flatNudeMotion });
+      if (!arm.motionFit || !arm.pieces.some(piece => piece.slot.startsWith('betterBodies'))) {
+        return { ok: false, stage: 'body', error: 'the resting figure could not bind' };
+      }
+      return {
+        ok: true, arm, flatNude, rows, textures, hairColor: chosenHairColor, hairTints,
+        skeletonPath, settingsSkeleton, mwType: resolvedWeapon.mwType,
+        sources: [], sourcePaths: [], groups: [], groupSet: new Set(), pieces: arm.pieces.length,
+        notes: missing,
+      };
+    }
     const sourcePaths = tpAnimSources(skeletonPath, exists, { werewolf });   // WEREWOLF1: the wolf's .kf alone
     if (!sourcePaths.length) {
       return {
@@ -3704,7 +3733,8 @@ async function buildTpBody({
       mwType: resolvedWeapon.mwType,
       textures,
       hairColor: chosenHairColor, hairTints,
-      cosmeticDyes: remoteCosmetics ? new Map(worn.adds.filter((row) => row.piece?.cosmeticDye != null).map((row) => [row.slot, row.piece.cosmeticDye])) : null,
+      cosmeticDyes: remoteCosmetics || worn.adds.some(row => row.piece?.cosmeticDye != null) ?
+        new Map(worn.adds.filter(row => row.piece?.cosmeticDye != null).map(row => [row.slot, row.piece.cosmeticDye])) : null,
       skeletonPath,
       settingsSkeleton,
       weapon: resolvedWeapon.weaponInfo,
@@ -4157,11 +4187,15 @@ export async function buildFpArm({
   npcFrame = null,
   npcFace = null,   // MWNPC17: an NPC's head and hair, each walked off its seed ({ head, hair } - characters/wardrobe.js npcFaceOf): no portrait to match
   npcHint = null,   // MWNPC17: stable NPC seed/tier used by deterministic animation variant selection
+  flatNude = false,
   ownHeads = false,   // MW-HEADS2 (the owner: "only the player Britons should recieve the new heads, not npcs"): a player's body - the local player's (weaponRig.js armBuildOptsOf) and a peer's (net/peer/peerBodies.js playerBuildOpts) - wears the port's own heads; every other the data's
   urgent = false,   // LOAD-STALL 3: the player's rig (createFpArm's playerAppearance) - its pictures ahead of the NPCs' in the pool
   textureMax = null,   // the body's largest texture (CHAR_TEXTURE_MAX), null for the full files
   offWeapon = null,   // TWO-HANDS AUDIT 2: a pair's left-hand weapon, bound in the build on both rigs - the rig's own rebuilds hand the one it holds (setOffWeapon records it)
 } = {}, buildCurrent = () => true) {
+  if (flatNude && (!worldModelOnly || !female || (race !== 'redguard' && race !== 'breton') || !showNudity())) {
+    return { ok: false, stage: 'body', error: 'the resting figure is unavailable' };
+  }
   if (creature) return buildCreatureBody({ creature, flies, swims, glides, deps });   // MWNPC9
   const d = deps || await loadRigDataSource();
   // WEREWOLF1: THE WOLF HOLDS NOTHING. setWerewolf's unequipAll empties both hands and every slot
@@ -4396,7 +4430,8 @@ export async function buildFpArm({
     // MW-D38: THE CATALOG the item icons resolve against - the same
     // archives and records this build used, kept on the result so an
     // icon never re-walks an esm.
-    const catalog = { archives, parts, armors, clothes, weapons: allWeapons, allLights, gen, texGen };
+    const clothingColour = record => CLOT_COLOUR_CACHE.get(`${gen}:${record.id}`) ?? null;
+    const catalog = { archives, parts, armors, clothes, clothingColour, female, weapons: allWeapons, allLights, gen, texGen };
     catalog.magic = magic;   // MW-SPELLFX1: and the magic the world's spell effects draw with
     async function bindOffHand(r, measurement = false) {
       // The combined build preloads both weapons in its mesh batch.
@@ -4415,7 +4450,7 @@ export async function buildFpArm({
     async function prepareWorldBody() {
       // MW-D24: the THIRD-PERSON BODY, while the same archives are open.
       // Its refusal is a note on the card, never the arm's refusal.
-      const tpBody = (wornNow) => buildTpBody({ race, female, beast, faceIndex, faceMatch, weapon, hasAmmo, worn: wornNow, archives, parts, allWeapons, find, gen, texGen, torch, allLights, sheathing, ammoCount, hipLight, werewolf, skin: werewolf ? skin : null, vampire: !!vampire, walk: npcFace, npcHint, ownHeads: !!ownHeads, appearanceHeadId, appearanceHairId, hairColor, remoteBodySkin, remoteCosmetics, urgent, buildCurrent });   // (the wolf's rows read no face)   // MW-D51; WS1; HT-WAIST; WEREWOLF1; SHADOW-FANG; MWNPC14; MWNPC17
+      const tpBody = (wornNow) => buildTpBody({ race, female, beast, faceIndex, faceMatch, weapon, hasAmmo, worn: wornNow, archives, parts, allWeapons, find, gen, texGen, torch, allLights, sheathing, ammoCount, hipLight, werewolf, skin: werewolf ? skin : null, vampire: !!vampire, walk: npcFace, npcHint, flatNude, ownHeads: !!ownHeads, appearanceHeadId, appearanceHairId, hairColor, remoteBodySkin, remoteCosmetics, urgent, buildCurrent });   // (the wolf's rows read no face)   // MW-D51; WS1; HT-WAIST; WEREWOLF1; SHADOW-FANG; MWNPC14; MWNPC17
       let third = await tpBody(worn);
       if (!buildCurrent()) return { third: { ok: false, stage: 'build', error: 'superseded third-person rig' }, wornCard: [] };
       // Make a third-person refusal explicit: a successful first-person arm build does
@@ -5968,9 +6003,10 @@ export function createFpArm({ playerAppearance = false } = {}) {
       const entry = textures.get(r.textureFile);
       if (!entry) continue;
       const m = r.piece.material;
-      const mips = skin ? skinnedMipsOf(entry.image, skin, skinUseOf(r.piece, r.textureFile))
-        : rangeHairMips(modelDyeMips(entry.image.mips, r.slot, r.textureFile, cosmeticDyes ? cosmeticDyes.get(r.slot) ?? null : undefined), r.slot, hairColor, m, hairTints);
-      r.tex = acquireCharacterTexture(renderer, mips, wrapModes(m ? m.clampMode : 3));
+      const clothMips = entry.ok && !skin ? modelDyeMips(entry.image.mips, r.slot, entry.path ?? r.textureFile,
+        cosmeticDyes?.get(r.slot) ?? null) : entry.image.mips;
+      r.tex = acquireCharacterTexture(renderer, skin ? skinnedMipsOf(entry.image, skin, skinUseOf(r.piece, r.textureFile)) :
+        rangeHairMips(clothMips, r.slot, hairColor, m, hairTints), wrapModes(m ? m.clampMode : 3));   // MWNPC3: one GL copy a picture, every body
       r.alphaCut = m && m.alphaTest ? (m.alphaThreshold || 0) / 255 : 0;
     }
   }

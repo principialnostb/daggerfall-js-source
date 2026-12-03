@@ -2713,8 +2713,8 @@ export const ARMOUR_CSS = `
 .appearance-fitting button { padding: 6px 10px; border: 1px solid #a38a56; border-radius: 0; color: #e4d3a2; background: #25272c; font: inherit; cursor: pointer; }
 .pack-shell .look-controls { grid-column: 1 / -1; width: 100%; display: flex; gap: 6px; }
 .pack-shell .look-controls input, .pack-shell .look-controls select { min-width: 0; width: 100%; padding: 5px; color: var(--parchment, #d8cba3); background: #141719; border: 1px solid #766c50; border-radius: 0; font: inherit; }
-.pack-shell .look-dyes { grid-column: 1 / -1; width: 100%; display: flex; flex-wrap: wrap; justify-content: center; gap: 7px; padding: 7px 0; margin: 2px 0 8px; border-block: 1px solid rgba(125,116,96,.3); }
-.pack-shell .look-dye { width: 18px; height: 18px; padding: 0; border: 1px solid rgba(0,0,0,0.6); border-radius: 0; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.25), 0 0 0 1px #665b40; cursor: pointer; }
+.pack-shell .look-dyes { grid-column: 1 / -1; width: 100%; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 18px); justify-content: center; gap: 5px; padding: 7px 0; margin: 2px 0 8px; border-block: 1px solid rgba(125,116,96,.3); }
+.pack-shell .look-dye { width: 100%; height: 18px; padding: 0; border: 1px solid rgba(0,0,0,0.6); border-radius: 0; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.25), 0 0 0 1px #665b40; cursor: pointer; }
 .pack-shell .look-dye.on { outline: 2px solid #f3d48a; outline-offset: 2px; }
 .pack-shell .look-dye:focus-visible { outline: 2px solid #fff3cc; outline-offset: 2px; }
 .pack-shell .helmet-2d-row { flex-wrap: nowrap; align-items: center; }

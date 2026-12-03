@@ -49,7 +49,7 @@ test('MWNPC8a-1 the wardrobe a faction gives: a temple\'s priest, a mage, a knig
   assert.equal(wardrobeOf(fac({ type: FACTION_TYPES.Temple, ggroup: GUILD_GROUPS.Vampires })), 'none', 'a vampire first, whatever else');
 });
 
-test('MWNPC8a-2 the look: their race and gender, the faction\'s garments in its dyes, a knight\'s plate, the street\'s outfits for the rest; a child, a vampire, a race the data cannot name keep their sprite; read once', () => {
+test('Standing adults keep their identity and receive a dressed body, including fallback cases', () => {
   // PIN MOVED (MWNPC17, section 25): each look is its role's, dressed off the seed - the role's garments in its dyes,
   // the hint the build reads beside them
   const priest = personLook({}, data({ gender: GENDERS.Female, race: RACES.DarkElf }), fac({ type: FACTION_TYPES.Temple }));
@@ -71,8 +71,8 @@ test('MWNPC8a-2 the look: their race and gender, the faction\'s garments in its 
   assert.ok(commons.size >= 38, `the rest in the street's clothes, hardly two alike (${commons.size} of 40)`);
   assert.equal(personLook({}, data({ billboardArchiveIndex: 182, billboardRecordIndex: 4 }), null), null, 'a child keeps their sprite');
   assert.equal(personLook({}, data({ factionID: 514 }), null), null, 'and a child by the children\'s faction');
-  assert.equal(personLook({}, data(), fac({ type: FACTION_TYPES.VampireClan })), null, 'a vampire too');
-  assert.equal(personLook({}, data({ race: 0 }), null), null, 'a race the data cannot name');
+  assert.ok(personLook({}, data(), fac({ type: FACTION_TYPES.VampireClan })).items.length);
+  assert.equal(personLook({}, data({ race: 0 }), null).race, 'Breton');
   assert.equal(personLook({}, null, null), null);
   const pn = {};
   const one = personLook(pn, data(), fac({ sgroup: SOCIAL_GROUPS.Merchants }));

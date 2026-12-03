@@ -1,6 +1,6 @@
 import { paperdollAppearancePicker, artBounds } from './paperdollAppearancePicker.js';
 
-// The helm's picker is the general one now (paperdollAppearancePicker.js) - the 3D tab,
+// PAPERDOLL-LOOKS (2026-11-08): the helm's picker is the general one now (paperdollAppearancePicker.js) - the 3D tab,
 // visible-pixel crops and no duplicate cards. The 3D look row's thumbnails still fit here.
 const thumbnails = new Map();
 
@@ -28,6 +28,6 @@ export function fitHelmetThumbnail(url) {
   return thumbnails.get(url);
 }
 /** The helm's card: its 3D tab and its 2D looks (paperdollAppearancePicker.js). */
-export function helmetAppearancePicker({ item, identity, modelRow, onChange, layerPixels }) {
-  return paperdollAppearancePicker({ item, identity, modelRow: modelRow ?? null, onChange, ...(layerPixels ? { layerPixels } : {}) });
+export function helmetAppearancePicker({ item, identity, modelRow, onChange, onModeChange, layerPixels }) {
+  return paperdollAppearancePicker({ item, identity, modelRow: modelRow ?? null, onChange, onModeChange, ...(layerPixels ? { layerPixels } : {}) });
 }

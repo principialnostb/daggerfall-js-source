@@ -58,8 +58,8 @@ test('MWNPC18a figureLook: a placed figure\'s sex FLATS.CFG\'s, its role its cap
   assert.deepEqual(figureLook(fig('p1', 182, 3), { flats: FLATS }), one, 'the same piece, the same person');
   // keep their pictures
   assert.equal(figureLook(fig('k1', 182, 4), { flats: flatsOf({ '182.4': { gender: '1', caption: 'boy' } }) }), null, 'a child (StaticNPC\'s own child pairs)');
-  assert.equal(figureLook(fig('k2', DAEDRA_PRINCES_ARCHIVE, 0), { flats: flatsOf({ '175.0': { gender: '2', caption: 'beautiful maiden' } }) }), null, 'Azura is no person in clothes');
-  assert.equal(figureLook(fig('k3', 334, 5), { flats: FLATS }), null, 'no sex the column names');
+  assert.ok(figureLook(fig('k2', DAEDRA_PRINCES_ARCHIVE, 0), { flats: flatsOf({ '175.0': { gender: '2', caption: 'beautiful maiden' } }) }).items.length);
+  assert.equal(figureLook(fig('k3', 334, 5), { flats: FLATS }).gender, 'male');
   assert.equal(figureLook(fig('k4', 182, 99), { flats: FLATS }), null, 'no row at all');
   // not read yet: asked again, never cached as a picture
   const early = fig('e1', 182, 11);
@@ -81,12 +81,12 @@ test('MWNPC18b figureRole: the caption\'s words to a role, the first that matche
   assert.equal(figureRole('drunk'), 'commoner');
   assert.equal(figureRole(null), 'commoner');
   for (const c of ['good-looking whore', 'walking man', 'country girl', 'overseer', 'image of a man', 'relaxed woman', 'monkey trainer', 'message boy', 'landlord']) assert.equal(figureRole(c), 'commoner', `"${c}": no word of a role in it`);
-  for (const [c, role] of [['bodyguard', 'knight'], ['blacksmith', 'merchant'], ['axeman', 'fighter'], ['King of Worms', 'noble'], ['count', 'noble'], ['monks', 'priest'], ['sage', 'scholar'], ['seer', 'mage'], ['mages', 'mage'], ['lords', 'noble']]) assert.equal(figureRole(c), role, `"${c}"`);
-  for (const [role] of FIGURE_ROLE_WORDS) assert.ok(WARDROBE_ROLES[role], role);
+  for (const [c, role] of [['bodyguard', 'knight'], ['blacksmith', 'smith'], ['axeman', 'fighter'], ['King of Worms', 'noble'], ['count', 'noble'], ['monks', 'priest'], ['sage', 'scholar'], ['seer', 'mage'], ['mages', 'mage'], ['lords', 'noble']]) assert.equal(figureRole(c), role, `"${c}"`);
+  for (const [role] of FIGURE_ROLE_WORDS) assert.ok(WARDROBE_ROLES[role === 'smith' ? 'tradesman' : role], role);
   // AUDIT MWNPC16-18 R2: THE ORDER, EVERY NEIGHBOUR - a caption naming two roles is the higher one's (only a knight before
   // a noble was pinned: any other two rows turned survived); and every row in any case (only two were asked in capitals)
   for (const [c, role] of [['mage priest', 'priest'], ['knight mage', 'mage'], ['warrior knight', 'knight'], ['noble warrior', 'fighter'], ['thief lord', 'noble'], ['merchant thief', 'rogue'], ['scholar merchant', 'merchant']]) assert.equal(figureRole(c), role, `"${c}": the higher row's`);
-  for (const [c, role] of [['PRIEST', 'priest'], ['WIZARD', 'mage'], ['KNIGHT', 'knight'], ['WARRIOR', 'fighter'], ['NOBLE', 'noble'], ['THIEF', 'rogue'], ['MERCHANT', 'merchant'], ['SCHOLAR', 'scholar'], ['BODYGUARD', 'knight'], ['BLACKSMITH', 'merchant']]) assert.equal(figureRole(c), role, `"${c}" in capitals`);
+  for (const [c, role] of [['PRIEST', 'priest'], ['WIZARD', 'mage'], ['KNIGHT', 'knight'], ['WARRIOR', 'fighter'], ['NOBLE', 'noble'], ['THIEF', 'rogue'], ['MERCHANT', 'merchant'], ['SCHOLAR', 'scholar'], ['BODYGUARD', 'knight'], ['BLACKSMITH', 'smith']]) assert.equal(figureRole(c), role, `"${c}" in capitals`);
 });
 
 test('MWNPC18c offerDecorFigures, through a real decor room: each figure with a look offered on the lane at its piece\'s base - the room\'s origin and its place in it, never its batch\'s origin (a room\'s batch is minted with none; a restand() writes only its step there) - after a recentre where it stands now, and made again over a lane that moved it; turned to the eye; one without draws its picture (its cast-only cleared); the lane off offers none (AUDIT MWNPC16-18 D1: the batch\'s origin was read - a TypeError every frame a placed figure stood with bodies on, or a body a whole room off after a recentre. Mutants: the offer skipped; the castOnly left; the place in the room dropped; the base made once)', async () => {
@@ -153,7 +153,8 @@ test('MWNPC18c offerDecorFigures, through a real decor room: each figure with a 
 test('MWNPC18e EVERY HOST THAT DRAWS DAGGERFALL\'S PEOPLE stands them in bodies (it offers them to a people lane) or keeps their pictures, and says why - a new host of people fails here until it does one or the other (AUDIT MWNPC16-18 D5: Come Sail Away\'s crews were neither, under section 26\'s "blind spot, closed")', () => {
   // a host draws a person through nudeFlats.js drawnFlat (NUDE-FLATS: every person's picture asks it); Come Sail Away's
   // crews are its prefabs' BillboardHelper people (nudedecor.test.js holds them to the table)
-  const hosts = walk('src').filter((p) => p !== 'src/characters/nudeFlats.js' && /\bdrawnFlat\(/.test(rd(p).replace(/^\s*\/\/.*$/gm, ''))).concat('src/scenes/comeSailAway/comeSailAwayPool.js').sort();
+  const readers = new Set(['src/characters/nudeFlats.js', 'src/characters/flatPersonDress.js']);
+  const hosts = walk('src').filter((p) => !readers.has(p) && /\bdrawnFlat\(/.test(rd(p).replace(/^\s*\/\/.*$/gm, ''))).concat('src/scenes/comeSailAway/comeSailAwayPool.js').sort();
   const BODIES = {
     'src/scenes/decor/decorRoom.js': 'offerDecorFigures(',   // the placed figures, for its hosts (section 26)
     'src/scenes/dungeonContext.js': '_peopleLane.offer(personActor(',

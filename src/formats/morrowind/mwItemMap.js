@@ -119,10 +119,10 @@ export const RESERVES = Object.freeze({
 });
 import { DF_TO_MW_WEAPON, DF_TO_MW_MATERIAL, ARM_PARTS, MOD_WEAPON_TO_MW } from './mwFirstPerson.js'; // ARM_PARTS, addPartGroup's first-person fallback parts; MW-ASSIGN: a mod's weapons
 import { drawnPiece } from '../../net/appearanceLaw.js'; // APPEARANCES: a worn piece's look
-import { modelLookFor } from '../../systems/modelLookSource.js'; // The player's own 3D look of a piece (a leaf)
+import { modelDyeForItem, modelLookFor } from '../../systems/modelLookSource.js';
 
 /** DF armor material -> the token MW armor record ids carry. */
-// Colour truth (see DF_MATERIAL_RGB): Elven is silver-white in
+// MW-D37: colour truth (see DF_MATERIAL_RGB): Elven is silver-white in
 // Daggerfall and MW has no silver armor, so it wears steel beside
 // Silver; Mithril is dark blue-steel and Adamantium near-black, both
 // ebony to the eye (Adamantium tries Tribunal's own first). Each value
@@ -246,6 +246,9 @@ export const CLOTH_PICK_NEAREST = 3;
  *  to three of a type) the three nearest were the whole rung, so a red dye drew a blue shirt as often as a red one. */
 export const CLOTH_PICK_BAND = Object.freeze([1.5, 32]);
 
+/** Westly's Twilight Cape is reserved for explicit outfit records. */
+export const isReservedClothingLook = (id) => /^war_barenziah_cape2$/i.test(id);
+
 /** Resolve one DF garment against the CLOT records: BY TYPE, id-sorted,
  *  enchanted excluded - and on retail the id sort puts common_ ahead of
  *  expensive_ and its betters, so the street clothes win, which is the
@@ -269,17 +272,18 @@ export function mwClothingRecord(
   let pool = (clothes ?? [])
     .filter((c) => c.type === row.type && !c.enchanted && c.id !== WEREWOLF_ROBE_ID && c.model)
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  // MODEL-LOOKS: the player's chosen garment of this type, when the archives hold it
+  if (recordId) {
+    const chosen = pool.find((c) => c.id === recordId);
+    if (chosen) return { record: chosen, row, note: 'the chosen look' };
+  }
+  if (row.type === MW_CLOTHING_TYPE.Shirt) pool = pool.filter((c) => !isReservedClothingLook(c.id));
   if (!pool.length)
     return {
       record: null,
       row,
       note: `no MW clothing of type ${row.type} in these archives - the classic sprite stands`,
     };
-  // MODEL-LOOKS: the player's chosen garment of this type, when the archives hold it
-  if (recordId) {
-    const chosen = pool.find((c) => c.id === recordId);
-    if (chosen) return { record: chosen, row, note: 'the chosen look' };
-  }
   const picking = Number.isInteger(pick) && pick >= 0;
   if (Number.isInteger(tier) && tier >= 0 && tier <= 3) {
     // MWNPC17: the person's rung, else the nearest that has a record - one down before one up (a noble in fine
@@ -835,13 +839,14 @@ export function dfWornEquipment(slots, EQUIP_SLOTS, ARMOR_ENUM_, appearanceSet =
     const it = slots[S[k]];
     if (it && typeof it.templateIndex === 'number' && it.templateIndex in CLOTHING_NAME) {
       const look = modelLookFor(it); // MODEL-LOOKS: the player's own garment look (null on anyone else's)
+      const cosmeticDye = modelDyeForItem(it);
       worn.push({
         ...itemOwnStyleFields(it),
         kind: 'clothing',
         templateIndex: it.templateIndex,
         name: CLOTHING_NAME[it.templateIndex],
         dye: it.dye ?? 0,
-        ...(it.cosmeticDye != null ? { cosmeticDye: it.cosmeticDye } : {}),
+        ...(cosmeticDye != null ? { cosmeticDye } : {}),
         ...(look ? { mwRecord: look } : {}),
       });
     }

@@ -5,16 +5,47 @@ import { bakeSourceDisplacement, fitTrouserCalves, fitTrousersUnderGreaves, tuck
 import { poseEquipmentMorph } from './mwEquipmentFit.js';
 import { GRAPH_ROOT } from './mwSkin.js';
 
+function maskWholeShirtChest(arm, piece) {
+  const bone = (name) => arm.mats.get(arm.skeleton.byName.get('bip01 ' + name))?.t;
+  const hips = bone('pelvis'), chest = bone('spine2'), neck = bone('neck');
+  if (!hips || !chest || !neck) return;
+  const collarHeight = neck[2] - chest[2];
+  if (collarHeight <= 0) return;
+  const isCovered = (vertex) => {
+    const x = piece.positions[vertex * 3], z = piece.positions[vertex * 3 + 2];
+    if (z <= hips[2] + 1 || z >= neck[2]) return false;
+    // Keep skin at the open collar. The side panels cover more of the chest.
+    const fromCollar = z - (chest[2] + 0.32 * collarHeight);
+    return fromCollar < 0 || Math.abs(x - neck[0]) > 1.8 + 0.42 * fromCollar;
+  };
+  const indices = [];
+  const skin = piece.indices;
+  for (let i = 0; i < skin.length; i += 3) {
+    const a = skin[i], b = skin[i + 1], c = skin[i + 2];
+    if (!isCovered(a) || !isCovered(b) || !isCovered(c)) indices.push(a, b, c);
+  }
+  if (indices.length < skin.length) {
+    const masked = skin.slice(0, indices.length);
+    masked.set(indices);
+    piece.indices = masked;
+  }
+}
+
 export function prepareEquipmentFit(arm) {
   const slots = new Set(arm.legWear.filter(row => row.wholeTrousers).map(row => row.slot));
   const targets = arm.pieces.filter(piece => slots.has(piece.slot) || piece.prepareClearance);
   if (!targets.length) return;
-  const sleeveBones = new Set(targets.filter(piece => piece.prepareClearance === 'wholeShirt')
+  const shirtBones = new Set(targets.filter(piece => piece.prepareClearance === 'wholeShirt')
     .flatMap(piece => (piece.batch?.skin?.bones ?? []).filter(bone => bone.ref != null).map(bone => bone.name.toLowerCase())));
-  if (['l upperarm', 'r upperarm', 'l forearm', 'r forearm'].every(bone => sleeveBones.has(`bip01 ${bone}`))) {
+  if (['l upperarm', 'r upperarm', 'l forearm', 'r forearm'].every(bone => shirtBones.has(`bip01 ${bone}`))) {
     // Both arms are enclosed by the bound sleeves. Keep wrists and hands,
     // and leave the underlying skin surfaces available as fitting donors.
     arm.pieces = arm.pieces.filter(piece => !/^(?:upperarm|forearm)(?::|$)/.test(piece.bodySection ?? piece.slot));
+    if (shirtBones.has('bip01 pelvis') && shirtBones.has('bip01 spine2')) {
+      for (const piece of arm.pieces) {
+        if ((piece.bodySection ?? piece.slot) === 'chest') maskWholeShirtChest(arm, piece);
+      }
+    }
   }
   arm.preparedEquipmentFit = {
     pose: arm.pose, mats: arm.mats, targets, trouserSlots: slots,

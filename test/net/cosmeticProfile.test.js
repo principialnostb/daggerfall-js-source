@@ -7,6 +7,9 @@ import { captureCosmeticProfile } from '../../src/net/cosmetics/captureProfile.j
 import { composeLook, peerStubEntity } from '../../src/net/remotePlayers.js';
 import { peerBodyKey, playerBuildOpts } from '../../src/net/peer/peerBodies.js';
 import { validLook } from '../../src/net/wire.js';
+import { getPref, setPref } from '../../src/systems/uiPrefs.js';
+import { MODEL_BLACK_DYE, modelDyeKey, setModelDye } from '../../src/systems/modelDye.js';
+import { EQUIP_SLOTS } from '../../src/systems/equip.js';
 
 test('cosmetic receiver builds from the profile and reverts when it is removed', () => {
   const look = validLook({ race: 'Breton', gender: 'male', items: [
@@ -31,6 +34,28 @@ test('cosmetic receiver builds from the profile and reverts when it is removed',
   assert.deepEqual(validLook(renderLook), look);
   assert.equal(playerBuildOpts(look).race, 'breton');
   assert.equal(playerBuildOpts(look).remoteBodyMorphs, null);
+});
+
+test('a cloak keeps its authored dye by default and shares an explicitly selected black cloth dye', () => {
+  const enabled = getPref('modelCustomization'), previous = getPref('mwItemDyes');
+  try {
+    setPref('modelCustomization', true);
+    setPref('mwItemDyes', null);
+    const cloak = { group: 'MensClothing', templateIndex: 154, dye: 2 };
+    const slots = [];
+    slots[EQUIP_SLOTS.Cloak1] = cloak;
+    const entity = { equip: { slots } };
+    assert.deepEqual(captureCosmeticProfile(entity).slots, []);
+    assert.equal(setModelDye(modelDyeKey(cloak, { value: 'classic' }), MODEL_BLACK_DYE), true);
+    const profile = captureCosmeticProfile(entity);
+    assert.deepEqual(profile.slots.map(({ dye }) => dye), [MODEL_BLACK_DYE]);
+    const received = applyCosmeticItems(slots.map(item => ({ ...item })), profile)[EQUIP_SLOTS.Cloak1];
+    assert.equal(received.dye, 2);
+    assert.equal(received.cosmeticDye, MODEL_BLACK_DYE);
+  } finally {
+    setPref('modelCustomization', enabled);
+    setPref('mwItemDyes', previous);
+  }
 });
 
 test('two clients share profiles through the separate HTTP service across room changes', async (t) => {

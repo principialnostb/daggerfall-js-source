@@ -1,4 +1,5 @@
 import { preloadClothReplacement } from '../systems/clothReplacementDye.js';
+import { indexedAppearancePaint } from '../systems/appearanceDyes.js';
 // ═══════════════════════════════════════════════════════════════════
 // U54 — A TEXTURE ARCHIVE RECORD, AS SOMETHING THE DOM CAN SHOW.
 //
@@ -43,7 +44,7 @@ import { clampDpr, ICON_CAP } from './iconFit.js'; // UI1: the fit law's numbers
 // TEXTURE.### to fetch, so `getArchive` below cached it as a miss and
 // every DOM screen drew initials where the mod's art should be.
 import { isVendorArchive, vendorRecordCount, hasTextureReplacement } from '../systems/textureReplacement.js';
-import { dyeToken, changeDyeBitmap } from '../characters/dyes.js'; // DW3: the dye is part of the ask, so it is part of the key; DYE-ICON: and the classic arm dyes by it
+import { dyeToken } from '../characters/dyes.js'; // DW3: the dye is part of the ask, so it is part of the key
 // The name rule lives with the READER (U54 moved it there): both this
 // module and scenes/shared.js need it, and neither can import the
 // other without dragging in what the other is for.
@@ -233,7 +234,7 @@ export function requestIcon(archive, record, { scale = 2, onReady = null, dye = 
   // replacements decode where the GL door decodes them (getTexture ->
   // preloadTextureArchive), and a name that will not decode falls to
   // the classic arm below, as DFU's failed import does.
-  const swap = hasTextureReplacement(archive, record, 0, 'Albedo', dye)
+  const swap = (dyeTarget === 2 || hasTextureReplacement(archive, record, 0, 'Albedo', dye))
     ? preloadClothReplacement(archive, record, 0, 'Albedo', dye, dyeTarget).catch(() => null) // AUDIT-DW F1: this record alone, when it is drawn
     : Promise.resolve(null);
   swap
@@ -260,9 +261,10 @@ export function requestIcon(archive, record, { scale = 2, onReady = null, dye = 
           }
           // HM1: ItemHelper.cs GetInventoryImage -> GetItemImage(item, removeMask: true); DYE-ICON: then ChangeDye by the
           // item's dye on the swatch it names (:473-476) - the classic arm drew every metal as the base one
-          const bmp = changeDyeBitmap(changeMask(got.file.getDFBitmap(record, 0)), dye, dyeTarget);
+          const bmp = changeMask(got.file.getDFBitmap(record, 0));
+          const paint = indexedAppearancePaint(bmp, got.palette, dye, dyeTarget);
           const rgb = (i) => {
-            const c = got.palette.get(i);
+            const c = paint(i);
             return [c.r, c.g, c.b];
           };
           const canvas = bitmapCanvas(bmp, rgb, { scale });
