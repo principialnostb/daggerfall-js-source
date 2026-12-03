@@ -1,6 +1,7 @@
 import { itemAppearanceKey } from '../../systems/item/itemAppearanceKey.js';
 import { pixelatedPreviewUrl, previewPixelKey, itemPreviewImageRendering } from './previewPixelation.js';
 import { ownCloakFor } from '../../characters/ownModels/ownClothingModels.js';
+import { isBarbarianSetModel } from '../../characters/ownModels/barbarianSet.js';
 import { armorRowOf, CLOTHING_NAME } from '../../formats/morrowind/mwItemMap.js';
 import { appearanceFigure } from './appearanceFigure.js';
 import { modelDyeKey, modelDyeForLook, modelDyeRgb, setModelDye, MODEL_BLACK_DYE, MODEL_CLOTHING_DYES } from '../../systems/modelDye.js';
@@ -38,7 +39,8 @@ function dataUrl(img) {
  */
 export function modelLookRow({ item, fpArm, ownLooks = null, onChange, catalog = fpArm?.modelCatalog?.() ?? null, thumb = mwLookThumb }) {
   const records = modelLookChoices(item, catalog);
-  const own = (ownLooks ?? []).map((c) => ({ kind: 'own', key: `own:${c.value}`, value: c.value, label: c.label, picture: c.thumb, on: c.on }));
+  const own = (ownLooks ?? []).filter(c => !isBarbarianSetModel(c.value))
+    .map((c) => ({ kind: 'own', key: `own:${c.value}`, value: c.value, label: c.label, picture: c.thumb, on: c.on }));
   // beside own looks with no "classic" of their own, the Morrowind record they stand over is a choice too (it was lost)
   const ownRecord = own.length && !own.some((l) => l.value === 'classic') ? modelLookOwnChoice(item, catalog) : null;
   const looks = [

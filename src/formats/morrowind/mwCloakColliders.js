@@ -96,8 +96,9 @@ const isUnderOf = (piece) => (p) => p !== piece && !!piece.clothPhysicsUnderSlot
  * @param {any} piece the cloak, its `clothPhysics` made
  * @param {(p: any) => boolean} [isUnder] the pieces it goes over (default: its `clothPhysicsUnderSlots`)
  * @param {boolean} [gear] store the front of rigid gear using reflected depth
+ * @param {(p: any) => boolean} [isNarrow] include projected edges of thin attachments
  */
-export function cloakColliders(arm, piece, isUnder = isUnderOf(piece), gear = false) {
+export function cloakColliders(arm, piece, isUnder = isUnderOf(piece), gear = false, isNarrow = null) {
   const state = piece?.clothPhysics;
   if (!state || !arm?.mats || !arm.pose || !arm.skeleton || !arm.fns) return null;
   const rig = rigOf(arm), restChest = rig.rest.get(rig.chest), liveChest = arm.mats.get(rig.chest);
@@ -147,10 +148,25 @@ export function cloakColliders(arm, piece, isUnder = isUnderOf(piece), gear = fa
       if (!gear) put(Math.round(P[o]), Math.round(P[o + 2]), depth);
     }
     const I = p.indices;
+    const narrowHolster = isNarrow?.(p);
     for (let t = 0; t + 2 < I.length; t += 3) {
       const a = I[t] * 3, b = I[t + 1] * 3, c = I[t + 2] * 3;
       const ax = P[a], ay = P[a + 1], az = P[a + 2], bx = P[b], by = P[b + 1], bz = P[b + 2], cx = P[c], cy = P[c + 1], cz = P[c + 2];
       if (!gear && Math.min(ay, by, cy) > yTop) continue;
+      // The long sides of a tilted sheath can project to less than one grid cell.
+      // Include the cells that touch each edge between the raster sample centres.
+      if (narrowHolster) {
+        for (let edge = 0; edge < 3; edge++) {
+          const from = I[t + edge] * 3, to = I[t + (edge + 1) % 3] * 3;
+          const dx = P[to] - P[from], dy = P[to + 1] - P[from + 1], dz = P[to + 2] - P[from + 2];
+          const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dz)) * 2));
+          for (let k = 0; k <= steps; k++) {
+            const u = k / steps, i = Math.floor(P[from] + u * dx), j = Math.floor(P[from + 2] + u * dz);
+            const y = P[from + 1] + u * dy;
+            put(i, j, y); put(i + 1, j, y); put(i, j + 1, y); put(i + 1, j + 1, y);
+          }
+        }
+      }
       const i0 = Math.max(0, Math.ceil(Math.min(ax, bx, cx))), i1 = Math.min(w - 1, Math.floor(Math.max(ax, bx, cx)));
       const j0 = Math.max(0, Math.ceil(Math.min(az, bz, cz))), j1 = Math.min(h - 1, Math.floor(Math.max(az, bz, cz)));
       if (i0 > i1 || j0 > j1) continue;
@@ -225,6 +241,15 @@ export function clearCloakFaces(state, colliders, indices) {
     const amount = depth((pos[x] + pos[y]) * .5, (pos[x + 1] + pos[y + 1]) * .5, (pos[x + 2] + pos[y + 2]) * .5);
     push[a] = Math.max(push[a], amount);
     push[b] = Math.max(push[b], amount);
+    // Long edges can span a wrist or a scabbard without touching it at the midpoint.
+    if (Math.abs(pos[x] - pos[y]) + Math.abs(pos[x + 2] - pos[y + 2]) > 4) {
+      for (let t = 0.25; t < 1; t += 0.5) {
+        const s = 1 - t;
+        const contact = depth(s * pos[x] + t * pos[y], s * pos[x + 1] + t * pos[y + 1], s * pos[x + 2] + t * pos[y + 2]);
+        push[a] = Math.max(push[a], contact);
+        push[b] = Math.max(push[b], contact);
+      }
+    }
   }
   for (let i = 0; i + 2 < indices.length; i += 3) {
     const a = indices[i], b = indices[i + 1], c = indices[i + 2];

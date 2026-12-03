@@ -109,7 +109,7 @@ test('all clothing choices preserve coverage and use the requested body sheet, i
 
 test('a weapon or shield is drawn as another template of its class and hands; the hand law follows the picture', keep(() => {
   const longsword = Object.freeze({ group: 'Weapons', templateIndex: 120, material: 2, equipSlot: EQUIP_SLOTS.RightHand });
-  assert.deepEqual(ids(paperdollLookChoices(longsword)), ['t113', 't116', 't117', 't118', 't119', 't121']);
+  assert.deepEqual(ids(paperdollLookChoices(longsword)), ['t113', 't116', 't117', 't118', 't119']);
   assert.equal(setPaperdollLook(longsword, { t: 114 }), false);
   assert.deepEqual(ids(paperdollLookChoices({ group: 'Weapons', templateIndex: 122, material: 2 })), ['t123']);   // two-handed blades
   assert.deepEqual(ids(paperdollLookChoices({ group: 'Weapons', templateIndex: 129, material: 2 })), ['t130']);   // bows
@@ -122,8 +122,13 @@ test('a weapon or shield is drawn as another template of its class and hands; th
   assert.equal(longsword.templateIndex, 120);
   assert.equal(setPaperdollLook(longsword, { t: 122 }), false);   // another class
   assert.equal(setPaperdollLook(longsword, { t: 120 }), false);   // its own
-  setPaperdollLook(longsword, { t: 121 });
-  assert.equal(inventoryItemImage(longsword).record, getTemplate(121).playerTextureRecord + 1);   // the katana's list +1 rides the picture
+  for (const templateIndex of [116, 117, 118, 119, 120]) {
+    const sword = { ...longsword, templateIndex };
+    assert.ok(!paperdollLookChoices(sword).some(c => c.t === 114 || c.t === 121));
+    assert.equal(setPaperdollLook(sword, { t: 121 }), false);
+  }
+  const katana = { group: 'Weapons', templateIndex: 121, material: 2 };
+  assert.equal(inventoryItemImage(katana).record, getTemplate(121).playerTextureRecord + 1);
 }));
 
 test('artifacts and gilded pieces keep their own art; customization off draws every piece as its own and forgets on clear', keep(() => {

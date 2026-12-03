@@ -250,11 +250,8 @@ export class ResidentWalker extends MobilePerson {
    * @returns {{ record: number, frame: number, flip: boolean }}
    */
   update(dt, cameraPos, wantsToStop = false) {
-    if (this.stillLook && this._stillAnim)
-      return this._frameOut(this.stillLook.record, this._stillAnim.tick(dt), false); // LW-LOOKS: a still picture
-    if (this.armed && this.unit)
-      return this.unit.update(dt, { moving: this.moving && !wantsToStop }, this.yaw, this.pos, cameraPos);
     const st = wantsToStop ? 'idle' : this.moving ? 'move' : 'stand';
+    // The 3D body reads this state even when the sprite uses a separate animation.
     if (st !== this.state) {
       this.state = st;
       this.frame = 0;
@@ -263,6 +260,10 @@ export class ResidentWalker extends MobilePerson {
       this._stirT = 0;
       this._stirNext = 0;
     }
+    if (this.stillLook && this._stillAnim)
+      return this._frameOut(this.stillLook.record, this._stillAnim.tick(dt), false); // LW-LOOKS: a still picture
+    if (this.armed && this.unit)
+      return this.unit.update(dt, { moving: st === 'move' }, this.yaw, this.pos, cameraPos);
     if (st === 'stand') this._standLife(dt);
     const fps = st === 'idle' ? PERSON_IDLE_FPS : PERSON_MOVE_FPS * this.pace;
     this._timer += dt;

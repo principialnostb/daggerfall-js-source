@@ -732,7 +732,7 @@ function queryNeighborhood(surface, p, best, entries, vertex) {
 }
 
 export function fitGarmentToSurfaces(garment, surfaces,
-  { clearance = 0.35, maxDistance = 3.0, maxPush = 2.5, conform = false, side = null, ease = 0, maxClearance = Infinity } = {},
+  { clearance = 0.35, maxDistance = 3.0, maxPush = 2.5, conform = false, side = null, ease = 0, maxClearance = Infinity, vertexWeight = null } = {},
 ) {
   if (!surfaces.length) return garment;
   const wantedSide = side === 'left' || side === 'right' ? side : null;
@@ -757,6 +757,8 @@ export function fitGarmentToSurfaces(garment, surfaces,
     p[0] = positions[i];
     p[1] = positions[i + 1];
     p[2] = positions[i + 2];
+    const weight = vertexWeight ? vertexWeight(p) : 1;
+    if (!weight) continue;
     best.found = false;
     best.distance2 = maxDistance * maxDistance;
     for (const { surface, entries } of allowed) {
@@ -789,7 +791,7 @@ export function fitGarmentToSurfaces(garment, surfaces,
       }
       continue;
     }
-    const push = clearancePush(best, signed);
+    const push = clearancePush(best, signed) * weight;
     if (!push) continue;
     if (positions === garment.positions) positions = Float32Array.from(positions);
     positions[i] += best.normal[0] * push;

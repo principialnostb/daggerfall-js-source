@@ -183,11 +183,14 @@ export function measureBodyFrame(pieces, skeleton = null, mats = null, needsVert
   }
   // A bone-only morph still needs the original centre and the neck/pelvis distance for welded normals.
   if (!needsVertexRegions) return frame;
-  let toeY = 0, toes = 0;
+  let toeY = 0, toes = 0, measuredLegs = 0;
   for (const side of [1, -1]) {
     const s = side > 0 ? 'l' : 'r';
     const hip = bone(`bip01 ${s} thigh`), knee = bone(`bip01 ${s} calf`), ankle = bone(`bip01 ${s} foot`), toe = bone(`bip01 ${s} toe0`);
-    if (hip && knee && ankle) frame.legs[side] = { hip, knee, ankle };
+    if (hip && knee && ankle) {
+      frame.legs[side] = { hip, knee, ankle };
+      measuredLegs++;
+    }
     if (ankle && toe) { toeY += toe[1] - ankle[1]; toes++; }
     const shoulder = bone(`bip01 ${s} upperarm`), elbow = bone(`bip01 ${s} forearm`), wrist = bone(`bip01 ${s} hand`);
     if (shoulder && elbow && wrist) frame.arms[side] = { shoulder, elbow, wrist };
@@ -207,6 +210,13 @@ export function measureBodyFrame(pieces, skeleton = null, mats = null, needsVert
         toeY += p.positions[i + 1] - ankle[1]; toes++;
       }
     }
+  }
+  const leftHip = frame.legs[1].hip, rightHip = frame.legs[-1].hip;
+  const hipX = leftHip[0] - rightHip[0], hipY = leftHip[1] - rightHip[1];
+  const hipSpan = Math.hypot(hipX, hipY);
+  if (measuredLegs === 2 && hipSpan > 1e-5) {
+    frame.legDirection = [hipX / hipSpan, hipY / hipSpan];
+    frame.hipSpan = Math.hypot(hipSpan, leftHip[2] - rightHip[2]);
   }
   if (toes && Math.abs(toeY) > 1e-4) frame.front = Math.sign(toeY);
   weldRegions(pieces, skeleton, Math.max(0.02, (frame.z.neck - frame.z.pelvis) * 0.004));
@@ -311,6 +321,12 @@ export function deformPlayerBodyGeometry(piece, morph, frame, skeleton = null, s
   const { width, fullness, shoulder, ribcage, breast, breastOut, breastLift, breastSpacing, waist, waistDepth,
     belly, hip, butt, buttOut, buttLift, thigh, calf, legGap, arms } = shape;
   const { cx, cy, front, torsoHalfX: hx, torsoHalfY: hy, z: Z } = F;
+  const axisX = F.legDirection?.[0] ?? 1, axisY = F.legDirection?.[1] ?? 0;
+  const leftHip = F.legs[1].hip, rightHip = F.legs[-1].hip;
+  const hipMidX = (leftHip[0] + rightHip[0]) / 2, hipMidY = (leftHip[1] + rightHip[1]) / 2;
+  // Covered torso sections can disappear from the posed fit, especially when
+  // both shirt and trousers are cached. The wearer's hip spacing stays the same.
+  const legSpread = legGap * (F.hipSpan != null ? 0.20 * F.hipSpan : 0.40 * hx);
   const u = Math.max(1e-5, Z.neck - Z.pelvis);   // the trunk's length: every vertical width below is a share of it
   // Measured on Better Bodies in retail's own pose (base_anim_female, its trunk u = neck - pelvis): the nipples stand
   // 0.73u over the pelvis at 0.67 of the torso's half-width, 1.08 of its half-depth in front; the buttocks' peak at the
@@ -339,7 +355,8 @@ export function deformPlayerBodyGeometry(piece, morph, frame, skeleton = null, s
       armW = r.armL[v] + r.armR[v]; legW = r.legL[v] + r.legR[v];
     } else {   // no skin: the trunk is what stands within it, the legs what stands below the pelvis
       armW = oz > Z.pelvis ? smoothstep(1.1, 1.5, Math.abs(lx)) : 0;
-      legW = oz < Z.pelvis ? smoothstep(0.05, 0.3, Math.abs(lx)) * smoothstep(Z.pelvis, Z.pelvis - 0.25 * u, oz) : 0;
+      const lateral = (ox - hipMidX) * axisX + (oy - hipMidY) * axisY;
+      legW = oz < Z.pelvis ? smoothstep(0.05, 0.3, Math.abs(lateral) / hx) * smoothstep(Z.pelvis, Z.pelvis - 0.25 * u, oz) : 0;
     }
     const tailW = r.tail ? r.tail[v] : 0;
     const trunk = clamp01(1 - armW - legW - tailW);
@@ -396,7 +413,8 @@ export function deformPlayerBodyGeometry(piece, morph, frame, skeleton = null, s
 
     // legs: thickened around each leg's own axis, spread from the hip
     if ((thigh || calf || legGap) && legW > 1e-4) {
-      const legSide = r.weighted ? (r.legL[v] >= r.legR[v] ? 1 : -1) : side;
+      const legSide = r.weighted ? (r.legL[v] >= r.legR[v] ? 1 : -1)
+        : ((ox - hipMidX) * axisX + (oy - hipMidY) * axisY >= 0 ? 1 : -1);
       const L = F.legs[legSide];
       if (oz > L.knee[2] - 0.02 * u) {
         const a = along(L.hip, L.knee, oz);
@@ -407,7 +425,10 @@ export function deformPlayerBodyGeometry(piece, morph, frame, skeleton = null, s
         const mC = legW * Math.sin(Math.PI * Math.min(1, a.t * 1.15));
         x += (ox - a.x) * 0.25 * calf * mC; y += (oy - a.y) * 0.25 * calf * mC;
       }
-      x += legSide * legGap * 0.40 * (F.limbSpreadUnit || hx) * legW * clamp01((L.hip[2] - oz) / ((L.hip[2] - L.ankle[2]) || 1e-6));
+      const spread = (r.weighted ? r.legL[v] - r.legR[v] : legSide * legW) * legSpread *
+        clamp01((L.hip[2] - oz) / ((L.hip[2] - L.ankle[2]) || 1e-6));
+      x += axisX * spread;
+      y += axisY * spread;
     }
 
     // arms: thickened around the upper arm and forearm, never the hand

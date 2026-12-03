@@ -1227,6 +1227,12 @@ export function curatedAnswersFace(pools, race, female, faceIndex, faceTable = F
   return !!c && !!poolRecord(pools.heads, c.head) && !!poolRecord(pools.hairs, c.hair);
 }
 
+/** Walkers share the race's available head meshes. Aliases must not consume a turn in the crowd. */
+export function crowdHeadPool(records, has) {
+  const ids = new Set(distinctAppearanceModels(records, has).map(choice => choice.id));
+  return records.filter(record => ids.has(record.id));
+}
+
 // Match the visible features of the original walking sprites. These are BODY IDs
 // shared by the base game and Westly's replacements. The seed still picks within a group.
 const SPRITE_HEADS = [
@@ -1304,7 +1310,8 @@ export function playerBodyRows(parts, race, female, { beast = false, faceIndex =
     }[faceRace]?.[walk.face] : null;
     const numbers = profile?.heads ?? traits;
     const matching = numbers ? spriteHeadRecords(pool, numbers, 'head').filter(p => p.model && (!has || has(normalizeVfsPath('meshes/' + p.model)))) : [];
-    const sorted = matching.length ? matching : pool;
+    const sorted = slot === 'head' && Number.isSafeInteger(walk?.crowdFace)
+      ? crowdHeadPool(pool, has) : matching.length ? matching : pool;
     let chosen = null;
     let how = null;
     // MWNPC17: AN NPC'S OWN - its head and its hair walked each on its own off its seed (characters/wardrobe.js
@@ -1983,7 +1990,7 @@ export function bindPartsInto(assembly, parts) {
       for (let batch of bound.skinned) {
         const nameless = !String(batch.name || '').trim();
         if (nameless && tookNameless) continue;
-        const sideBatch = part.partName && garmentSideBatch(batch, geomFilter, bound.skinned);
+        const sideBatch = !part.pairedFootwear && part.partName && garmentSideBatch(batch, geomFilter, bound.skinned);
         if (sideBatch) batch = sideBatch;
         else if (geomFilter && !shapeMatchesBone(batch.name, geomFilter)) continue;
         let betterBodiesSection = null;

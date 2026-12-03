@@ -639,7 +639,7 @@ export function npcHintOf(look) {
 /** The key a hint adds to a body's (net/peer/peerBodies.js peerBodyKey): two people in the same garments are two bodies. */
 export const npcKeyOf = (look) => {
   const n = npcHintOf(look);
-  return n ? `|npc${n.seed}.${n.tier}.${n.lo}${n.hi}${n.role ? '|' + n.role + '.' + n.cut : ''}${n.spriteArchive ? '|flat' + n.spriteArchive : ''}${n.flatWardrobe != null ? '|wardrobe' + n.flatWardrobe : ''}${n.faceSpriteArchive ? '|portrait' + n.faceSpriteArchive : ''}${n.sailorColors != null ? '|ship' + n.sailorColors : ''}${n.enemyCut ? '|enemy' + n.enemyCut : ''}${n.spriteKit != null ? '|kit' + n.spriteKit : ''}${n.watchTown != null ? '|watch' + n.watchTown : ''}${n.sailorTemplates ? '|work' + n.sailorTemplates.join(',') : ''}${n.fabric || n.hairColor || n.face ? '|' + [n.fabric, n.hairColor, n.face].join('/') : ''}` : '';
+  return n ? `|npc${n.seed}.${n.tier}.${n.lo}${n.hi}${n.crowdFace != null ? '|crowd' + n.crowdFace : ''}${n.role ? '|' + n.role + '.' + n.cut : ''}${n.spriteArchive ? '|flat' + n.spriteArchive : ''}${n.flatWardrobe != null ? '|wardrobe' + n.flatWardrobe : ''}${n.faceSpriteArchive ? '|portrait' + n.faceSpriteArchive : ''}${n.sailorColors != null ? '|ship' + n.sailorColors : ''}${n.enemyCut ? '|enemy' + n.enemyCut : ''}${n.spriteKit != null ? '|kit' + n.spriteKit : ''}${n.watchTown != null ? '|watch' + n.watchTown : ''}${n.sailorTemplates ? '|work' + n.sailorTemplates.join(',') : ''}${n.fabric || n.hairColor || n.face ? '|' + [n.fabric, n.hairColor, n.face].join('/') : ''}` : '';
 };
 
 /**
@@ -790,10 +790,19 @@ export function withNpcPicks(worn, n, race = '') {
     return { ...piece, ...npcGarmentPick(n, piece), ...(record ? { mwRecord: 'war_' + record } : {}) };
   });
 }
+/** Multiply the race's proportions once at build time, with the same scale for skin and equipment. */
+export function npcFrameOf({ seed }) {
+  return {
+    width: 0.92 + 0.18 * wmix(seed ^ 0x72696273) / 0xffffffff,
+    height: 0.95 + 0.10 * wmix(seed ^ 0x74616c6c) / 0xffffffff,
+  };
+}
+
 /** The head and the hair a hint walks (formats/morrowind/mwFirstPerson.js playerBodyRows `walk`), each on its own. @param {any} n */
 export const npcFaceOf = (n) => ({
   head: wmix(n.seed ^ 0x4ead5eed),
   hair: wmix(n.seed ^ 0x4a12b0b5),
+  ...(Number.isSafeInteger(n.crowdFace) && n.crowdFace >= 0 ? { head: n.crowdFace, crowdFace: n.crowdFace } : {}),
   ...((n.faceSpriteArchive ?? n.spriteArchive) ? { spriteArchive: n.faceSpriteArchive ?? n.spriteArchive } : {}),
   ...(n.hairColor ? { hairColor: n.hairColor } : {}),
   ...(n.face ? { face: n.face } : {}),

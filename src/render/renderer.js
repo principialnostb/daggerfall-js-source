@@ -432,9 +432,11 @@ uniform float uSkinFlip;
 uniform float uFrontCW;
 vec3 vNormal;
 uniform float uHairLight;
+uniform float uFiberScatter;
 float charDiffuse(vec3 n, vec3 light) {
   float facing = dot(n, light);
-  return mix(max(facing, 0.0), 0.24 + 0.76 * abs(facing), uHairLight);
+  float diffuse = mix(max(facing, 0.0), 0.24 + 0.76 * abs(facing), uHairLight);
+  return mix(diffuse, 0.38 + 0.22 * facing, uFiberScatter);
 }
 vec3 charFaceNormal() {
   vec3 d = cross(dFdx(vRel), dFdy(vRel));
@@ -761,7 +763,7 @@ export function bbVertexShader(ext = null) {
 import { createClusterSpace, buildLightClusters, CLUSTER_GRID_W, CLUSTER_GRID_H, CLUSTER_LIST_W, CLUSTER_LIST_ROWS, CLUSTER_X, CLUSTER_Y, CLUSTER_NEAR, CLUSTER_Z_SCALE, CLUSTER_GRID_UNIT, CLUSTER_LIST_UNIT, CLUSTER_BANDS } from './lightClusters.js';   // LC1: the lantern loop's grid
 import { ShadowPass, SHADOW_GLSL, SHADOW_VIEW_SCALE } from './shadowPass.js';   // EL7: the receiver block, for the water surface's lane program
 import { boundsOf, spherePlanes, sphereInPlanes, townMaterialPlanes, batchVisible, batchSphere, ZERO_ORIGIN, placementGrid, quadHalfDiagonal } from './bounds.js';   // PERF-EXT1: and a batch's placement grid; the review: and the half-diagonal's one home
-import { drawCharacterTriangles, drawCharacterInstances, lastCharacterRange } from './characterTriangles.js';
+import { drawCharacterTriangles, drawCharacterInstances, fiberScatter, lastCharacterRange } from './characterTriangles.js';
 import { farTreeFrame, farTreeRanges, farTreeSpan } from './farTreeRanges.js';
 import { billboardKey, sortByKey } from './billboardKey.js';   // AUDIT 68 S16-bbkey-stale-shadow-reach: the batch's texture key - one home with the two replays; LA-COST2: and the cutout pass's sort by it
 import { cullDisabled } from './frustum.js';   // PERF-CROWD2: the billboard pass culls for every host, so no host can forget to
@@ -2649,6 +2651,7 @@ export class Renderer {
       useTex: gl.getUniformLocation(cp, 'uUseTex'),
       alphaCut: gl.getUniformLocation(cp, 'uAlphaCut'),
       hairLight: gl.getUniformLocation(cp, 'uHairLight'),
+      fiberScatter: gl.getUniformLocation(cp, 'uFiberScatter'),
       skin: gl.getUniformLocation(cp, 'uSkin'),   // MWNPC1: the GPU skin's three a draw (the palette's unit and the front face are the program's, _charSkinProgram)
       skinNrm: gl.getUniformLocation(cp, 'uSkinNrm'),
       skinFlip: gl.getUniformLocation(cp, 'uSkinFlip'),
@@ -4191,7 +4194,7 @@ export class Renderer {
     if (glow) this._drawWeaponGlows(mesh, modelMatrix, skin, false);
     if (mesh.ranges && mesh.ranges.length) {
       // Shared only inside this draw. A glow, sprite pass or another body can set its own material state.
-      let lastFlip, lastUseTex, lastAlphaCut, lastHairLight, lastTexture;
+      let lastFlip, lastUseTex, lastAlphaCut, lastHairLight, lastScatter, lastTexture;
       for (let index = 0; index < mesh.ranges.length; index++) {
         const r = mesh.ranges[index];
         // MW-D12: a HIDDEN range still owns its vertices and its texture
@@ -4206,6 +4209,8 @@ export class Renderer {
         const useTex = r.tex ? 1 : 0;
         const alphaCut = r.alphaCut || 0;
         const hairLight = r.twoSidedLight ?? (!this._studioDepth && r.slot === 'hair' ? 1 : 0);
+        const scatter = fiberScatter(r.slot, this._studioDepth);
+        if (lastScatter !== scatter) { gl.uniform1f(c.fiberScatter, scatter); lastScatter = scatter; }
         if (lastUseTex !== useTex) { gl.uniform1f(c.useTex, useTex); lastUseTex = useTex; }
         if (lastAlphaCut !== alphaCut) { gl.uniform1f(c.alphaCut, alphaCut); lastAlphaCut = alphaCut; }
         if (lastHairLight !== hairLight) { gl.uniform1f(c.hairLight, hairLight); lastHairLight = hairLight; }
@@ -4222,6 +4227,7 @@ export class Renderer {
         index = last;
         this.stats.draws++;
       }
+      if (lastScatter) gl.uniform1f(c.fiberScatter, 0);
     } else {
       gl.uniform1f(c.useTex, 0);
       gl.uniform1f(c.alphaCut, 0);

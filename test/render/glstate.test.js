@@ -210,7 +210,7 @@ test('character material changes reach every draw with one command per changed v
     { tex: a }, { tex: b },
     { tex: b, slot: 'hair', alphaCut: .5, piece: { mirrored: true } },
     { tex: a, hidden: true },
-    { tex: b, piece: { mirrored: true } }, { tex: null }, { tex: null, slot: 'hair' }, { tex: a },
+    { tex: b, piece: { mirrored: true } }, { tex: null }, { tex: null, slot: 'hair' }, { tex: a, slot: 'cloak (daggerfall_cloak)' },
   ];
   const ranges = pieces.map((piece, index) => ({ ...piece, first: index * 6, count: 3 }));
   r.beginFrame(I, I, LIGHT());
@@ -220,7 +220,7 @@ test('character material changes reach every draw with one command per changed v
     r._studioDepth = studio;
     log.length = 0;
     r.drawCharacter(mesh, I);
-    const names = ['useTex', 'alphaCut', 'hairLight'];
+    const names = ['useTex', 'alphaCut', 'hairLight', 'fiberScatter'];
     if (skin) names.push('skinFlip');
     const keys = new Map(names.map(name => [r._char[name], name]));
     const state = {}, draws = [];
@@ -241,6 +241,7 @@ test('character material changes reach every draw with one command per changed v
       first: part.first, count: part.count, texture: part.tex || r._blackTex,
       useTex: part.tex ? 1 : 0, alphaCut: part.alphaCut || 0,
       hairLight: !studio && part.slot === 'hair' ? 1 : 0,
+      fiberScatter: studio ? 0 : part.slot === 'hair' ? .7 : part.slot === 'cloak (daggerfall_cloak)' ? .55 : 0,
       ...(skin ? { skinFlip: part.piece?.mirrored ? -1 : 1 } : {}),
     }));
     assert.deepEqual(draws, expected);

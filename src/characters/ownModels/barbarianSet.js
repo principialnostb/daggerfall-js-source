@@ -6,6 +6,8 @@ import { BARBARIAN_SET, setColours } from '../../../app/lib/appearanceSets.mjs';
 
 export { BARBARIAN_SET, setColours };
 export const BARBARIAN_PELT = 'pixal_wolf_cloak.nif';
+export const isBarbarianSetModel = (value) => /(?:^|[\\/])(?:pixal[_-]barbarian|pixal[_-]wolf[_-]cloak|barbarian)(?:[_ .-]|$)/i.test(value ?? '');
+export const isBarbarianSetRecord = (record) => isBarbarianSetModel(record.id) || isBarbarianSetModel(record.model);
 const mesh = name => 'pixal_barbarian_' + name + '.nif';
 const part = (part, name, coverage = {}) => ({ part, model: mesh(name), ...coverage });
 const armor = (name, ...parts) => ({ id: 'pixal_barbarian_' + name, parts });

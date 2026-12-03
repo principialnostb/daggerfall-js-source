@@ -1,4 +1,5 @@
 import { enhancedAxeRecord } from '../characters/ownModels/enhancedBattleaxe.js';
+import { isBarbarianSetModel, isBarbarianSetRecord } from '../characters/ownModels/barbarianSet.js';
 import { modelDyeOf, noteModelDyePlayer } from './modelDye.js';
 import { itemAppearanceKey } from './item/itemAppearanceKey.js';
 // MODEL-LOOKS (BLOODBATH, 2026-11-08; bible/10-UI/Enhanced-Mod-Compatibility.md "3D looks"): THE 3D LOOK OF A PIECE ON
@@ -55,14 +56,14 @@ export function modelLookOf(item) {
   const key = keyOf(item);
   if (!key) return null;
   const id = getPref(MODEL_LOOKS_PREF)?.[key];
-  return typeof id === 'string' && id && !isReservedClothingLook(id) ? id : null;
+  return typeof id === 'string' && id && !isReservedClothingLook(id) && !isBarbarianSetModel(id) ? id : null;
 }
 
 /** Choose a record (a choice's id) or null for the resolver's own. False when nothing changed. */
 export function setModelLook(item, id) {
   if (!item) return false;
   const want = typeof id === 'string' && id ? id : null;
-  if (want && isReservedClothingLook(want)) return false;
+  if (want && (isReservedClothingLook(want) || isBarbarianSetModel(want))) return false;
   const key = keyOf(item, true);
   if ((getPref(MODEL_LOOKS_PREF)?.[key] ?? null) === want) return false;
   const looks = { ...(getPref(MODEL_LOOKS_PREF) ?? {}) };
@@ -89,6 +90,7 @@ export function modelLookChoices(item, catalog) {
   const out = [];
   const seen = new Set();
   const offer = (id, label, models, records) => {
+    if (records.some(isBarbarianSetRecord)) return;
     const print = models.slice().sort().join('|');
     // Records with the same display name can still use distinct meshes.
     if (!print || seen.has(print)) return;

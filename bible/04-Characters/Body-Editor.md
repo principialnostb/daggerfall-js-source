@@ -147,9 +147,9 @@ Recoloring retains more of the fine strand marks from the original texture
 with a bounded local luminance adjustment. Transparent atlas pixels do not
 contribute to the detail boost, and the swatch still sets the base color. The tint retains deeper strand shadows and blends highlights toward a neutral reflection. The palette includes a dark blond inspired by the reference portrait, and lighter swatches gradually reduce the reflection strength.
 
-In the world, hair ranges receive two-sided diffuse light with a small grazing
-fill. Both sides of thin locks respond to torches, sun and moon without the
-one-sided lighting cut between shells. World light colors, attenuation and
+In the world, hair ranges receive two-sided diffuse light. Scattering between
+strands softens the transition through grazing angles, with less light on the
+back of a lock than on its lit side. World light colors, attenuation and
 shadow visibility still apply. The shared character draw serves the local
 player, NPCs and peers. Studio readbacks retain their own light.
 

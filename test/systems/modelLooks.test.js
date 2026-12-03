@@ -152,8 +152,9 @@ test('3D clothing looks keep slot families and refuse saved outfit records as sh
   const skirtAndCape = { ...plain, id: 'expensive_shirt_mournhold', parts: [part('mournhold')] };
   const shirtAndPants = { ...plain, id: 'outfit_shirt', parts: [part('shirt'), part('pants', 4)] };
   const hidesKnee = { ...plain, id: 'overlapping_shirt', parts: [part('shirt'), { part: 20 }] };
+  const apron = { ...CAT.clothes[3], id: 'war_blacksmith_apron01', parts: [part('apron', 4)] };
   const robe = { ...plain, id: 'common_robe_02', type: 4, parts: [part('robe'), { part: 17 }, { part: 18 }] };
-  const clothes = [...CAT.clothes, skirtAndCape, shirtAndPants, hidesKnee, robe];
+  const clothes = [...CAT.clothes, skirtAndCape, shirtAndPants, hidesKnee, apron, robe];
   for (const [templateIndex, group] of [[165, 'MensClothing'], [202, 'WomensClothing']]) {
     const item = { templateIndex, group };
     assert.deepEqual(modelLookChoices(item, { clothes }).map(choice => choice.id), ['common_shirt_02']);
@@ -168,6 +169,8 @@ test('3D clothing looks keep slot families and refuse saved outfit records as sh
   }
   assert.equal(mwClothingRecord(clothes, 'Formal Eodoric').record, robe);
   assert.equal(mwClothingRecord(clothes, 'Khajiit Suit', { recordId: plain.id }).record, CAT.clothes[3]);
+  assert.equal(mwClothingRecord(clothes, 'Casual Pants', { recordId: apron.id }).record, CAT.clothes[3]);
+  assert.equal(mwClothingRecord(clothes, 'Casual Pants', { recordId: apron.id, authoredOutfit: true }).record, apron);
 }));
 
 test('every male and female clothing family uses its equipment slot in 3D', () => {

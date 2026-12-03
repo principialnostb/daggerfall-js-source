@@ -54,7 +54,7 @@ import {
   lightRecords, pickTorchRecord, blendMaskBones, overlayTracks, overlaySampler, weaponFlags, MW_TWO_HANDED,   // The held torch
   pickLanternRecord, hangAnchor, hookOnBone, hangAffine,   // The lantern at the waist, and the part that hangs
   tpAnimSources, TP_BASE_MODEL, playerBodyRows, werewolfHeadRows, MW_UNITS_PER_METER, resolveBodyParts, ARM_PARTS, raceRecords, armorRecords, clothingRecords,
-  appearanceHairPool, distinctAppearanceModels, facePools, femaleHairAsset, spriteHeadProfile, spriteHeadRecords, meshBounds, curatedAnswersFace,   // The match stands down where the curated table answers
+  appearanceHairPool, distinctAppearanceModels, crowdHeadPool, facePools, femaleHairAsset, spriteHeadProfile, spriteHeadRecords, meshBounds, curatedAnswersFace,   // The match stands down where the curated table answers
   movementAnimState, composeMovementGroup, MOVEMENT_FALLBACK_SPEED, MOVEMENT_SPEED_CAP, turnAnimSpeed,
   jumpAnimState,
   sourcesKeyTime, sourceVelocityOf,
@@ -557,7 +557,8 @@ async function npcHairOf(archives, parts, race, female, walk, beast) {
   if (!walk || beast || /^(argonian|khajiit)$/i.test(race)) return null;
   const profile = spriteHeadProfile(walk.spriteArchive, race, female);
   const picturedHair = profile?.hairs ?? (female && race === 'breton' && walk.hairColor === '#d7ae68' ? ['02'] : null);
-  if (picturedHair) {
+  const crowd = Number.isSafeInteger(walk.crowdFace);
+  if (picturedHair && !crowd) {
     const has = archiveHas(archives);
     const candidates = spriteHeadRecords(facePools(parts, race, female).hairs, picturedHair, 'hair')
       .filter(p => p.model && has(normalizeBsaPath('meshes/' + p.model)));
@@ -569,18 +570,26 @@ async function npcHairOf(archives, parts, race, female, walk, beast) {
   const key = String(race).toLowerCase() + (sex ? ':female' : ':male');
   if (!palettes.has(key)) {
     const has = archiveHas(archives);
-    const records = facePools(parts, race, sex).hairs.filter(record => record.model && has(normalizeBsaPath('meshes/' + record.model)));
+    const pool = facePools(parts, race, sex);
+    const records = pool.hairs.filter(record => record.model && has(normalizeBsaPath('meshes/' + record.model)));
+    const headCount = crowdHeadPool(pool.heads, has).length || 1;
     palettes.set(key, appearanceHairChoices(archives, records, sex).then(choices =>
-      choices.filter(choice => !choice.bald)).catch(() => {
+      ({ choices: choices.filter(choice => !choice.bald), headCount })).catch(() => {
       palettes.delete(key);
-      return [];
+      return { choices: [], headCount };
     }));
   }
-  const choices = await palettes.get(key);
-  const choice = choices[walk.hair % choices.length];
+  const { choices, headCount } = await palettes.get(key);
+  let hair = walk.hair;
+  if (crowd) {
+    // Enumerate head/hair pairs without replacement, even for equal-sized pools.
+    // Each new head also advances the hair so adjacent walkers vary in both.
+    hair = Math.floor(walk.crowdFace / headCount) + walk.crowdFace % headCount;
+  }
+  const choice = choices[hair % choices.length];
   if (!choice) return null;
   const colors = HAIR_SWATCHES.slice(1);
-  const color = walk.hairColor ?? colors[(Math.imul(walk.hair ^ walk.head, 0x9e3779b1) >>> 0) % colors.length][0];
+  const color = walk.hairColor ?? profile?.color ?? colors[(Math.imul(walk.hair ^ walk.head, 0x9e3779b1) >>> 0) % colors.length][0];
   return { id: choice.id, color };
 }
 
@@ -3038,8 +3047,9 @@ async function buildTpBody({
     if (!skelArc) return { ok: false, stage: 'skeleton', error: `${skeletonPath} is not in your archives` };
     const skeletonBytes = nifBytes(skelArc, skeletonPath);
 
-    const missingTrouserMeshes = new Set(worn.adds.filter((row) => row.missingMeshSkin && !exists(`meshes/${row.model}`)).map((row) => row.missingMeshSkin));
-    if (missingTrouserMeshes.size) worn = { ...worn, shadows: worn.shadows.filter((slot) => !missingTrouserMeshes.has(slot)) };
+    const missingLegMeshes = new Set(worn.adds.filter((row) => row.missingMeshSkin && !exists(`meshes/${row.model}`))
+      .flatMap(row => row.pairedFootwear ? [row.missingMeshSkin, row.pairedFootwearShadow] : [row.missingMeshSkin]));
+    if (missingLegMeshes.size) worn = { ...worn, shadows: worn.shadows.filter((slot) => !missingLegMeshes.has(slot)) };
 
     // WEREWOLF1: the wolf's head and hair, by id - every other skin slot is empty, the robe is the body
     const npcHair = werewolf ? null : await npcHairOf(archives, parts, race, female, walk, beast);
@@ -3170,6 +3180,7 @@ async function buildTpBody({
         // attachment behavior from before the later coordinate experiments.
         ...(isCloakSlot(row.slot) && isSimplyCloakModel(row.model) ? { retargetSkinToBone: 'bip01 spine2' } : {}),
         ...(row.piece ? { morphSlot: wornBodyMorphSlot(row.partName) } : {}),
+        ...(row.pairedFootwear ? { pairedFootwear: true } : {}),
         ...ownBodyPart(row, rows, find),
       });   // MW-BRIG2
     }
@@ -3355,11 +3366,11 @@ async function buildTpBody({
     // HEAD-HELD: a helm that bound nothing gives back the head and hair it hid - assembled again with them, never headless
     const bare = bareHeadRows(rows, worn, arm.pieces, werewolf);
     const boundSlots = new Set(arm.pieces.map((p) => p.slot));
-    const failedTrousers = worn.adds.filter((row) => worn.shadows.includes(row.missingMeshSkin) && !boundSlots.has(row.slot));
-    const bareLegs = new Set(failedTrousers
+    const failedLegwear = worn.adds.filter((row) => worn.shadows.includes(row.missingMeshSkin) && !boundSlots.has(row.slot));
+    const bareLegs = new Set(failedLegwear
       .filter((row) => !worn.adds.some((other) => other.partName === row.partName && boundSlots.has(other.slot)))
-      .map((row) => row.missingMeshSkin));
-    if (failedTrousers.some((row) => row.wholeTrousers)) {
+      .flatMap(row => row.pairedFootwear ? [row.missingMeshSkin, row.pairedFootwearShadow] : [row.missingMeshSkin]));
+    if (failedLegwear.some((row) => row.wholeTrousers)) {
       for (const slot of worn.shadows.filter((key) => /^(upperleg|knee):/.test(key))) {
         const [region, side] = slot.split(':');
         const part = `${side} ${region === 'upperleg' ? 'upper leg' : region}`;
@@ -3389,7 +3400,7 @@ async function buildTpBody({
           const cap = worn.adds.find(capsHead);
           missing.push(`${cap?.partName === 'outfit' ? cap.slot : 'helm'}: none of it bound - the ${bare.map((r) => r.slot).join(' and ')} drawn bare`);   // MW-FOLK1: a hood's outfit by its own name
         }
-        if (bareLegs.size) missing.push(`trousers: panels did not bind - ${[...bareLegs].join(', ')} drawn bare`);
+        if (bareLegs.size) missing.push(`legwear: panels did not bind - ${[...bareLegs].join(', ')} drawn bare`);
       }
     }
     arm.legWear = worn.adds.filter(row => row.legWear || isGreavesPanel(row));
@@ -6277,6 +6288,9 @@ export function createFpArm({ playerAppearance = false } = {}) {
     // Use its live gait weight and phase first; the clip is only a fallback.
     const cloakRun = /run/.test(cloakGroup) || cloakStride.run > 0.5;
     const clipMove = /walk|sneak/.test(cloakGroup) ? 0.65 : 0;
+    // Both walking and running reach full leg-layer weight. Only run blends
+    // the cloth drive above walking strength.
+    const clothGait = Math.max(/run/.test(cloakGroup) ? 1 : clipMove, cloakStride.move * (0.65 + 0.35 * cloakStride.run));
     const cloakMotion = cloakRun
       ? Math.max(0.9, cloakStride.move)
       : Math.max(clipMove, cloakStride.move);
@@ -6287,11 +6301,24 @@ export function createFpArm({ playerAppearance = false } = {}) {
     // Release its per-vertex pins before this frame's solve when combat
     // returns the shield to the arm, so the original cloth dynamics resume immediately.
     const shieldCombatReadyNow = weaponInHand() && !sheathed && !spellStance() && !climbHands;
+    const visibleHolster = (piece) => piece.kind === 'rigid' && HOLSTER_SLOTS.includes(piece.slot)
+      && !holsterHidden(piece.slot, weaponShown, { arrowShown, tag: piece.tag });
+    const backGear = (piece) => {
+      if (/^shield-back\b/i.test(piece.slot ?? '')) return modGroupEnabled('bodies') && !shieldCombatReadyNow;
+      if (!visibleHolster(piece)) return false;
+      const bone = t.arm.skeleton.nodes.get(piece.attachRef);
+      if (/^bip01 (shortblade|longblade|blunt)onehand$/i.test(bone?.name ?? '')) return false;
+      for (let at = bone?.parent; at != null && at >= 0; at = t.arm.skeleton.nodes.get(at)?.parent) {
+        if (/^bip01 spine1$/i.test(t.arm.skeleton.nodes.get(at)?.name ?? '')) return true;
+      }
+      return false;
+    };
+    let hasBackGear;
     for (const piece of t.arm.pieces) {
       if (shieldCombatReadyNow && piece.clothPhysics && isCloakSlot(piece.slot)) releaseCloakShieldContact(piece);
       if (!piece.clothPhysics) continue;
       const stepped = stepCloakPhysics(piece, dt, {
-        gait: cloakMotion,
+        gait: clothGait,
         // Lock the alternating cloth wave to the same phase that drives the legs.
         gaitPhase: Number.isFinite(cloakStride.phase)
           ? cloakStride.phase
@@ -6300,7 +6327,12 @@ export function createFpArm({ playerAppearance = false } = {}) {
         attack: cloakAttack,
         attackProgress: cloakAttackProgress,
         attackGroup: cloakAttackGroup,
-        colliders: cloakColliders(t.arm, piece),   // CLOAK-CONTACT
+        colliders: cloakColliders(t.arm, piece, p => p !== piece && (
+          (!p.hidden && piece.clothPhysicsUnderSlots?.has(p.slot) && p.slot !== 'tail' && !/^shield\b/.test(p.slot ?? '')) ||
+          (visibleHolster(p) && !backGear(p))
+        ), false, visibleHolster),
+        liveContact: true,
+        gear: (hasBackGear ??= t.arm.pieces.some(backGear)) ? cloakColliders(t.arm, piece, backGear, true, visibleHolster) : null,
       });
       if (stepped) {
         // Keep the first sample and then one sample every 60 successful frames. A
@@ -6335,7 +6367,7 @@ export function createFpArm({ playerAppearance = false } = {}) {
             details: {
               slot: piece.slot,
               fallbackMesh: piece.clothPhysicsFallbackMesh ?? null,
-              dt, motion: cloakMotion, gaitPhase: cloakStride.phase, runWeight: cloakStride.run,
+              dt, motion: clothGait, gaitPhase: cloakStride.phase, runWeight: cloakStride.run,
               turn: cloakStride.hipYaw, attack: cloakAttack, attackProgress: cloakAttackProgress,
               step: sampleStep, vertices: cloth.pos.length / 3,
               pinnedVertices: cloth.pinned.reduce((sum, pinned) => sum + pinned, 0),
@@ -6389,17 +6421,6 @@ export function createFpArm({ playerAppearance = false } = {}) {
       for (const piece of clothPieces) poseSolvedCloth(t.arm, piece);
     }
     if (t.arm.wolfPeltMotion) {
-      const backGear = (piece) => {
-        if (/^shield-back\b/i.test(piece.slot ?? '')) return modGroupEnabled('bodies') && !shieldCombatReadyNow;
-        if (piece.kind !== 'rigid' || !HOLSTER_SLOTS.includes(piece.slot)
-            || holsterHidden(piece.slot, weaponShown, { arrowShown, tag: piece.tag })) return false;
-        const bone = t.arm.skeleton.nodes.get(piece.attachRef);
-        if (/^bip01 (shortblade|longblade|blunt)onehand$/i.test(bone?.name ?? '')) return false;
-        for (let ref = bone?.parent; ref != null && ref >= 0; ref = t.arm.skeleton.nodes.get(ref)?.parent) {
-          if (/^bip01 spine1$/i.test(t.arm.skeleton.nodes.get(ref)?.name ?? '')) return true;
-        }
-        return false;
-      };
       stepWolfPeltMotion(t.arm.wolfPeltMotion, t.arm, dt > 0 && Number.isFinite(dt) ? dt : 1 / 60, {
         gait: cloakMotion,
         gaitPhase: Number.isFinite(cloakStride.phase) ? cloakStride.phase : movementState ? clipCompletion(movementState) % 1 : 0,

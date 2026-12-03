@@ -321,7 +321,7 @@ test('LIGHT-REACH LR8 (AUDIT LIGHT-REACH S2): A SURFACE TURNED FROM THE LIGHT TA
     const loop = fs.slice(fs.indexOf('vec3 elPointLitWetSided('), fs.indexOf('vec3 elPointLit(vec3 wp, vec3 n) {'));
     const at = (t) => loop.indexOf(t);
     assert.ok(loop.includes('float facing = dot(n, Ln);'));
-    const skip = at('if (facing <= 0.0 && twoSided == 0.0) continue;'), range = at('if (d >= uPointLights[i].w) continue;'), taps = at('int k = uCasterOf[i];');
+    const skip = at(fs === EL_CHAR_FS ? 'if (facing <= 0.0 && twoSided == 0.0 && uFiberScatter == 0.0) continue;' : 'if (facing <= 0.0 && twoSided == 0.0) continue;'), range = at('if (d >= uPointLights[i].w) continue;'), taps = at('int k = uCasterOf[i];');
     assert.ok(range > 0 && skip > range && taps > skip, 'after the range test, before the caster');
     assert.ok(at('float spec = elSpecLobe(') > skip && at('glint += att * g * wetFresnel(') > skip, 'before the glint and the wet glint');
   }

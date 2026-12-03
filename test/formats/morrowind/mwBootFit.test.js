@@ -39,6 +39,21 @@ test('whole trousers clear the skin between their cuff vertices without changing
   assert.equal(fitTrouserCalves(arm, rows), false, 'a boot does not act as a skin surface');
 });
 
+test('only closed full-length fabric hides the calf triangles it encloses', () => {
+  const rows = [{ slot: 'pants', legWear: 'trousers', wholeTrousers: true }];
+  for (const cut of ['long', 'short', 'slit']) {
+    const calf = tube('ankle', 10, 28, 4);
+    const original = calf.indices;
+    const pants = tube('pants', 4, cut === 'short' ? 18 : 30, 6);
+    if (cut === 'slit') pants.indices = pants.indices.slice(6);
+    fitTrouserCalves(rig(calf, pants), rows);
+    if (cut === 'long') {
+      assert.equal(calf.indices.length, 0);
+      assert.equal(calf.calfFitIndices, original);
+    } else assert.equal(calf.indices, original);
+  }
+});
+
 test('whole trousers reuse their fitted source across live poses and refit only when proportions change', () => {
   const calf = tube('ankle', 10, 28, 5);
   const trousers = { ...tube('pants', 6, 24, 4), morphSlot: 'groin' };

@@ -1,13 +1,87 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bodyFrameFromBounds, deformPlayerBodyGeometry } from '../../../src/characters/bodyShape.js';
+import { bodyFrameFromBounds, deformPlayerBodyGeometry, measureBodyFrame } from '../../../src/characters/bodyShape.js';
 import { garmentFitSurfaces, fitGarmentToSurfaces } from '../../../src/formats/morrowind/mwSkinTransfer.js';
 import { configureEquipmentFit, fitMorphedEquipment, poseEquipmentMorph } from '../../../src/formats/morrowind/mwEquipmentFit.js';
 import { assembleFirstPersonArm, poseAssembly } from '../../../src/formats/morrowind/mwFirstPerson.js';
 import { prepareEquipmentFit } from '../../../src/formats/morrowind/mwPreparedEquipmentFit.js';
 import { AFFINE_IDENTITY } from '../../../src/formats/morrowind/mwAffine.js';
+import { ARMO_PART, composeWornArmor } from '../../../src/formats/morrowind/mwItemMap.js';
 import { skinnedMeshesToNif } from '../../../tools/nifWrite.mjs';
 import { retailSkeleton } from '../../fixtures/mw/retailRig.mjs';
+
+test('leg gap separates both feet along the posed hip axis for skin and rigid trousers', () => {
+  for (const [dx, dy] of [[-1, 0], [0, 1]]) {
+    const mats = new Map(), byName = new Map();
+    for (const [side, sign] of [['l', 1], ['r', -1]]) {
+      for (const [name, z] of [['thigh', 60], ['calf', 32], ['foot', 5]]) {
+        const key = 'bip01 ' + side + ' ' + name;
+        byName.set(key, key);
+        mats.set(key, { t: [dx * sign * 5, dy * sign * 5, z] });
+      }
+    }
+    const frame = measureBodyFrame([{ slot: 'chest', positions: [-10,-10,0,10,10,100] }], { byName }, mats);
+    for (const [side, sign] of [['L', 1], ['R', -1]]) for (const kind of ['rigid','skinned','unweighted']) {
+      const positions = Float32Array.of(5 * dx * sign, 5 * dy * sign, 5);
+      const bone = 'Bip01 ' + side + ' Foot';
+      const piece = { slot: 'foot', kind, positions, bone,
+        ...(kind === 'skinned' ? { batch: { skin: { bones: [{ name: bone, weights: [1], indices: [0] }] } } } : {}) };
+      deformPlayerBodyGeometry(piece, { legGap: 1 }, frame);
+      assert.ok((positions[0] * dx + positions[1] * dy) * sign > 5, kind + ' ' + side);
+      if (kind === 'rigid') {
+        const covered = { ...piece, positions: Float32Array.of(5 * dx * sign, 5 * dy * sign, 5) };
+        deformPlayerBodyGeometry(covered, { legGap: 1 }, { ...frame, torsoHalfX: 40 });
+        assert.deepEqual(covered.positions, positions, 'hiding the torso cannot change the leg spread');
+      }
+    }
+  }
+});
+
+test('Expensive Pants 6 keeps the authored panel regardless of display label', () => {
+  const options = id => ({
+    pieces: [{ kind: 'clothing', name: 'Casual Pants', mwRecord: id }],
+    clothes: [{ id, name: 'Expensive Pants', type: 0, model: 'ground.nif',
+      parts: [{ part: ARMO_PART.findIndex(p => p.name === 'left knee'), male: 'knee' }] }],
+    bodyPool: [{ id: 'knee', model: 'c/c_m_pants_expensive_k.nif' }],
+  });
+  assert.equal(composeWornArmor(options('expensive_pants_02')).adds[0].fitMode, 'posedClearance');
+  assert.equal(composeWornArmor(options('expensive_pants_03')).adds[0].fitMode, 'trousers');
+});
+
+test('one Westly footwear record binds the pair and keeps skin under open straps', async () => {
+  const left = ARMO_PART.findIndex(p => p.name === 'left foot');
+  const right = ARMO_PART.findIndex(p => p.name === 'right foot');
+  const twoFeet = [{ part: left, male: 'slippers' }, { part: right }];
+  const model = 'cmsc/sh/war_misc_slp02a.nif';
+  const id = 'war_misc_slppr_02a';
+  const options = {
+    pieces: [{ kind: 'clothing', name: 'Shoes', mwRecord: id }],
+    clothes: [{ id, type: 1, model: 'ground.nif', parts: twoFeet }],
+    bodyPool: [{ id: 'slippers', model }],
+  };
+  const equipped = composeWornArmor(options);
+  assert.deepEqual(equipped.shadows, []);
+  const [shoes] = equipped.adds;
+  assert.equal(equipped.adds.length, 1);
+  assert.equal(shoes.showsSkin, true);
+  const closed = { ...options, bodyPool: [{ id: 'slippers', model: 'cmsc/sh/war_misc_sho02a.nif' }] };
+  const covered = composeWornArmor(closed);
+  assert.deepEqual(covered.shadows, ['foot:right', 'foot:left']);
+  assert.equal(covered.adds[0].pairedFootwearShadow, 'foot:right');
+  assert.deepEqual(composeWornArmor({ ...closed, hasMesh: () => false }).shadows, []);
+  assert.deepEqual(composeWornArmor({ ...options, hasMesh: () => false }).shadows, []);
+  assert.deepEqual(composeWornArmor({ ...options, beast: true, beastWear: { feet: 'shafts', helm: 'worn' } }).shadows, []);
+
+  const mesh = { positions: [-6, 0, 0, -4, 0, 0, -6, 2, 0, 4, 0, 0, 6, 0, 0, 4, 2, 0], indices: [0, 1, 2, 3, 4, 5] };
+  const feet = ['Bip01 L Foot', 'Bip01 R Foot'];
+  const bytes = skinnedMeshesToNif([{
+    mesh, name: 'Tri Left Foot', texture: 'shoe.dds', weights: mesh.indices.map(i => [[feet[i < 3 ? 0 : 1], 1]]),
+  }], { bones: feet.map(name => ({ name, bind: AFFINE_IDENTITY })) });
+  const arm = await assembleFirstPersonArm({ skeletonBytes: retailSkeleton(), parts: [{ ...shoes, bytes }] });
+  assert.ok(arm.ok, arm.error);
+  assert.equal(arm.pieces.length, 1);
+  assert.deepEqual(Array.from(arm.pieces[0].indices), mesh.indices);
+});
 
 test('a hidden Better Bodies section supplies fitting geometry without a retail BODY record', async () => {
   const bone = 'Bip01 Spine2';
@@ -36,7 +110,9 @@ test('a hidden Better Bodies section supplies fitting geometry without a retail 
     },
   };
   arm.legWear = [];
+  const original = shirt.batch.positions.slice();
   prepareEquipmentFit(arm);
+  assert.notDeepEqual(shirt.batch.positions, original, 'a shirt on a neutral NPC is fitted at bind');
   poseAssembly(arm, { bodyProportions: { bodyWidth: 0.3 } });
   assert.ok(donorPasses > 0);
   const prepared = arm.preparedEquipmentFit.sources.get(shirt).batch;
@@ -47,20 +123,32 @@ test('a hidden Better Bodies section supplies fitting geometry without a retail 
   assert.equal(donorPasses, 0);
 });
 
-test('a bound whole shirt covers arm skin and leaves the wrists and hands available', () => {
-  const sleeveBones = ['l upperarm', 'r upperarm', 'l forearm', 'r forearm']
+test('a bound whole shirt masks covered skin and keeps the collar and cuffs', () => {
+  const sleeveBones = ['l upperarm', 'r upperarm', 'l forearm', 'r forearm', 'pelvis', 'spine2']
     .map((name, ref) => ({ name: `bip01 ${name}`, ref }));
   const shirt = { slot: 'shirt', prepareClearance: 'wholeShirt', batch: { skin: { bones: sleeveBones } } };
   const bare = ['upperarm:left', 'upperarm:right', 'forearm:right', 'wrist:right', 'hand:right']
     .map(bodySection => ({ slot: 'betterBodies', bodySection }));
-  const arm = { legWear: [], pieces: [shirt, ...bare] };
+  const chestIndices = Uint16Array.of(0, 1, 2, 3, 4, 5);
+  const chest = {
+    slot: 'betterBodies', bodySection: 'chest', indices: chestIndices,
+    batch: { indices: chestIndices },
+    positions: Float32Array.of(8, 0, 101, 9, 0, 101, 9, 0, 105, -1, 0, 109, 1, 0, 109, 0, 0, 111),
+  };
+  const skeleton = { byName: new Map([['bip01 pelvis', 0], ['bip01 spine2', 1], ['bip01 neck', 2]]) };
+  const mats = new Map([[0, { t: [0, 0, 76] }], [1, { t: [0, 0, 104] }], [2, { t: [0, 0, 114] }]]);
+  const arm = { legWear: [], skeleton, mats, pieces: [shirt, ...bare, chest] };
   prepareEquipmentFit(arm);
-  assert.deepEqual(arm.pieces, [shirt, ...bare.slice(3)]);
+  assert.deepEqual(arm.pieces, [shirt, ...bare.slice(3), chest]);
+  assert.deepEqual(chest.indices, Uint16Array.of(3, 4, 5));
+  assert.deepEqual(chest.batch.indices, Uint16Array.of(0, 1, 2, 3, 4, 5), 'the fitting donor keeps the full surface');
 
   const partial = { ...shirt, batch: { skin: { bones: sleeveBones.slice(0, 3) } } };
-  const missingSleeve = { legWear: [], pieces: [partial, ...bare] };
+  const uncovered = { ...chest, indices: chestIndices };
+  const missingSleeve = { legWear: [], skeleton, mats, pieces: [partial, ...bare, uncovered] };
   prepareEquipmentFit(missingSleeve);
-  assert.deepEqual(missingSleeve.pieces, [partial, ...bare]);
+  assert.deepEqual(missingSleeve.pieces, [partial, ...bare, uncovered]);
+  assert.equal(uncovered.indices, chestIndices);
 });
 
 test('trouser clearance follows the morphed pose of a covered thigh', () => {
@@ -88,6 +176,20 @@ test('trouser clearance follows the morphed pose of a covered thigh', () => {
   fitMorphedEquipment([piece], { bodyWidth: 1 }, frame, ctx);
   assert.ok(Math.abs(piece.positions[0] - (5.5 * 1.15 + 0.24)) < 1e-5);
   assert.deepEqual(source.positions, Float32Array.of(5, -2, 3, 5, 2, 3, 5, 0, 7));
+});
+
+test('whole trousers take up excess room at the thigh and keep their knee profile', () => {
+  const frame = bodyFrameFromBounds({ minX: -5, maxX: 5, minY: -2, maxY: 2, minZ: 0, maxZ: 40 });
+  const { pelvis, knee } = frame.z;
+  const donor = {
+    fitSlot: 'upperleg',
+    positions: Float32Array.of(5, -4, knee - 1, 5, 4, knee - 1, 5, 0, pelvis + 4),
+    indices: Uint16Array.of(0, 1, 2),
+  };
+  const piece = { positions: Float32Array.of(8, 0, pelvis, 8, 0, knee), indices: Uint16Array.of(0, 1, 0) };
+  configureEquipmentFit([piece], { fitMode: 'wholeTrousers', morphSlot: 'groin' }, [donor]);
+  fitMorphedEquipment([piece], {}, frame, { skinBatch: (batch, _skeleton, _pose, _mats, out) => out.set(batch.positions) });
+  assert.deepEqual(piece.positions, Float32Array.of(7.2, 0, pelvis, 8, 0, knee));
 });
 
 test('reflected trouser panels keep outward normals after the morph and clearance passes', () => {

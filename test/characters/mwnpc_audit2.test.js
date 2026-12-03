@@ -10,11 +10,13 @@ import { createExteriorFoes } from '../../src/scenes/exteriorFoes.js';
 import { foeLook, foeSeed, foeWireLook, applyWireLook } from '../../src/characters/foeBodies.js';
 import { validFoeRecord, LOOK_GROUPS } from '../../src/net/wire.js';
 import { residentWalkerActor, residentLook } from '../../src/characters/rosterBodies.js';
+import { ResidentWalker } from '../../src/characters/residentWalker.js';
+import { classLookOf } from '../../src/world/travellerSprites.js';
 import { wornByRole } from '../../src/characters/wardrobe.js';   // PIN MOVED (MWNPC17, section 25): a look is its role's, dressed off the seed
 import { EQUIP_SLOTS } from '../../src/systems/equip.js';
 import { createMerchantYards } from '../../src/scenes/merchantYardsHost.js';
 import { PERSON_TEXTURES, GUARD_TEXTURE } from '../../src/characters/mobile/mobilePerson.js';
-import { createNpcBodies, createFrameBudget, holdNpcBodies, npcBodiesHeld, NPC_HOLD_MS, NPC_FRAME_TIERS } from '../../src/characters/npcBodies.js';
+import { createNpcBodies, createFrameBudget, holdNpcBodies, npcBodiesHeld, npcShown, NPC_HOLD_MS, NPC_FRAME_TIERS } from '../../src/characters/npcBodies.js';
 import { PeerBodies, createBuildGate, gateBuild, BODY_GATE_STALL_MS, peerBodyKey, peerBuildOpts } from '../../src/net/peer/peerBodies.js';
 import { buildFpArm, esmLoadOrder } from '../../src/combat/fpArm.js';
 import { creatureDeps, creaRec } from '../fixtures/mw/creatureRig.mjs';
@@ -152,6 +154,27 @@ test('AUDIT MW-NPC II K3/K4: a seed is minted ONCE and rides the wire - two owne
   assert.match(d, /if \(seeded && \(full \|\| f\._lsSent === undefined\)\) \{ r\.ls = foeSeed\(f\); f\._lsSent = r\.ls; \}/, 'the owner says it on its first record and every full frame');
   assert.equal((d.match(/f\._maxSent = undefined; f\._lsSent = undefined; \}/g) ?? []).length, 2, 'a record the frame\'s cap cut owes its seed again (both lanes)');
   assert.equal((d.match(/\{ \.\.\.r, ls: r\.ls \?\? was\.ls \}/g) ?? []).length, 2, 'a newer word while a puppet builds keeps the seed the first carried (both lanes)');
+});
+
+test('a resident conveys walk and stop to its 3D body in either outfit', () => {
+  const archive = PERSON_TEXTURES.Breton.male[0];
+  const walker = new ResidentWalker({}, { archive, frameCount: () => 4, groundY: () => 0 });
+  walker.living = { res: { id: 'walk-test', archive, race: 'Breton', sex: 'male' } };
+  const camera = [5, 0, 5];
+  for (const armed of [false, true]) {
+    if (armed) walker.arm({ ...classLookOf({ cls: M.Battlemage, sex: 'male' }), frameCount: () => 4 });
+    walker.moving = true;
+    walker.pos[0] += 0.1;
+    walker.update(1 / 60, camera);
+    const walking = npcShown(residentWalkerActor(walker, walker.pos));
+    assert.equal(walking.mv, 1, `walking, armed=${armed}`);
+    assert.equal(walking.wd, Number(armed));
+    walker.update(1 / 60, camera, true);
+    assert.equal(npcShown(residentWalkerActor(walker, walker.pos)).mv, 0, 'stops when approached');
+    walker.moving = false;
+    walker.update(1 / 60, camera);
+    assert.equal(npcShown(residentWalkerActor(walker, walker.pos)).mv, 0, 'stands at its destination');
+  }
 });
 
 test('AUDIT MW-NPC II K1: a living resident walking the street stands in what the row WEARS NOW - the watch\'s uniform on duty and his own clothes off it, a guild member\'s or a priest\'s class gear, a still picture\'s kind\'s garments - read again when the dress changes; a beggar\'s picture keeps the street', () => {

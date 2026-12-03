@@ -240,22 +240,55 @@ export function fitTrouserCalves(arm, wornAdds, { poseOnly = false } = {}) {
     const height = local(foot.t)[0];
     if (height < 12) return [];
     const count = Math.ceil(height + 1);
-    const rings = legRings(skin, local, count, 11);
+    const rings = legRings(skin.map(piece => piece.calfFitIndices ? { ...piece, indices: piece.calfFitIndices } : piece), local, count, 11);
     const cloth = legRings(trousers, local, count, 11);
+    const enclosed = [];
     // Sample the triangle interiors too. Checking only the trouser vertices
     // misses the strip of calf that can cross a long triangle between them.
     const profile = rings.map((section, x) => {
-      if (x < 4 || !cloth[x].length) return 0;
+      if (!cloth[x].length) return 0;
       let push = 0;
+      let directions = 0;
       for (const [y, z] of LEG_DIRECTIONS) {
         const outer = legSurfaceRadius(cloth[x], x, y, z);
+        if (outer > 0.8) directions++;
         const inner = legSurfaceRadius(section, x, y, z);
         if (outer > 0.8 && inner > outer - 0.65) push = Math.max(push, inner + 0.65 - outer);
       }
+      enclosed[x] = directions === LEG_DIRECTIONS.length;
       return push;
     });
-    return [{ calf, local, rings, profile }];
+    return [{ calf, local, rings, profile, enclosed }];
   });
+  if (!poseOnly) for (const piece of skin) {
+    // Skin and fabric bend with different weights. Omit only triangles wholly
+    // inside a closed trouser leg, retaining the original surface for morph fitting.
+    const indices = piece.calfFitIndices ?? piece.indices;
+    const keep = [];
+    const heights = calves.map(({ local, enclosed }) => {
+      const vertices = Array.from({ length: piece.positions.length / 3 }, (_, v) => {
+        const [x, y, z] = local(piece.positions.subarray(v * 3, v * 3 + 3));
+        return Math.hypot(y, z) <= 11 ? x : NaN;
+      });
+      return { vertices, enclosed };
+    });
+    for (let i = 0; i < indices.length; i += 3) {
+      const a = indices[i], b = indices[i + 1], c = indices[i + 2];
+      const covered = heights.some(({ vertices, enclosed }) => {
+        const lo = Math.floor(Math.min(vertices[a], vertices[b], vertices[c]));
+        const hi = Math.ceil(Math.max(vertices[a], vertices[b], vertices[c]));
+        if (!enclosed[lo] || !enclosed[hi]) return false;
+        for (let h = lo + 1; h < hi; h++) if (!enclosed[h]) return false;
+        return true;
+      });
+      if (!covered) keep.push(a, b, c);
+    }
+    if (keep.length < indices.length) {
+      piece.calfFitIndices = indices;
+      piece.indices = indices.slice(0, keep.length);
+      piece.indices.set(keep);
+    }
+  }
   let fitted = false;
   for (const piece of trousers) {
     fitted = moveVertices(arm, piece, point => {

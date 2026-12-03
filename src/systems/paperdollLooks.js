@@ -38,7 +38,7 @@ const CLOTHING_GROUPS = new Set(['MensClothing', 'WomensClothing']);
 /** A weapon's or shield's 2D class. The hands are read live (equip.js getItemHands) and join the class in the key. */
 export const PAPERDOLL_CLASSES = Object.freeze({
   109: 'shield', 110: 'shield', 111: 'shield', 112: 'shield',
-  113: 'blade', 114: 'blade', 116: 'blade', 117: 'blade', 118: 'blade', 119: 'blade', 120: 'blade', 121: 'blade',
+  113: 'blade', 116: 'blade', 117: 'blade', 118: 'blade', 119: 'blade', 120: 'blade',
   122: 'blade', 123: 'blade',
   115: 'hafted', 124: 'hafted', 125: 'hafted', 126: 'hafted', 127: 'axe-one-hand', 128: 'axe-two-hand',
   129: 'bow', 130: 'bow',
@@ -135,8 +135,6 @@ export function paperdollLookChoices(item, identity = undefined) {
         .filter((l) => hoodUp({ ...piece, templateIndex: l.t ?? piece.templateIndex, variant: l.v }) === hooded)
       : Object.keys(PAPERDOLL_CLASSES).map(Number).filter((x) => classKey(x) === classKey(piece.templateIndex)).map((x) => ({ t: x }));
   for (const look of candidates) {
-    // The Tanto image is excluded from the Longsword's 2D card.
-    if (piece.templateIndex === 120 && look.t === 114) continue;
     const id = drawnIdentity(piece, look);
     if (seen.has(id)) continue;
     seen.add(id);

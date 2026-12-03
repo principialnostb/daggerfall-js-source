@@ -69,7 +69,7 @@ import { playerBuilding, PLAYER_HOLD_RETRY_MS } from '../../characters/playerBui
 import { fistWrapsOf } from '../../characters/handWrapsIds.js'; // HAND-WRAPS: a peer's fists glow with their wraps
 import { dfWornEquipment } from '../../formats/morrowind/mwItemMap.js';
 import { werewolfSkinOf } from '../../characters/werewolfSkin.js'; // SHADOW-FANG: a peer's wolf in the skin their signed glyphs name
-import { npcHintOf, npcKeyOf, withNpcPicks, npcFaceOf, WARDROBE_BEAST_RACES } from '../../characters/wardrobe.js'; // MWNPC17: an NPC's own garments, head and hair
+import { npcHintOf, npcKeyOf, withNpcPicks, npcFaceOf, npcFrameOf, WARDROBE_BEAST_RACES } from '../../characters/wardrobe.js'; // MWNPC17: an NPC's own garments, head and hair
 import { ownOutfitFor } from '../../characters/ownModels/ownClothingModels.js'; // MW-FOLK1: a townsperson's whole outfit
 import { ARMOR_ENUM, WEAPONS_ENUM } from '../../combat/enemyEquipment.js';
 import { EQUIP_SLOTS } from '../../systems/equip.js';
@@ -450,7 +450,8 @@ export function peerBuildOpts(look, shown = null, glyphs = null) {
     reachSweep: false, // MWNPC3: a peer is never looked out of - no first-person reach sweep in its build
     ...(wolf ? { werewolf: true, ...(skin ? { skin } : {}) } : {}), // WEREWOLF1: Bloodmoon's wolf - its skeleton, head, hair and robe; SHADOW-FANG: its skin
     ...(look?.vampire && !wolf ? { vampire: true } : {}), // MWNPC14: a vampire foe's face (an NPC's look - the wire's never carries it)
-    ...(npc ? { npcFace: flatIdentity ? null : npcFaceOf(npc), npcHint: npc, ...(look.npcFrame ? { npcFrame: look.npcFrame } : {}) } : {}), // MWNPC17: its head, hair and deterministic animation seed
+    ...(npc ? { npcFace: flatIdentity ? null : npcFaceOf(npc), npcHint: npc,
+      npcFrame: look.npcFrame ?? npcFrameOf(npc) } : {}),
     ...(flatIdentity ? {
       appearanceHeadId: flatIdentity.appearanceHeadId,
       appearanceHairId: flatIdentity.appearanceHairId, hairColor: flatIdentity.hairColor,

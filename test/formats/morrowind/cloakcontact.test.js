@@ -5,8 +5,8 @@ import { readFileSync } from 'node:fs';
 import { ARMOR_MATERIAL } from '../../../src/systems/armorMaterials.js';
 import { assembleFirstPersonArm, poseAssembly } from '../../../src/formats/morrowind/mwFirstPerson.js';
 import { composeWornArmor } from '../../../src/formats/morrowind/mwItemMap.js';
-import { fitCloakOver, fitStowedGear, cloakSheet, posePiecePositions, CLOAK_FIT_POSES, CLOAK_STILL_POSES, SHIELD_PRESS, SHIELD_BODY_GAP } from '../../../src/formats/morrowind/mwCloakFit.js';
-import { createCloakPhysics, stepCloakPhysics, resolveCloakShieldContact } from '../../../src/formats/morrowind/mwCloakPhysics.js';
+import { fitCloakOver, fitStowedGear, cloakSheet, posePiecePositions, CLOAK_FIT_POSES, CLOAK_STILL_POSES, CLOAK_ANIMATED_FIT_POSES, SHIELD_PRESS, SHIELD_BODY_GAP } from '../../../src/formats/morrowind/mwCloakFit.js';
+import { createCloakPhysics, stepCloakPhysics, poseSolvedCloth, resolveCloakShieldContact } from '../../../src/formats/morrowind/mwCloakPhysics.js';
 import { clearCloakFaces, cloakColliders, meetCloakBody, bodyBackAt, cloakGearDue, CLOAK_CONTACT } from '../../../src/formats/morrowind/mwCloakColliders.js';
 import { retailSkeleton } from '../../fixtures/mw/retailRig.mjs';
 import { body, set, CLOAK, isCloak, isUnder, SWEEP, turned, crossings } from '../../fixtures/mw/cloakRig.mjs';
@@ -16,7 +16,7 @@ import { skinPost } from '../../../src/formats/morrowind/mwSkin.js';
 
 const fitted = async () => {
   const a = await body(ARMOR_MATERIAL.Steel);
-  fitCloakOver(a, { isCloak, isUnder, poses: CLOAK_STILL_POSES });
+  fitCloakOver(a, { isCloak, isUnder, poses: CLOAK_STILL_POSES, CLOAK_ANIMATED_FIT_POSES });
   const piece = a.pieces.find(isCloak);
   piece.clothPhysics = createCloakPhysics(piece); piece.clothPhysicsFallbackMesh = true;
   poseAssembly(a);
@@ -32,6 +32,34 @@ test('an armour ridge between cloth vertices clears the whole face', () => {
   clearCloakFaces(state, { field }, [0, 1, 2]);
   assert.deepEqual(state.pos, expected);
   assert.deepEqual(state.prev, expected);
+});
+
+test('a narrow contact near the end of a long cloth edge clears both endpoints', () => {
+  const field = { ox: 0, oz: 0, w: 12, h: 12, back: new Float32Array(144).fill(4) };
+  field.back[2] = -1;
+  const pos = Float32Array.from([0, 0, 0, 8, 0, 0, 0, 0, 8]);
+  const state = { pos, prev: pos.slice(), edges: [{ a: 0, b: 1 }] };
+  clearCloakFaces(state, { field }, [0, 1, 2]);
+  assert.deepEqual(Array.from(pos), [0, -2, 0, 8, -2, 0, 0, 0, 8]);
+  assert.deepEqual(state.prev, pos);
+});
+
+test('a hip scabbard clears the moving hem as the chest leans over its mount', async () => {
+  const hip = p => p.slot === 'sheath';
+  const a = await body(ARMOR_MATERIAL.Steel, [['w_iron_longsword_sh.nif', 'Bip01 LongBladeOneHand']]);
+  fitCloakOver(a, { isCloak, isUnder, poses: CLOAK_ANIMATED_FIT_POSES });
+  fitStowedGear(a, { isCloak, isGear: hip, isUnder, pressed: true, seatToBody: true });
+  const piece = a.pieces.find(isCloak);
+  piece.clothPhysics = createCloakPhysics(piece);
+  piece.clothPhysicsFallbackMesh = true;
+  for (let frame = 0; frame <= 15; frame++) {
+    const swing = 30 * Math.sin(frame / 7);
+    poseAssembly(a, turned(a, { 'bip01 spine2': -10 * Math.sin(frame / 9), 'bip01 l upperarm': swing, 'bip01 r upperarm': -swing }));
+    const colliders = cloakColliders(a, piece, p => isUnder(p) || hip(p), false, hip);
+    stepCloakPhysics(piece, 1 / 60, { gait: 1, gaitPhase: frame / 30, liveContact: true, colliders });
+    poseSolvedCloth(a, piece);
+    assert.equal(crossings(a, hip), 0);
+  }
 });
 
 test('a posed plate enters the contact grid in the rendered cloak mesh frame', async () => {
@@ -139,7 +167,7 @@ test('SHIELD-SEAT: a stowed steel shield over the animated cloak is drawn in, st
     assert.ok(a.ok, a.error);
     const isShieldBack = (p) => /^shield-back\b/.test(p.slot);
     const under = (p) => !isCloak(p) && !/^shield/.test(p.slot);
-    fitCloakOver(a, { isCloak, isUnder: under, poses: CLOAK_STILL_POSES });
+    fitCloakOver(a, { isCloak, isUnder: under, poses: CLOAK_STILL_POSES, CLOAK_ANIMATED_FIT_POSES });
     const [row] = fitStowedGear(a, { isCloak, isGear: isShieldBack, shieldClearance: 1.5, pressed, isUnder: under });
     poseAssembly(a);
     return { a, row, shield: a.pieces.find(isShieldBack), cloak: a.pieces.find(isCloak), under, isShieldBack };

@@ -684,8 +684,9 @@ function fitNordGreenOutfit(mesh, paint) {
       const shoulder = ramp(Math.abs(x), 6, 4) * ramp(z, 102, 10);
       positions[i] += Math.sign(x) * (-1.6 + 2.5 * ramp(Math.abs(x), 8, 14)) * shoulder;
       const backEase = y < 0 ? (0.24 + 0.16 * (1 - ramp(Math.abs(x), 3, 5))) * ramp(z, 99, 10) : 0;
-      positions[i + 1] = y * (1 + 0.31 * shoulder + backEase * (1 - shoulder));
-      positions[i + 2] += 1.1 * shoulder;
+      const shoulderCap = shoulder * (1 - ramp(Math.abs(x), 17, 7));
+      positions[i + 1] = y * (1 + 0.31 * shoulder + 0.22 * shoulderCap + backEase * (1 - shoulder));
+      positions[i + 2] += 1.1 * shoulder + 2.4 * shoulderCap;
     } else if (paint === 'skirt_redguard2' && z < 30) {
       positions[i + 2] += 4 * ramp(z, 18, 11);
     } else if (paint === 'skirt_redguard2' && z > 50 && z < 78) {
@@ -721,11 +722,15 @@ export function fitTownsfolkOutfit(mesh, archive, paint) {
         const lower = 1 - ramp(z, 5.4, 4.8);
         positions[at] = Math.sign(x) * (6 + Math.cos(angle) * (3.15 + 0.28 * lower));
         positions[at + 1] = 1.05 + 0.8 * lower + Math.sin(angle) * (3.55 + 0.45 * lower);
-      } else if ((archive === 381 || archive === 383) && (cls === 'skirt' || cls.startsWith('arm:'))) {
+      } else if ((archive === 381 || archive === 383) && (cls === 'skirt' || cls === 'torso' || cls.startsWith('arm:'))) {
         const ribs = ramp(z, 94, 12) * ramp(ax, 4, 8);
         positions[at] = x * (1 + 0.07 * ribs);
         positions[at + 1] = y * (1 + 0.23 * ramp(z, 96, 14) + 0.12 * ribs);
-        positions[at + 2] += 1.1 * ramp(ax, 7, 7) * ramp(z, 108, 7);
+        // Bring the shoulder cap forward and up with the adjoining sleeve;
+        // the centre of the V stays at its painted neckline.
+        const shoulder = ramp(ax, 5, 5) * ramp(z, 99, 9) * (1 - ramp(ax, 17, 7));
+        positions[at + 1] += 0.25 * y * shoulder;
+        positions[at + 2] += 1.1 * ramp(ax, 7, 7) * ramp(z, 108, 7) + 1.1 * shoulder;
       } else if (cls === 'hood' && (archive === 388 || archive === 389 || archive === 398)) {
         // Leave the front opening intact. The back and sides need room for different heads.
         const back = ramp(-y, 0, 7);

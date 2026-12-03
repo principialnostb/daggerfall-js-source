@@ -16,6 +16,8 @@ export function configureEquipmentFit(pieces, part, sources) {
         return !side || !donorSide || side === donorSide;
       });
       if (donors.length) piece.rigidBodySources = donors;
+    } else if (part.fitMode === 'wholeTrousers') {
+      piece.bodyClearance = { sources, clearance: 0.35, maxClearance: 2.2, maxDistance: 6, maxPush: 1.6, trouserTop: true };
     } else {
       piece.bodyClearance = {
         sources, side, clearance: 0.24,
@@ -26,6 +28,7 @@ export function configureEquipmentFit(pieces, part, sources) {
       if (part.fitMode === 'shirt' && (part.fitBothSides || part.partName === 'cuirass')) {
         piece.prepareClearance = part.fitBothSides ? 'wholeShirt' : 'shirtPanel';
       }
+      if (part.partName === 'outfit') piece.bodyClearance.outfitChest = true;
     }
   }
 }
@@ -86,11 +89,20 @@ export function fitMorphedEquipment(pieces, morph, frame, ctx, donors = new Map(
       }
       return surfacesByBatch.get(batch);
     });
-    const fitted = fitGarmentToSurfaces(piece, surfaces, fit);
+    const fitted = fitGarmentToSurfaces(piece, surfaces, fit.trouserTop ? {
+      ...fit, vertexWeight: trouserTopWeight(frame),
+    } : fit);
     if (fitted === piece) continue;
     piece.positions.set(fitted.positions);
     if (piece.normals) rebuildNormals(piece.positions, piece.indices, piece.normals, piece.normals.slice(), piece.mirrored ? -1 : 1);
   }
+}
+
+function trouserTopWeight(frame) {
+  const knee = Math.max(frame.legs[1].knee[2], frame.legs[-1].knee[2]);
+  const thigh = Math.max(1, frame.z.pelvis - knee);
+  // Fade above the knee seam so greaves and boots keep their own clearance.
+  return ([, , z]) => Math.max(0, Math.min(1, ((z - knee) / thigh - 0.25) / 0.35));
 }
 
 function fitRigidPiece(piece, donors, getDonor, paletteFit) {

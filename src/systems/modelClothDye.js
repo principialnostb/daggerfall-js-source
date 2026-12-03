@@ -12,7 +12,7 @@ function hueBin(r, g, b, max, chroma) {
   return (((max === r ? 0 : max === g ? 12 : 24) + Math.round(sector * 6)) + HUES) % HUES;
 }
 
-function clothMask({ rgba, width, height }, plainCloth, blacksmithCloth) {
+function clothMask({ rgba, width, height }, plainCloth, deepClothShadows) {
   const size = width * height;
   const hues = new Uint8Array(size);
   const chroma = new Uint8Array(size);
@@ -44,9 +44,9 @@ function clothMask({ rgba, width, height }, plainCloth, blacksmithCloth) {
     const hueMatch = 1 - spread(Math.min(distance, HUES - distance), 2, 5);
     const amount = plainCloth ? 1 : solid ? 1 - spread(chroma[p], 10, 25) :
       hueMatch * spread(chroma[p], 6, 18);
-    // The blacksmith shirt atlases paint opaque, nearly black folds into the
+    // Some clothing atlases paint opaque, nearly black folds into the
     // main fabric. Include those folds without taking the brown trim with them.
-    const fold = blacksmithCloth ? (1 - spread(shades[p], 16, 44)) * (1 - spread(chroma[p], 9, 20)) : 0;
+    const fold = deepClothShadows ? (1 - spread(shades[p], 16, 44)) * (1 - spread(chroma[p], 9, 20)) : 0;
     mask[p] = Math.round(Math.max(amount, fold) * 255);
   }
   if (plainCloth && visible < size) {
@@ -86,12 +86,12 @@ function clothMask({ rgba, width, height }, plainCloth, blacksmithCloth) {
 
 const profiles = new WeakMap();
 
-function clothProfile(mip, plainCloth, blacksmithCloth) {
-  const mode = blacksmithCloth ? 2 : Number(plainCloth);
+function clothProfile(mip, plainCloth, deepClothShadows) {
+  const mode = deepClothShadows ? 2 : Number(plainCloth);
   const cached = profiles.get(mip)?.[mode];
   if (cached) return cached;
   const { rgba } = mip;
-  const { mask, shades } = clothMask(mip, plainCloth, blacksmithCloth);
+  const { mask, shades } = clothMask(mip, plainCloth, deepClothShadows);
   const tones = new Uint32Array(256);
   let weight = 0;
   for (let p = 0; p < mask.length; p++) if (rgba[p * 4 + 3] >= 128) {
@@ -107,12 +107,12 @@ function clothProfile(mip, plainCloth, blacksmithCloth) {
   return profile;
 }
 
-function dyeBase(mip, ink, black, plainCloth, blacksmithCloth) {
+function dyeBase(mip, ink, black, plainCloth, deepClothShadows) {
   const { rgba } = mip;
-  const { mask, shades, mid, weight } = clothProfile(mip, plainCloth, blacksmithCloth);
+  const { mask, shades, mid, weight } = clothProfile(mip, plainCloth, deepClothShadows);
   if (!weight) return mip;
   const out = rgba.slice();
-  const shadowSlope = ink.map(channel => Math.min(1.7, channel * (blacksmithCloth && !black ? 0.55 : 1) / mid));
+  const shadowSlope = ink.map(channel => Math.min(1.7, channel * (deepClothShadows && !black ? 0.55 : 1) / mid));
   const highlightRange = ink.map(channel => black ? 66 - channel : 0.72 * (250 - channel));
   for (let p = 0, i = 0; p < mask.length; p++, i += 4) {
     if (!mask[p]) continue;
@@ -152,9 +152,9 @@ function dyeMip(mip, previous, dyed) {
 
 // Keep the authored mip detail and alpha. Sharing the base level's color change
 // prevents a distant mip from choosing a different fabric or revealing bright specks.
-export function dyeModelClothMips(mips, ink, { black, plainCloth, blacksmithCloth = false }) {
+export function dyeModelClothMips(mips, ink, { black, plainCloth, deepClothShadows = false }) {
   if (!mips[0]?.rgba) return mips;
-  const base = dyeBase(mips[0], ink, black, plainCloth, blacksmithCloth);
+  const base = dyeBase(mips[0], ink, black, plainCloth, deepClothShadows);
   if (base === mips[0]) return mips;
   const out = [base];
   for (let i = 1; i < mips.length; i++) out.push(dyeMip(mips[i], mips[i - 1], out[i - 1]));

@@ -1,8 +1,8 @@
-import { bodyVertexMorph, isMorphedBodySlot } from '../../characters/bodyShape.js';
+import { bodyVertexMorph, isMorphedBodySlot, measureBodyFrame } from '../../characters/bodyShape.js';
 import { resetClip, sampleTrack } from './mwAnim.js';
 import { placeAtBone } from './mwBonePlacement.js';
 import { bakeSourceDisplacement, fitTrouserCalves, fitTrousersUnderGreaves, tuckTrouserCuffs } from './mwBootFit.js';
-import { poseEquipmentMorph } from './mwEquipmentFit.js';
+import { fitMorphedEquipment, poseEquipmentMorph } from './mwEquipmentFit.js';
 import { GRAPH_ROOT } from './mwSkin.js';
 
 function maskWholeShirtChest(arm, piece) {
@@ -32,8 +32,9 @@ function maskWholeShirtChest(arm, piece) {
 }
 
 export function prepareEquipmentFit(arm) {
-  const slots = new Set(arm.legWear.filter(row => row.wholeTrousers).map(row => row.slot));
+  const slots = new Set(arm.legWear.filter(row => row.legWear === 'trousers').map(row => row.slot));
   const targets = arm.pieces.filter(piece => slots.has(piece.slot) || piece.prepareClearance);
+  fitBaseGarments(arm);
   if (!targets.length) return;
   const shirtBones = new Set(targets.filter(piece => piece.prepareClearance === 'wholeShirt')
     .flatMap(piece => (piece.batch?.skin?.bones ?? []).filter(bone => bone.ref != null).map(bone => bone.name.toLowerCase())));
@@ -48,9 +49,41 @@ export function prepareEquipmentFit(arm) {
     }
   }
   arm.preparedEquipmentFit = {
-    pose: arm.pose, mats: arm.mats, targets, trouserSlots: slots,
+    pose: arm.pose, mats: arm.mats, targets,
+    wholeTrouserSlots: new Set(arm.legWear.filter(row => row.wholeTrousers).map(row => row.slot)),
     otherLegWear: arm.legWear.filter(row => !row.wholeTrousers),
   };
+}
+
+function fitBaseGarments(arm) {
+  // Cuirass-slot shirts can be rigid panels. Their neutral fit must be baked
+  // before the NPC mesh is uploaded, even when no editor morph is active.
+  const garments = arm.pieces.filter(piece => piece.bodyClearance?.trouserTop || piece.bodyClearance?.outfitChest ||
+    piece.prepareClearance === 'shirtPanel');
+  if (!garments.length) return;
+  const { skeleton, fns, pose, mats } = arm;
+  const bare = arm.pieces.filter(piece => isMorphedBodySlot(piece.slot));
+  const frame = measureBodyFrame(bare.length ? bare : garments, skeleton, mats, garments.some(piece => piece.bodyClearance.trouserTop));
+  if (!frame) return;
+  const reference = garments.map(piece => {
+    let fit = piece.bodyClearance;
+    if (fit.outfitChest) {
+      // Only the torso and upper arms support the collar. Using all the body's
+      // sections would also expand boots, hems and the far side of the neckline.
+      const sources = fit.sources.filter(batch => ['chest', 'upperarm', 'clavicle'].includes(batch.fitSlot));
+      // Leave room between the collar vertices: the rounded shoulder can
+      // cross the middle of a flat panel as the upper arm swings forward.
+      fit = { ...fit, sources, clearance: 1.65, maxDistance: 5, maxPush: 4 };
+    }
+    return { ...piece, bodyClearance: fit, positions: piece.positions.slice(), normals: null };
+  });
+  fitMorphedEquipment(reference, false, frame, { skeleton, pose, mats, skinBatch: fns.skinBatch });
+  for (const [i, piece] of garments.entries()) {
+    const fitted = reference[i];
+    if (!fitted.positions.some((value, j) => value !== piece.positions[j])) continue;
+    Object.assign(piece, bakeSourceDisplacement(arm, fitted, piece.positions));
+    piece.positions.set(fitted.positions);
+  }
 }
 
 export function prepareShirtFitPoses(arm, sources, accumRoot) {
@@ -128,7 +161,7 @@ export function preparedEquipmentSources(arm, morph) {
   const before = targets.map(piece => piece.positions.slice());
   poseEquipmentMorph(reference, morph, { skeleton, pose, mats, skinBatch: fns.skinBatch });
   for (const piece of targets) if (piece.prepareClearance === 'wholeShirt') easeShirtBack(rig, piece);
-  if (fit.trouserSlots.size) {
+  if (fit.wholeTrouserSlots.size) {
     const options = { poseOnly: true };
     fitTrousersUnderGreaves(rig, arm.legWear, options);
     fitTrouserCalves(rig, arm.legWear, options);

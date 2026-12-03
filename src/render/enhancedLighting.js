@@ -439,7 +439,7 @@ int elClusterLight(highp uvec2 cell, int j) {
 // lights where it walked forty-eight - and every light with the grid off.
 // WL1: `wlShadow` is windowLightGlsl's - a surface's programs read the sun map per fragment, the flat's takes its quad's
 // one read (TREES1, LA-COST3: a flat's fragment reads no sun map).
-const elPointLitGlsl = (wlShadow, wetGlint = false) => `
+const elPointLitGlsl = (wlShadow, wetGlint = false, character = false) => `
 ${EL_CLUSTER_GLSL}
 ${windowLightGlsl({ atten: 'elAttenuation(rl, r)', shadow: wlShadow, wetGlint })}
 // BLOOD2f / BLOOD AUDIT 5: the lantern loop with a WET surface's glint
@@ -481,8 +481,9 @@ vec3 elPointLitWetSided(vec3 wp, vec3 n, float wet, out vec3 glint, float twoSid
     // its diffuse was zero, but its glint and wet glint were not - an eye grazing it from the far side of the lamp has
     // N.H near 1 - so a lamp behind a wall glinted on its face. The skip closes that leak; it is not free of pixels.
     float facing = dot(n, Ln);
-    if (facing <= 0.0 && twoSided == 0.0) continue;
+    if (facing <= 0.0 && twoSided == 0.0${character ? ' && uFiberScatter == 0.0' : ''}) continue;
     vec3 biasNormal = twoSided > 0.0 && facing < 0.0 ? -n : n;
+    ${character ? 'if (uFiberScatter > 0.0) biasNormal = Ln;' : ''}
     int k = uCasterOf[i];   // EL8: the light's caster slot in one lookup
     // EL2: the lantern's map; EL8: every other lantern a contact shadow off the previous frame's depth;
     // F3/MAC-T1: never for the light in the hand - by name, -2 in the caster table (LIGHT-NEAR1: and no longer by its distance to the camera, which dropped the lamp overhead too);
@@ -497,7 +498,7 @@ vec3 elPointLitWetSided(vec3 wp, vec3 n, float wet, out vec3 glint, float twoSid
     float spec = elSpecLobe(max(dot(n, H), 0.0)) * ${EL_SPEC_STRENGTH};
     spec *= elSpecK;   // 1 everywhere but wet ground
     float att = sh * elAttenuation(d, uPointLights[i].w);
-    acc += att * (mix(max(facing, 0.0), 0.24 + 0.76 * abs(facing), twoSided) + spec * (1.0 - twoSided)) * uPointColors[i];
+    acc += att * (${character ? 'charDiffuse(n, Ln)' : 'mix(max(facing, 0.0), 0.24 + 0.76 * abs(facing), twoSided)'} + spec * (1.0 - twoSided)${character ? ' * (1.0 - uFiberScatter) * step(0.0, facing)' : ''}) * uPointColors[i];
     if (wet > 0.0) {
       float g = pow(max(dot(n, H), 0.0), elWetPow);
       // Blinn on flat ground stretches a lamp into a column; squeeze along the view on the plane
@@ -1226,7 +1227,7 @@ ${EL_GLSL}
 ${SHADOW_GLSL}
 ${AIR_CONTACT_GLSL}
 ${EL_FOG_GLSL}
-${EL_POINT_LIT_GLSL}
+${elPointLitGlsl(true, false, true)}
 out vec4 outColor;
 void main() {
   vec3 n = normalize(vNormal);
@@ -1247,6 +1248,7 @@ void main() {
   // output-identical rather than an approximation.
   float ndl = charDiffuse(n, uLightDir);
   vec3 biasNormal = uHairLight > 0.0 && dot(n, uLightDir) < 0.0 ? -n : n;
+  if (uFiberScatter > 0.0) biasNormal = uLightDir;
   float diff = (uSunScale > 0.0 && ndl > 0.0) ? ndl * cloudShadowAt(vWorldPos) * sunShadowAt(vWorldPos, biasNormal) : 0.0;   // EL2: the sun map
   float mdiff = charDiffuse(n, uMoonDir);
   vec3 glint;

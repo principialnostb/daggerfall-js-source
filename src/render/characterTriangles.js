@@ -1,3 +1,10 @@
+import { isCloakSlot } from '../characters/ownModels/ownClothingModels.js';
+
+export function fiberScatter(slot, studio) {
+  if (studio) return 0;
+  return slot === 'hair' ? 0.7 : isCloakSlot(slot) ? 0.55 : 0;
+}
+
 /** Adjacent complete triangles in one VAO already share its program, palette and GL state.
  * The visible range uniforms below are the remaining boundaries of the base colour pass. */
 export function lastCharacterRange(mesh, index, studio) {
@@ -10,6 +17,8 @@ export function lastCharacterRange(mesh, index, studio) {
         !(end + next.count <= mesh.count) || next.tex !== first.tex ||
         (next.alphaCut || 0) !== (first.alphaCut || 0) ||
         (!studio && (next.slot === 'hair') !== (first.slot === 'hair')) ||
+        fiberScatter(next.slot, studio) !== fiberScatter(first.slot, studio) ||
+        next.twoSidedLight !== first.twoSidedLight ||
         (mesh.skin && !!next.piece?.mirrored !== !!first.piece?.mirrored)) break;
     end += next.count;
     index++;

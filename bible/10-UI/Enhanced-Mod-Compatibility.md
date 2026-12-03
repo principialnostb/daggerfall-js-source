@@ -76,7 +76,7 @@ Prerequisites use green checkmarks and red crosses with text labels; color is no
 
 ## 2D card looks for every piece (PAPERDOLL-LOOKS)
 
-The Longsword's 2D choices omit the Tanto image.
+The 2D sword and saber choices omit Tanto and Katana. Those items keep their original art.
 
 The owner extended the 2D customization past the helm on 2026-11-08, covering armour, weapons, clothing, plain 2D and Paperdoll Enhanced. It changes the player's own inventory card only - the paperdoll figure and the piece's list icon - never the world, a peer or the item. The 3D look stays the separate model choice. Daggerfall Unity draws a piece's own record only (ItemHelper.GetItemImage); choosing another of the game's records for it is a departure. It is not the Wardrobe (`bible/04-Characters/Wardrobe.md`): that look is drawn first, and a piece wearing one is customised as the piece it is drawn as.
 
@@ -95,6 +95,8 @@ On 2026-11-08 the owner asked for the same per-piece system in 3D, independent o
 `src/systems/modelLooks.js` offers the Morrowind records a piece may be drawn as:
 - Armour 102-112 takes every record of the same piece in its family's weight class (`mwItemMap.js` armorWeightOf: leather is light, chain medium, plate heavy). A pair is offered only when both sides exist.
 - Clothing takes garments of its Morrowind type whose body-part claims fit the clothing family. A saved look with foreign part references falls back to the original. Westly's Twilight Cape and the Mournhold shirt with its built-in skirt and cape are available to explicit outfits. Kimono and the two surcoats use shirts, Formal Eodoric uses robes, and the sash-shaped Eodoric uses the belt family. The Khajiit suit uses trousers because it equips on the legs. Cloaks stay the port's own. The assembled Blacksmith Shirt masks the torso under the fabric and keeps the open collar and cuffs.
+- The Barbarian outfit is selected on the Sets tab. Its pieces are excluded from individual 3D choices. Trouser panels cache the fit for the current body proportions. Whole trousers also fit the hips and upper thighs with clearance for the fabric. Their knee and boot transitions keep their own fit.
+- Westly footwear with both shoes in one mesh binds the full pair. Closed shoes cover both feet. Sandals and other open designs keep the skin visible beneath the straps.
 - A weapon takes every record of its Morrowind weapon type, so its animations and grip are its own.
 
 Armour can use compatible models regardless of enchantment, rarity or artifact status. A Morrowind armour record contributes its appearance only. Weapon and clothing sources still use unenchanted records. Two records drawing the same meshes are one choice, numbered when their names repeat. The resolver's own pick is "Original". Choices live in the `mwRecordLooks` pref per template and material, behind the 3D customization switch.

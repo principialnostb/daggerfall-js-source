@@ -16,7 +16,7 @@ import { t } from '../../systems/textManager.js'; // MW-FOLK1's notes in the pla
 import { ARMOR_MATERIAL } from '../../systems/armorMaterials.js';
 import { ARMOR_ENUM } from '../../combat/enemyEquipment.js';
 import { selectedShieldLook } from '../../characters/ownModels/shieldLooks.js';
-import { applyAppearanceSet, setArmorFor } from '../../characters/ownModels/barbarianSet.js';
+import { applyAppearanceSet, isBarbarianSetRecord, setArmorFor } from '../../characters/ownModels/barbarianSet.js';
 import { wolfArmorPalette, wolfArmorModel } from '../../characters/ownModels/wolfArmorPalette.js';
 import templates from '../../characters/itemTemplates.json' with { type: 'json' };
 
@@ -39,7 +39,9 @@ export const MW_CLOTHING_TYPE = Object.freeze({
   Amulet: 9,
 });
 
-const WHOLE_TROUSER_MODEL = /(?:^|[\\/])war_misc_trsr0[23][a-f]\.nif$/i;
+const WHOLE_TROUSER_MODEL = /(?:^|[\\/])war_misc_trsr(?:01a|0[23][a-f])\.nif$/i;
+const PAIRED_FOOTWEAR_MODEL = /(?:^|[\\/])war_misc_(?:slp\d\d[ab]|shoe?\d\d[a-h]|thng\d\d)\.nif$/i;
+const OPEN_PAIRED_FOOTWEAR_MODEL = /(?:^|[\\/])war_misc_(?:slp\d\d[ab]|thng\d\d)\.nif$/i;
 
 /** Template index -> garment NAME for the wearable range (equipRules'
  *  MensClothing/WomensClothing, 141-216). The DB names garments and
@@ -247,7 +249,7 @@ export const CLOTH_PICK_NEAREST = 3;
 export const CLOTH_PICK_BAND = Object.freeze([1.5, 32]);
 
 /** These torso meshes include a cape or an entire outfit. Keep them for authored outfits. */
-export const isReservedClothingLook = (id) => /^(?:war_barenziah_cape2|expensive_shirt_mournhold)$/i.test(id);
+export const isReservedClothingLook = (id) => /^(?:war_barenziah_cape2|expensive_shirt_mournhold|war_blacksmith_apron0[12]a?)$/i.test(id);
 
 const CLOTHING_LOOK_PARTS = {
   [MW_CLOTHING_TYPE.Shirt]: new Set([3, 8, 9, 11, 12, 13, 14]),
@@ -259,7 +261,7 @@ const CLOTHING_LOOK_PARTS = {
 
 /** Match what the garment claims on the rig, including references that only hide a part. */
 export function clothingFitsModelFamily(record) {
-  if (isReservedClothingLook(record.id)) return false;
+  if (isReservedClothingLook(record.id) || isBarbarianSetRecord(record)) return false;
   const allowed = CLOTHING_LOOK_PARTS[record.type];
   return !allowed || (record.parts ?? []).every(ref => allowed.has(ref.part));
 }
@@ -452,6 +454,7 @@ export function armorLookRecords(armorRecords, row, stem) {
     .filter((r) => {
       const id = String(r.id || '').toLowerCase();
       return (
+        !isBarbarianSetRecord(r) &&
         armorStemOf(id) === stem &&
         row.tokens.some((t) => id.includes(t)) &&
         !(row.not ?? []).some((n) => id.includes(n))
@@ -492,7 +495,7 @@ export function mwArmorRecords(armorRecords, templateIndex, material, looks = nu
   const byToken = (tok) =>
     (armorRecords ?? []).filter((r) => {
       const id = String(r.id || '').toLowerCase();
-      if (!id.includes(tok)) return false;
+      if (!id.includes(tok) || isBarbarianSetRecord(r)) return false;
       if ((row.not ?? []).some((n) => id.includes(n))) return false;
       return true;
     });
@@ -1086,7 +1089,14 @@ export function composeWornArmor({
       const groinModel = groin && bodyById.get((female && groin.female) || groin.male || groin.female)?.model;
       const wholeTrousers = WHOLE_TROUSER_MODEL.test(groinModel || '') &&
         (!hasMesh || hasMesh(`meshes/${groinModel}`));
+      // Westly's low shoes can put the complete pair in one named foot.
+      const feet = legWear === 'footwear' ? (rec.parts ?? []).filter(ref => BEAST_FEET.has(ARMO_PART[ref.part]?.name) &&
+        (ref.male || ref.female)) : [];
+      const pairedFoot = feet.length === 1 ? feet[0] : null;
+      const pairedModel = pairedFoot && bodyById.get((female && pairedFoot.female) || pairedFoot.male || pairedFoot.female)?.model;
+      const oppositeFoot = PAIRED_FOOTWEAR_MODEL.test(pairedModel ?? '') ? (pairedFoot.part === 15 ? 16 : 15) : null;
       const claimClothing = (part, priority, add) => {
+        if (!add && part === oppositeFoot) return;
         if (shortRobe && !add && /^(knee|ankle):/.test(ARMO_PART[part].shadows ?? '')) return;
         if (shortRobe && add?.partName === 'cuirass') add = { ...add, fitBodySlots: [...add.fitBodySlots, 'knee'] };
         if (!add && legWear === 'trousers' && !wholeTrousers && /^(upperleg|knee|ankle):/.test(ARMO_PART[part].shadows ?? '')) {
@@ -1097,6 +1107,17 @@ export function composeWornArmor({
         const garment = add && legWear ? { ...add, legWear,
           ...(part === groin?.part && wholeTrousers ? { wholeTrousers: true } : {}),
         } : add;
+        if (garment && part === pairedFoot?.part && oppositeFoot != null) {
+          if (hasMesh && !hasMesh(`meshes/${garment.model}`)) return;
+          garment.pairedFootwear = true;
+          if (OPEN_PAIRED_FOOTWEAR_MODEL.test(garment.model)) {
+            garment.showsSkin = true;
+          } else {
+            garment.missingMeshSkin = ARMO_PART[part].shadows;
+            garment.pairedFootwearShadow = ARMO_PART[oppositeFoot].shadows;
+            claim(oppositeFoot, priority, null);
+          }
+        }
         const owner = slots[part].add;
         if (garment?.wholeTrousers && owner?.piece?.templateIndex === ARMOR_ENUM.Greaves) {
           // A greave's hip panel cannot stand in for the legs of a one-piece garment.
@@ -1435,17 +1456,18 @@ function composeRefs(rec, prio, female, bodyById, claim, notes, piece = null) {
     }
     const trousers = rec.type === MW_CLOTHING_TYPE.Pants;
     const retailTrousers = trousers && /^c[\\/]c_[fm]_pants_/i.test(body.model)
-      && ![rec.id, rec.name].some((name) => /^expen[sc]ive[ _]+pants[ _]+0?6$/i.test(name ?? ''));
+      && rec.id.toLowerCase() !== 'expensive_pants_02'; // The catalog numbers this cut "Expensive Pants 6".
     const bulkyTrousers = /(?:^|[\\/])c_[fm]_pants_common_1_[ae]_(?:g|ul|k|a)\.nif$/i.test(body.model);
+    const wholeTrousers = trousers && row.name === 'groin' && WHOLE_TROUSER_MODEL.test(body.model);
     const shirt = rec.type === MW_CLOTHING_TYPE.Shirt;
     // Westly attaches this entire shirt, including both sleeves, to the left forearm slot.
     const wholeShirt = shirt && row.name === 'left forearm' && rec.parts.length === 1 &&
       /^war_blacksmith_shirt01[a-e]?$/i.test(rec.id);
-    const fitMode = retailTrousers ? 'trousers' : trousers ? 'posedClearance' : shirt ? 'shirt' : 'clearance';
+    const fitMode = wholeTrousers ? 'wholeTrousers' : retailTrousers ? 'trousers' : trousers ? 'posedClearance' : shirt ? 'shirt' : 'clearance';
     // Keep the authored knee seam on the original segmented trousers.
     let fitSlots;
     if (trousers && rec.id === 'common_pants_01') fitSlots = [];
-    if (trousers && row.name === 'groin' && WHOLE_TROUSER_MODEL.test(body.model)) fitSlots = [];
+    if (wholeTrousers) fitSlots = ['groin', 'upperleg'];
     if (shirt && row.name === 'cuirass') fitSlots = SHIRT_CHEST_FIT;
     if (wholeShirt) fitSlots = WHOLE_SHIRT_FIT;
     // `slot` names the record for the notes; `partName` is the part's own

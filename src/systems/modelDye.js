@@ -112,13 +112,14 @@ export function modelDyeMips(mips, slot, file = '', override = undefined) {
   const rgb = modelDyeRgb(dye);
   if (!rgb || !Array.isArray(mips) || !clothTextureCanDye(file)) return mips;
   const plainCloth = /(?:^|[\\/])(?:common_linen_cloak(?:_[a-z]+)?|cloak_(?:blue|grey|red|dark_brown|purple|light_brown|white|green))\.[^.]+$/i.test(file);
-  const blacksmithCloth = /(?:^|[\\/])war_blksmth_01[fm][a-e]?_shirt(?:_slv)?\.[^.]+$/i.test(file);
-  const key = `${dye}:${plainCloth}:${blacksmithCloth}`;
+  const deepClothShadows = /(?:^|[\\/])war_blksmth_01[fm][a-e]?_shirt(?:_slv)?\.[^.]+$/i.test(file)
+    || /(?:^|[\\/])tx_c_(?:g|ul|k)_pantsindoril\.[^.]+$/i.test(file);
+  const key = `${dye}:${plainCloth}:${deepClothShadows}`;
   let byDye = cache.get(mips);
   if (!byDye) { byDye = new Map(); cache.set(mips, byDye); }
   if (!byDye.has(key)) {
     const black = dye === MODEL_BLACK_DYE;
-    byDye.set(key, dyeModelClothMips(mips, black ? [23, 23, 23] : rgb, { black, plainCloth, blacksmithCloth }));
+    byDye.set(key, dyeModelClothMips(mips, black ? [23, 23, 23] : rgb, { black, plainCloth, deepClothShadows }));
   }
   return byDye.get(key);
 }
