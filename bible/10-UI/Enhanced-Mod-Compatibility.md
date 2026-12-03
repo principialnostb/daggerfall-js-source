@@ -10,6 +10,8 @@ The owner requested the catalog on 2026-11-07. It replaces the animation, body a
 
 The inventory option now gates the inventory’s model figure and model icons, while keeping world models and first-person arms. Paperdoll Enhanced uses the existing .dfmod store. Pixelation labels change without changing their numeric resolution. Campfire presentation can be disabled on the next restart.
 
+World 3D models groups the existing controls for settlement props, dungeon decor, treasure, light sources, vegetation and water. Its cards identify which art comes from Low Poly Trees, which models are built into DFO and where Morrowind resources are still required.
+
 Validation is in `test/systems/enhancedModResources.test.js`. Full visual comparison and complete author/source metadata are required before release. The hit-reaction provider has its own resource card and follows the saved profile. Texture cards replace the legacy three-way source controls with resource action buttons; existing saved source values remain compatible. Each of the eight texture cards shows only Nexus search and folder attachment when disconnected, or enable/disable through its existing Source setting and removal when connected. Nested Complete Armor Joints files belong to the add-on rather than its parent armor pack. This extends the deliberate browser resource-manager departure from DFU ModManager.GetAllModsWithContributes described above; runtime overlay order remains unchanged.
 
 ## Existing resource connections

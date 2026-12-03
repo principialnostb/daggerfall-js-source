@@ -6179,7 +6179,7 @@ export async function buildDungeonContext(deps, dfLocation, blocks, climateBaseT
       renderer.destroyBillboardBatch(p.batch);
       p.batch = null;
     } else if (p.items.length && !p.batch && p.half) {
-      p.batch = markTreasurePile(renderer.createBillboardBatch(RANDOM_TREASURE_ARCHIVE, p.record, { w: p.half[0] * 2, h: p.half[1] * 2 }, [p.pos]), p.pos, p.decorYaw);
+      p.batch = markTreasurePile(renderer.createBillboardBatch(RANDOM_TREASURE_ARCHIVE, p.record, { w: p.half[0] * 2, h: p.half[1] * 2 }, [p.pos]), p.pos, p.decorYaw, p.isFixed);
       billboardBatches.push(p.batch);
     }
   }
@@ -8954,7 +8954,7 @@ export async function buildDungeonContext(deps, dfLocation, blocks, climateBaseT
     billboardBatches,
     flatAnims,   // FA1: the host ticks the flats it draws
     hitEffects,  // AUDIT 24 (wave 39): and the blood splashes it draws
-    bloodMarks,  // BLOOD1a: the marks under them, for the world host’s own pass
+    bloodMarks,  // BLOOD1a: the marks under them, for the world hostвЂ™s own pass
     droppedTorches, torchBatches: () => droppedTorches.batches(), torchLights: () => droppedTorches.lights(),   // HT1: the dropped torches, for the hosts' draw pass and light channel
     delve: () => delve,   // DELVE II: the encounters' host, for the probes (tools/delveProbe.mjs) and the bench
     camps, campBatches: () => camps.batches(), campLights: () => camps.lights(),   // SURV3: the campfires, on the same two passes; the pool itself for the hosts' env (byFire) and the probes

@@ -1,8 +1,7 @@
 import { pixelViewport } from './pixelViewport.js';
 import { modGroupReady } from '../systems/enhancedModResources.js';
 // @ts-check
-// Draw the character into a pixel target at its world position. Its colour and depth must agree when composited
-// over scene geometry.
+// Composite character pixels in world space with the original mesh depth.
 import { buildProgram } from './glProgram.js';
 import { getPref } from '../systems/uiPrefs.js';
 import { CHAR_PIXEL_INITIAL, CHAR_PIXEL_PREFS } from '../systems/charPixel.js';
@@ -28,7 +27,8 @@ uniform sampler2D uColor;
 uniform highp sampler2D uDepth;
 uniform vec3 uGrid;   // the viewport's corner and the block size, in target pixels
 uniform float uOpacity; // optional translucent mesh write-back; character blocks remain opaque
-uniform int uSub;     // CHAR-PIX-AVG: the low texels a block holds along each side (PIX_SUB_MAX at most)
+uniform int uSub;     // Low-resolution texels per block edge.
+uniform float uMinCoverage;
 out vec4 outColor;
 void main() {
   ivec2 t = ivec2(floor((gl_FragCoord.xy - uGrid.xy) / uGrid.z)) * uSub;
@@ -45,7 +45,7 @@ void main() {
       d = min(d, texelFetch(uDepth, s, 0).r);
     }
   }
-  if (n < 0.5 * float(uSub * uSub)) discard;   // the body covers less than half the block: the world's
+  if (n < max(1.0, uMinCoverage * float(uSub * uSub))) discard;
   outColor = vec4(sum / n, uOpacity);
   gl_FragDepth = d;   // the nearest the body stands in the block
 }`;
@@ -69,7 +69,8 @@ function layerOf(renderer) {
     prog, vao: gl.createVertexArray(), fbo: gl.createFramebuffer(), color: gl.createTexture(), depth: gl.createTexture(),
     w: 0, h: 0, uColor: gl.getUniformLocation(prog, 'uColor'), uDepth: gl.getUniformLocation(prog, 'uDepth'),
     uGrid: gl.getUniformLocation(prog, 'uGrid'), uOpacity: gl.getUniformLocation(prog, 'uOpacity'), uSub: gl.getUniformLocation(prog, 'uSub'), proj: new Float32Array(16),
-    samplersSet: false, gridX: NaN, gridY: NaN, block: 0, sub: 0, opacity: NaN,
+    uMinCoverage: gl.getUniformLocation(prog, 'uMinCoverage'),
+    samplersSet: false, gridX: NaN, gridY: NaN, block: 0, sub: 0, minCoverage: NaN, opacity: NaN,
   };
   layers.set(renderer, L);
   return L;
@@ -167,7 +168,7 @@ export function footprintBlockPixels(height, rows, fraction, referenceFraction, 
  * Optional opacity applies only to pixel write-back: translucent callers draw opaque into the isolated target;
  * their HD/one-pixel fallback belongs to the caller. Character callers keep the default one.
  */
-export function drawPixelatedCharacters(renderer, draws, rows, corners = null, draw = d => renderer.drawCharacter(d.mesh, d.model), opacity = 1, footprintProfile = null, target = null, onEmptyCoverage = null) {
+export function drawPixelatedCharacters(renderer, draws, rows, corners = null, draw = d => renderer.drawCharacter(d.mesh, d.model), opacity = 1, footprintProfile = null, target = null, onEmptyCoverage = null, minCoverage = 0.5) {
   // HD and an already active sprite target use the original meshes at any
   // viewport size. Querying GL here can stall the main thread every frame.
   if (!(rows > 0) || renderer._spriteDepth > 0) {
@@ -180,14 +181,13 @@ export function drawPixelatedCharacters(renderer, draws, rows, corners = null, d
   // views keep their own target, including a nested inventory/studio picture.
   if (!target && !renderer._panelSaved && !renderer._studioDepth) target = renderer._worldFixtureDestination;
   const vp = /** @type {Int32Array} */ (target?.viewport ?? pixelViewport(gl));
-  if (!vp) return;
   const { px, rect } = pixelLayout(renderer, vp, rows, corners, footprintProfile, onEmptyCoverage);
   if (px <= 1) {
     for (const d of draws) draw(d);
     return;
   }
   if (!rect[2]) return;
-  drawPixelTarget(renderer, vp, px, rect, draws, draw, opacity, target);
+  drawPixelTarget(renderer, vp, px, rect, draws, draw, opacity, target, minCoverage);
 }
 
 export function pixelLayout(renderer, vp, rows, corners, footprintProfile, onEmptyCoverage) {
@@ -203,10 +203,10 @@ export function pixelLayout(renderer, vp, rows, corners, footprintProfile, onEmp
 }
 
 export function drawFurnishingPixelGroup(renderer, target, batch, draw) {
-  drawPixelTarget(renderer, target.viewport, batch.block, batch.entries[0].rect, batch.entries, draw, 1, target, true);
+  drawPixelTarget(renderer, target.viewport, batch.block, batch.entries[0].rect, batch.entries, draw, 1, target, .5, true);
 }
 
-function drawPixelTarget(renderer, vp, px, rect, draws, draw, opacity, target, separate = false) {
+function drawPixelTarget(renderer, vp, px, rect, draws, draw, opacity, target, minCoverage, separate = false) {
   const gl = renderer.gl, vw = vp[2], vh = vp[3];
   const L = layerOf(renderer);
   const lw = Math.ceil(vw / px), lh = Math.ceil(vh / px), sub = pixSub(px);
@@ -274,6 +274,7 @@ function drawPixelTarget(renderer, vp, px, rect, draws, draw, opacity, target, s
     L.gridX = vp[0]; L.gridY = vp[1]; L.block = px;
   }
   if (L.sub !== sub) { gl.uniform1i(L.uSub, sub); L.sub = sub; }
+  if (L.minCoverage !== minCoverage) { gl.uniform1f(L.uMinCoverage, minCoverage); L.minCoverage = minCoverage; }
   if (L.opacity !== opacity) { gl.uniform1f(L.uOpacity, opacity); L.opacity = opacity; }
   // The renderer's front face is CW for its life (renderer.js frontFace) - this triangle would be culled as a back.
   const culled = knownPixelCullState(gl) ?? gl.isEnabled(gl.CULL_FACE);

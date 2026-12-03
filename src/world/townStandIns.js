@@ -28,6 +28,7 @@
 import { registerCustomModel, registerModelAlias, customModelFor } from './customModels.js';
 import { addVendorTextures } from '../systems/textureReplacement.js';
 import { WATERSIDE_ARCHIVE, WATERSIDE_ART, watersideMaterialEntries, fenceMaterialEntries } from './townWatersideArt.js';
+import { tableWoodEntries } from './timberTableFinish.js';
 import { buildDerivedPicture } from '../formats/derivedTexture.js';
 import { TOWN_PICTURE_ARCHIVE, PICTURE } from './townPictures.js';
 import { registerFlatField } from './flatFields.js';
@@ -1776,7 +1777,8 @@ export function installPortStandIns() {
       }),
     ),
   );
-  return installDetStandIns(() => true) + addVendorTextures(fenceMaterialEntries()) + addVendorTextures(items.map((e) => ({ ...e, yields: true }))); // a player's own RMB Resource Pack answers first
+  return installDetStandIns(() => true) + addVendorTextures([...fenceMaterialEntries(), ...tableWoodEntries()])
+    + addVendorTextures(items.map((e) => ({ ...e, yields: true }))); // a player's own RMB Resource Pack answers first
 }
 /** Test seam. */
 export function _resetTownStandIns() {

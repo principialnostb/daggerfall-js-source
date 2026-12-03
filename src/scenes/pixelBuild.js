@@ -7,6 +7,7 @@ import { markStreetLanternCenter, placeStreetLight } from '../world/streetLanter
 import { prependPixelFlats, removePixelFlat } from '../world/flatDistance.js';
 import { layoutTownFlats, layoutTownLights, townLanternRoadSurface } from '../world/townLanternLayout.js';
 import { markPlacedFurnishing, placedWaterSourceGrass } from '../render/furnishingMorrowind.js';
+import { cropFlatKey } from '../render/placedGardenCrops.js';
 import { ANIMAL_SOUND_BY_RECORD, ANIMALS_ARCHIVE } from '../systems/soundClips.js';
 import { applyClimate, getNatureArchive, getTerrainGroundArchive, INTERIOR_SEASON, SEASON, winterSetSnowless } from '../world/climateSwaps.js';
 import { SEA_LEVEL_M } from '../systems/weather/airTemperature.js';   // PRECIP4: heights above the sea, the snow's
@@ -1605,7 +1606,7 @@ export function createPixelBuild(host) {
       withRoads,   // ROADS 25: painted with the network present, or before it arrived (see below)
       _box: bounds,   // EV3: pixel-local presentation bounds (terrain + models + flats)
       _stride: stride,   // EV4: the terrain surface's current ring class
-      _bed: bed, buildingAt, houseBank, plantClearance, pondsOn,
+      _bed: bed, buildingAt, houseBank, localGround, plantClearance, pondsOn,
       groundNormals: labGrass && stride === 1 ? normals : null,   // GRASS-LIT2: the near grid's vertex normals - the grass reads its slope off them; AUDIT B1: only where there is grass (200 KB a pixel)
       population, locOrigin, personBatches,   // T2 towns
       monument: lefaySpot,   // LEFAY1: a monument's id and spot, location frame (locOrigin + its x, z) - null where none stands
@@ -1855,7 +1856,7 @@ export function createPixelBuild(host) {
         const seasonsGen = seasons?.generation ?? 0;
         const box = [...p._box];
         const unionBox = (b) => { for (let i = 0; i < 3; i++) { if (b[i] < box[i]) box[i] = b[i]; if (b[3 + i] > box[3 + i]) box[3 + i] = b[3 + i]; } };
-        await standFlatGroups({ px, py, groups, localGround: lands, buildingAt:p.buildingAt, plantClearance:p.plantClearance, wild, natureSet, natureBase, tilemap: p.tilemap, tilemapBytes: p.tilemapBytes, samples: p.samples, clipped: !!p._dwBytes, bed: p._bed, houseBank: p.houseBank, paths: p.paths, vergeNet: sk.vergeNet, uploadRecord: pipeline.uploadRecord, uploadRecordFrame: pipeline.uploadRecordFrame, flatAnims: p.flatAnims, unionBox }, made);
+        await standFlatGroups({ px, py, groups, localGround: p.localGround, buildingAt:p.buildingAt, plantClearance:p.plantClearance, wild, natureSet, natureBase, tilemap: p.tilemap, tilemapBytes: p.tilemapBytes, samples: p.samples, clipped: !!p._dwBytes, bed: p._bed, houseBank: p.houseBank, paths: p.paths, vergeNet: sk.vergeNet, uploadRecord: pipeline.uploadRecord, uploadRecordFrame: pipeline.uploadRecordFrame, flatAnims: p.flatAnims, unionBox }, made);
         // TACT1: its cover set aside, in slices on the stream's clock (AUDIT BANTHA1 TREE-1), traded with its flats
         const cover = collider.cover.staged(sk.coverT);
         const items = [...made.coverItems, ...sk.cover];
@@ -1939,6 +1940,7 @@ export function groupFlats(log, pics, visitTree = null) {
       [archive, record] = drawnFlat(archive, record);
       key = `${archive}_${record}`;
     }
+    key = cropFlatKey(archive, record, f.c[0], f.c[2], key);
     let centers = groups.get(key);
     if (!centers) groups.set(key, centers = []);
     const i = centers.length;

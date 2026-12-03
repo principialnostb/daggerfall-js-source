@@ -557,6 +557,9 @@ export function* impostorSteps(lpt, proto, atlasPic) {
   const f = new Float32Array(bin.buffer, bin.byteOffset, vertexBytes / 4);
   const ix = new Uint16Array(bin.buffer, bin.byteOffset + vertexBytes, (bin.byteLength - vertexBytes) >> 1);
   const [sx, sy, sz] = proto.scale;
+  const normalX = proto.fitNormals ? 1 / sx : 1,
+    normalY = proto.fitNormals ? 1 / sy : 1,
+    normalZ = proto.fitNormals ? 1 / sz : 1;
   const toX = (x) => ((x * sx) / w + 0.5) * W,
     toY = (y) => (1 - (y * sy) / h) * H;
   let texels = 0,
@@ -617,9 +620,9 @@ export function* impostorSteps(lpt, proto, atlasPic) {
           if (!sub.opaque && pic.data[s + 3] < cut) continue;
           const needles = proto.spruceFoliage && vv >= .75;
           const sh = needles ? SPRUCE_LIGHT.sky + SPRUCE_LIGHT.skyFacing * Math.abs(f[v0 + 4]) : lptShade(
-            b0 * f[v0 + 3] + b1 * f[v1 + 3] + b2 * f[v2 + 3],
-            b0 * f[v0 + 4] + b1 * f[v1 + 4] + b2 * f[v2 + 4],
-            b0 * f[v0 + 5] + b1 * f[v1 + 5] + b2 * f[v2 + 5],
+            (b0 * f[v0 + 3] + b1 * f[v1 + 3] + b2 * f[v2 + 3]) * normalX,
+            (b0 * f[v0 + 4] + b1 * f[v1 + 4] + b2 * f[v2 + 4]) * normalY,
+            (b0 * f[v0 + 5] + b1 * f[v1 + 5] + b2 * f[v2 + 5]) * normalZ,
           );
           depth[i] = z;
           data[i * 4] = Math.round(pic.data[s] * sh * cr);
@@ -784,29 +787,31 @@ export function gatherNear(sets, eyeX, eyeZ, radius, band, out = null, skip = nu
 }
 
 /**
- * THE FRAME'S VISIBLE TREES (AUDIT LPT B4: a wood's near set is a thousand trees in every direction, two thirds of them
- * behind the eye): each gathered run's instances whose sphere - about the tree's middle, half its size's diagonal across,
- * at its own scale - touches the view's six planes (bounds.js spherePlanes: normalised), packed into `out` run by run,
- * each run's `drawStart`/`drawCount` set. No planes: every tree. Allocates nothing once `out` is grown.
+ * Pack trees inside the view and their distance limit into reusable output.
+ * Each run records the start and count of its visible instances.
  * @param {{ data: Float32Array, runs: any[] }} gathered gatherNear's
  * @param {Float32Array|null} planes
  * @param {Float32Array|null} out
+ * @param {number} [eyeX]
+ * @param {number} [eyeZ]
  * @returns {{ data: Float32Array, count: number }}
  */
-export function cullNear(gathered, planes, out = null) {
+export function cullNear(gathered, planes, out = null, eyeX, eyeZ) {
   const I = LPT_INSTANCE_FLOATS,
     g = gathered.data;
   let data = out;
   if (!data || data.length < g.length) data = new Float32Array(g.length);
   let at = 0;
   for (const r of gathered.runs) {
-    const { w, h } = r.handle.proto.size,
+    const { size: { w, h }, cutRange } = r.handle.proto,
       k = 0.5 * Math.hypot(w, h),
       mid = 0.5 * h;
+    const reach2 = cutRange && eyeX != null && eyeZ != null ? (cutRange.radius + cutRange.band) ** 2 : Infinity;
     r.drawStart = at;
     for (let i = r.start; i < r.start + r.count; i++) {
       const o = i * I,
         s = g[o + 4];
+      if (reach2 !== Infinity && (g[o] - eyeX) ** 2 + (g[o + 2] - eyeZ) ** 2 >= reach2) continue;
       if (planes) {
         const x = g[o],
           y = g[o + 1] + mid * s,

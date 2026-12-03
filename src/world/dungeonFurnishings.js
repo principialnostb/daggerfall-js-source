@@ -1,5 +1,5 @@
 import { MeshBench, box, prism } from './ships/galleonMesh.js';
-import { FURNISHING_PAINT } from './treasureModel.js';
+import { FURNISHING_PAINT } from './furnishingPaintSlots.js';
 
 const WOOD = 3, IRON = 2, DARK = 11, CLOTH = 0, ROPE = 5, GLASS = 6;
 const furnishings = new Map([
@@ -11,7 +11,7 @@ const furnishings = new Map([
   ['206:27', 'Пустой кол'], ['211:29', 'Пустой кол'],
   ['206:32', 'Рогатый череп'],
   ['211:3', 'Груда щебня'], ['211:12', 'Стойка с клинками'], ['211:14', 'Связка копий'],
-  ['211:15', 'Заросшее колесо'], ['211:16', 'Колесо'], ['211:18', 'Колодки'],
+  ['211:15', 'Заросшее колесо'], ['211:16', 'Колесо'], ['211:17', 'Лежащее колесо'], ['211:18', 'Колодки'],
   ['211:26', 'Железный шкаф с шипами'], ['211:35', 'Каменная чаша'],
   ['211:43', 'Обломок доски'], ['211:44', 'Расщеплённая доска'],
   ['212:1', 'Сено'], ['214:6', 'Кирка'], ['214:13', 'Щипцы'],
@@ -22,6 +22,8 @@ export const dungeonFurnishingRecords = () => [...furnishings];
 export const isDungeonFurnishing = id => furnishings.has(id);
 export const dungeonFurnishingKind = (archive, record) => {
   const id = archive + ':' + record;
+  if (id === '100:9') return '206:32';
+  if (id === '211:19') return '211:18';
   return isDungeonFurnishing(id) ? id : null;
 };
 
@@ -368,6 +370,9 @@ function build(b, id) {
     case '211:15': case '211:16':
       wheel(b, [0, .20, 0], 1, .42, record === 15 ? 7 : WOOD);
       prism(b, WOOD, [0, .20, 0], [0, .96, 0], .061, .055, 6);
+      break;
+    case '211:17':
+      wheel(b, [0, .12, 0], 1, .45);
       break;
     case '211:18':
       stocks(b);

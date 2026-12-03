@@ -466,6 +466,7 @@ export const CATEGORIES = Object.freeze([
   tab('compatibility', 'Enhanced Mod Compatibility', [
     sec('bodies', 'Тела и анимации', ['catalog:bodies', ...STANDARDIZED_FEATURES.map((id) => 'feat:' + id)]),
     sec('environment', 'Предметы и снаряжение', ['catalog:environment']),
+    sec('world-models', '3D-модели мира', ['catalog:world-models', 'feat:mod-low-poly-trees', 'feat:enhanced-water']),
     sec('textures', 'Текстуры', [
       'catalog:textures',
       'feat:mw-textures-high-resolution-bodies',

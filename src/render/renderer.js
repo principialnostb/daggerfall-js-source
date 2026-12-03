@@ -1,4 +1,4 @@
-import { pixelViewport } from './pixelViewport.js';
+import { SURFACE_MATERIAL_GLSL } from '../combat/blood/bloodSurface.js';
 import { groundRelief } from '../world/terrain/groundRelief.js';
 import { pondSoilLayer, MAX_GROUND_LAYERS } from './pondSoilTexture.js';
 import { groundFinishGlsl } from './groundFinishGlsl.js';
@@ -20,8 +20,9 @@ import { drawPlacedFurnishings, releasePlacedFurnishing } from './furnishingMorr
 import {pixelWorldMesh} from './worldPixelLayer.js';
 import { worldPixelRows } from '../systems/worldPixel.js';
 import { billboardPixelShader, npcBillboardArchives } from './npcPixel.js';
+import { pixelViewport } from './pixelViewport.js';
 import { blockPixels, charPixelRows } from './charPixelLayer.js';
-import {observePixelBlendState} from './pixelBlendState.js';
+import {knownPixelCullState, observePixelBlendState} from './pixelBlendState.js';
 import { CLOUD_SHADOW_GLSL, cloudFarOf } from './cloudShadow.js';   // EE5 / VC4: the cloud shadow's reader - VC6c's one home, shared with the air pass's shafts; OW-HORIZON: and the ground past its square
 import { BAYER_GLSL, DISSOLVE_GLSL } from './orderedDither.js';   // SHIP-FADE: the mesh shader's dissolve over the port's one bayer4
 import { pixelFadeShare } from './pixelFade.js';   // MID-RING: a just-built pixel's tint, eased out (a leaf)
@@ -1317,8 +1318,9 @@ void main() { vUV = aUV; vColor = aColor; vWorld = aPos; vWet = aWet; gl_Positio
  *  same display-space light it does. */
 const DECAL_FS = `#version 300 es
 precision highp float;
-in vec2 vUV; in vec4 vColor; in vec3 vWorld;
+in float vWet; in vec2 vUV; in vec4 vColor; in vec3 vWorld;
 uniform sampler2D uTex;
+${SURFACE_MATERIAL_GLSL}
 uniform vec3 uTint;
 // MAC-BUG W4: the SAME terms the billboard pass gives a flat, and
 // spelled the same way on purpose - a mark on a floor and a chunk in
@@ -1347,7 +1349,8 @@ ${WL_CLASSIC_GLSL}
 out vec4 outColor;
 ${FOG_GLSL}
 void main() {
-  vec4 t = texture(uTex, vUV);
+  vec2 uv = surfaceUV(vUV);
+  vec4 t = texture(uTex, uv);
   // A DEGENERATE SLOT still rasterises nothing, but a live one whose
   // texel is fully clear must not draw a black square either.
   if (t.a < 0.01) discard;
@@ -1422,6 +1425,7 @@ void main() {
   // WEAPON-MOUNT (2026-09-26, Mac: "weapons dont show in houses properly"): a picture's colour IS its texel. The
   // film above reads the texel's red as a blood thickness and paints the tint through it, so a hung sword came out
   // a pale lit silhouette of itself - the pack's picture with its colours thrown away.
+  if (uBloodSurface) rgb = surfaceBloodColour(t.rgb, vWet, vColor.rgb) * lightAcc;
   if (uPicture > 0.5) rgb = t.rgb * vColor.rgb * lightAcc;
   float a = t.a * vColor.a;
   float f = fogFactorAt(vWorld);
@@ -2736,7 +2740,7 @@ export class Renderer {
     this.bbUWindfallAxis = gl.getUniformLocation(this.bbProgram, 'uWindfallAxis');   // WINDFALL1
     this.bbUTip = gl.getUniformLocation(this.bbProgram, 'uTip');   // PROF4: a felled tree's fall
     // LPT1: a low-poly tree's mesh mode and the far pictures' handover (BB_VS)
-    this.bbLpt = Object.fromEntries(['uMesh',  'uSpruceFoliage', 'uMeshScale', 'uMeshColor', 'uMeshAlpha', 'uLptCut', 'uLptBand', 'uLptSun', 'uSunLift'].map((n) => [n, gl.getUniformLocation(this.bbProgram, n)]));   // AUDIT BANTHA1 TREE-2: uSunLift, the lane's (null on the classic set)
+    this.bbLpt = Object.fromEntries(['uMesh', 'uSpruceFoliage', 'uMeshScale', 'uMeshColor', 'uMeshAlpha', 'uLptCut', 'uLptBand', 'uLptSun', 'uSunLift'].map((n) => [n, gl.getUniformLocation(this.bbProgram, n)]));   // AUDIT BANTHA1 TREE-2: uSunLift, the lane's (null on the classic set)
     // DW-F: COLUMN_GLSL's (both lanes' flats declare it)
     this.bbColumn = Object.fromEntries(['uColumnOn', 'uSurfaceTex', 'uDwCamFwd', 'uSeaY', 'uTopColor', 'uTopVision', 'uSurfaceScroll', 'uPixelOrigin'].map((n) => [n, gl.getUniformLocation(this.bbProgram, n)]));
     // EL1: the lane's own uniforms, per program (null on the classic set, which never declares them)
@@ -5089,6 +5093,7 @@ void main() {
     this._uploadCloudShadow('decal');   // MAC-BUG W6 / BLOOD1 AUDIT 3: the mark takes the cloud's shadow as the flat beside it does, on both programs
     const d = this._decal;
     this._bindTex0(tex);   // PERF-TEX3
+    gl.uniform1i(d.bloodSurface, batch.bloodSurface ? 1 : 0);
     gl.uniform1f(d.picture, this._decalPicture ? 1 : 0);   // WEAPON-MOUNT: a mount is a picture (drawDecalPicture); every mark is a film - the CALL's, beside the atlas (LA-COST1's block below is the frame's)
     // LA-COST1 (2026-09-27, Mac: "performance improvements"): THE FRAME BLOCK, ONCE A STAMP (PERF3's law). Every call
     // re-sent the camera, the fog, the scene's light, forty-eight lights and their colours and the lane's block - and
@@ -5208,6 +5213,7 @@ void main() {
       pointColors: gl.getUniformLocation(P, 'uPointColors'),
       indirect: gl.getUniformLocation(P, 'uIndirect'),
       indirectColor: gl.getUniformLocation(P, 'uIndirectColor'),
+      bloodSurface: gl.getUniformLocation(P, 'uBloodSurface'),
       picture: gl.getUniformLocation(P, 'uPicture'),              // WEAPON-MOUNT: a hung picture, not a blood film
       ...this._fogLocs(P),   // MAC-BUG W6: the lane's decal wants the whole fog set too, and _fogLocs is the one table that knows it
     };
@@ -7643,9 +7649,8 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
       _scales: scales ?? null, lptProto: undefined, farH: undefined, sunLift: undefined,
       _place: count > 1 && !dynamic ? placementGrid(centers) : null,
       _box: undefined, sway: undefined, windfall: undefined, tip: undefined, conceal: undefined, hitFlash: undefined, eliteGlow: undefined, eliteTime: undefined, elitePad: undefined, glint: undefined, dissolve: undefined, crack: undefined, tint: undefined, dye: undefined, noShadow: undefined, ghost: undefined, selfCard: undefined, pondRack: false, _dead: undefined, _moveScratch: undefined, dwColumn: undefined,
-      castOnly: undefined,
+      castOnly: undefined, villageShrubs: null,
       _bbKey: undefined, _bbKeyId: undefined, _bbKeyRecord: undefined, _bbKeyFrame: undefined, _bbKeyArchive: undefined,
-      villageShrubs: null,
       _shGen: undefined, _shAx: NaN, _shAy: NaN, _shAz: NaN, _shSeen: undefined, _shOx: NaN, _shOy: NaN, _shOz: NaN, _shFrame: undefined,
       _shRec: undefined, _shFlip: undefined, _shDyn: undefined, _shSway: undefined, _shMovedAt: undefined, _shId: undefined,
       _shAnim: undefined, _shIdler: undefined,
@@ -8984,12 +8989,12 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
   }
 
   /** LPT1: the handover's uniform - on (a slot's frame: its eye and its radius) or off (null). */
-  _uploadLptCut(f) {
+  _uploadLptCut(f, range = f) {
     const gl = this.gl;
     const L = this.bbLpt ?? NO_LPT_LOCS;   // a set bound before LPT1 (a test's stub) declares none
-    if (f) gl.uniform4f(L.uLptCut, f.eye[0], f.eye[1], f.eye[2], f.radius);
+    if (f) gl.uniform4f(L.uLptCut, f.eye[0], f.eye[1], f.eye[2], range.radius);
     else gl.uniform4f(L.uLptCut, 0, 0, 0, 0);
-    if (f) gl.uniform1f(L.uLptBand, f.band);
+    if (f) gl.uniform1f(L.uLptBand, range.band);
   }
 
   /** LPT1: the trees' instanced draws - one a prototype's submesh, its visible instances - and the program left in flat
@@ -9009,11 +9014,17 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
     this._bindEmission(this._blackTex);   // a tree glows nowhere
     let lastAlpha = -1, lastCull = 0, lr = -1, lg = -1, lb = -1;
     let treeStyle = -1;
+    let cutRange = f;
     for (const run of f.runs) {
       if (!run.drawCount) continue;
       this._bindVao(run.vao ?? f.gpu.vao);
       f.gpu.pointInstances(run.drawStart);
       const proto = run.run?.handle?.proto;
+      const nextRange = proto?.cutRange ?? f;
+      if (nextRange !== cutRange) {
+        this._uploadLptCut(f, nextRange);
+        cutRange = nextRange;
+      }
       const style = proto?.key?.endsWith('_helbenar') ? 2 : 0;
       if (style !== treeStyle) {
         if (this.bbUTreeLighting) gl.uniform1f(this.bbUTreeLighting, style);
@@ -9288,6 +9299,7 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
       gl.uniform1f((this.bbLpt ?? NO_LPT_LOCS).uMesh, 0);   // LPT1: flat mode, the handover off (a test's stub set declares neither)
       gl.uniform4f((this.bbLpt ?? NO_LPT_LOCS).uLptCut, 0, 0, 0, 0);
       this._bbLptCutOn = null;   // BANTHA1: the slot's frame whose handover is uploaded (null: none)
+      this._bbLptRangeOn = null;
       if (this.bbLpt?.uSunLift) gl.uniform1f(this.bbLpt.uSunLift, 0);   // AUDIT BANTHA1 TREE-2: every flat's sun at its root until a jungle batch says otherwise (the lane's alone)
       this._bbSunLiftOn = 0;
       if (this._dwColumn && bc.uColumnOn) {
@@ -9405,7 +9417,12 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
       const sl = b.lptProto?.proto?.spruceFoliage ? SPRUCE_LIGHT.height : b.sunLift ?? 0;
       if (sl !== this._bbSunLiftOn) { if (this.bbLpt?.uSunLift) gl.uniform1f(this.bbLpt.uSunLift, sl); this._bbSunLiftOn = sl; }
       const lc = b.lptProto ? this._lptFrameOf(b.lptProto) : null;   // LPT1: a far picture gives way to its 3D tree near the eye - sent when that changes between batches; BANTHA1: its own slot's
-      if (lc !== this._bbLptCutOn) { this._uploadLptCut(lc); this._bbLptCutOn = lc; }
+      const range = lc ? b.lptProto?.proto?.cutRange ?? lc : null;
+      if (lc !== this._bbLptCutOn || range !== this._bbLptRangeOn) {
+        this._uploadLptCut(lc, range);
+        this._bbLptCutOn = lc;
+        this._bbLptRangeOn = range;
+      }
       let count = b.indexCount, offset = b._ibOff | 0;
       const ranges = b._treeRanges;
       if (trimTreeRanges && ranges && b.lptProto && !tp && !ep && count === ranges.count * 6) {
@@ -9596,7 +9613,12 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
     if (this._rwOutside && this._rwSkips(mesh)) return;   // RW1: the view out leaves out what a context asked it to (outsideViewSkip)
     // POI-2 (render/meshAlpha.js): A TRANSLUCENT DRAW - its texels' alpha times `translucent` over what is drawn, depth
     // tested and never written, no shadow cast; the caller draws it after the opaque world, back to front
-    if (translucent > 0) { this._drawTranslucent(mesh, modelMatrix, texRemap, Math.min(translucent, 1)); return; }
+    if (translucent > 0) {
+      const opacity = Math.min(translucent, 1);
+      if (mesh?.pixelTranslucent && pixelWorldMesh(this, mesh, modelMatrix, texRemap, { noShadow: true, translucent: opacity })) return;
+      this._drawTranslucent(mesh, modelMatrix, texRemap, opacity);
+      return;
+    }
     if (pixelWorldMesh(this,mesh,modelMatrix,texRemap,{noShadow,translucent})) return;
     if (mesh?.prepass) drawDepthFirst(this, mesh, modelMatrix, texRemap, VS);   // its depth first, when no lit fragment can be discarded
     this._drawMeshBundle(mesh, modelMatrix, texRemap, false, noShadow);
@@ -9746,7 +9768,11 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
           gl.uniform4f(this.uFountainFlow, sm.fountainWater * (1 + this._wlNow * .001),
             impact?.[0] ?? 0, impact?.[1] ?? 0, sm.fountainShelter ?? 0);
         }
+        // Two-sided foliage carries one copy of each triangle. Shadows already replay it without culling.
+        const restoreCull = sm.twoSided && (knownPixelCullState(gl) ?? gl.isEnabled(gl.CULL_FACE));
+        if (restoreCull) gl.disable(gl.CULL_FACE);
         gl.drawElements(gl.TRIANGLES, sm.primitiveCount * 3, gl.UNSIGNED_INT, sm.startIndex * 4);
+        if (restoreCull) gl.enable(gl.CULL_FACE);
         if (sm.fountainWater) gl.uniform4f(this.uFountainFlow, 0, 0, 0, 0);
         this.stats.draws++;
       }

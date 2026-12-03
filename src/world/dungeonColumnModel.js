@@ -2,8 +2,8 @@ import { MeshBench, prism } from './ships/galleonMesh.js';
 
 export function dungeonColumnKind(archive, record) {
   if (archive !== 203) return null;
-  if (record === 5) return 'column-fluted';
-  if (record === 6) return 'column-slim';
+  if (record === 0 || record === 5) return 'column-fluted';
+  if (record === 1 || record === 6) return 'column-slim';
   return null;
 }
 

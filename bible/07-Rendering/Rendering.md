@@ -339,6 +339,23 @@ Small piles use the selected tier directly and HD still bypasses the pass.
 
 ## DUNGEON-PROPS-3D
 
+Authored RDB billboards may use existing placed-furnishing models through `src/world/dungeonFurnishingDonors.js`.
+Their render gate is 3D Dungeon Props. Their source batch keeps its placement and draws while an external model
+is unavailable. Record 206:11 shares the hanging skeleton and fits its hook and feet to the original sprite's height.
+The packed RDB set also binds six regional plants and four standalone props through the same gate. Landscape meshes
+keep their authored cutout foliage and fit the RDB sprite's dimensions. The Woodborne Hall stake (100:13) also fits the
+sprite's height and uses the blood surface atlas for the stains and the pool at its base. `tools/bakeDungeonRdbArt.mjs`
+builds the pack from project meshes and painted textures.
+
+Standalone 3D replacements in dungeons and settlements use their projected model bounds for the pixel grid.
+Small or distant props use the selected tier. Approaching a large model increases its block size up to the
+family limit. Trees, flowers and the packed dungeon vegetation use Landscape. Furnishings, loot and potted
+decor use Objects and decor. Crop cells and the instanced landscape keep a shared grid across their batches.
+Translucent glass on a placed prop uses the same grid as its frame and keeps its material opacity on resolve.
+Two-sided RDB foliage stores each triangle once and draws with back-face culling disabled for that material.
+Placed RMB models index identical corners after fitting the texture atlas. Positions, normals and UV seams
+are preserved, along with triangle order and the glass material range.
+
 - **Burials.** Wooden coffins have joined inner and outer walls, solid rims and thick lids. Stone sarcophagi preserve the original lid poses and ankh. Open cavities place the skeleton on its back and fit nearby treasure where space permits.
 
 - **Furniture and storage.** Tables, seats, chests and crates use distinct plank, grain and end-grain treatments. Closed storage chests keep their searchable identity. Open loot chests show their contents.

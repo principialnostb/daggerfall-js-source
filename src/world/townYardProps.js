@@ -8,7 +8,9 @@ const { boards, beam, endGrain } = WORKSHOP_WOOD;
 const BARK = 143, SHALE = 144, SHADED_STONE = 145;
 const ROPE = 5, SACK = 0, STRAW = 125, DARK_STONE = 128;
 const CLOTH = 151, NET_BODY = 152, MOSS = 153;
-const IDS = new Set(['212:7', '212:11', '212:12', '211:20', '211:3']);
+const WEATHERED_BARK = 188;
+const deadwoodRecords = new Set(['213:11', '213:12']);
+const IDS = new Set(['212:7', '212:11', '212:12', '211:20', '211:3', ...deadwoodRecords]);
 export const isTownYardProp = record => IDS.has(record);
 
 export const yardPropPaints = paintFamily([
@@ -16,6 +18,7 @@ export const yardPropPaints = paintFamily([
   [NET_BODY, () => wovenPaint([25, 32, 32], [61, 74, 69])],
   [MOSS, () => wovenPaint([57, 67, 45], [100, 111, 76])],
   [BARK, get => barkPaint(get(beam))],
+  [WEATHERED_BARK, get => weatheredBark(get(BARK))],
   [SHALE, () => slabStonePaint([65, 66, 61])],
   [SHADED_STONE, () => slabStonePaint([84, 79, 68])],
 ]);
@@ -39,6 +42,69 @@ function barkPaint(wood) {
     colors[i + 2] *= .75 - chip;
   }
   return { ...wood, colors };
+}
+
+function weatheredBark(bark) {
+  const colors = bark.colors.slice();
+  for (let i = 0; i < colors.length; i += 4) {
+    const grain = colors[i] * .76;
+    colors[i] = grain + 10;
+    colors[i + 1] = grain + 14;
+    colors[i + 2] = grain + 18;
+  }
+  return { ...bark, colors };
+}
+
+// DFU's RMBLayout.AddMiscBlockFlats puts the picture at the base. DFO uses the
+// same base for the broken limbs, with the perspective of the painted pile removed.
+function fallenBranches(kit, weathered) {
+  const bark = weathered ? WEATHERED_BARK : BARK;
+  const reflect = ([x, y, z]) => [weathered ? -x : x, y, z];
+  function limb(points, radii, phase, broken = false) {
+    const sides = 6;
+    const path = points.map(reflect);
+    const rings = path.map(([x, y, z], i) => {
+      const prev = path[Math.max(0, i - 1)], next = path[Math.min(i + 1, path.length - 1)];
+      const dx = next[0] - prev[0], dz = next[2] - prev[2], span = Math.hypot(dx, dz) || 1;
+      return Array.from({ length: sides }, (_, side) => {
+        const angle = side * Math.PI / 3 + phase;
+        const r = radii[i] * (1 + .13 * Math.sin(side * 4.1 + phase));
+        return [x - dz / span * Math.cos(angle) * r, y + Math.sin(angle) * r, z + dx / span * Math.cos(angle) * r];
+      });
+    });
+    for (let i = 1; i < rings.length; i++) {
+      const a = rings[i - 1], b = rings[i];
+      const centre = path[i - 1].map((p, k) => (p + path[i][k]) / 2);
+      for (let k = 0; k < sides; k++) {
+        const j = (k + 1) % sides;
+        kit.quad(bark, a[k], a[j], b[j], b[k], centre, false,
+          [[k / sides, 0], [(k + 1) / sides, 0], [(k + 1) / sides, 1], [k / sides, 1]]);
+      }
+    }
+    for (const [i, cap, material] of [[0, rings[0], broken ? endGrain : bark], [path.length - 1, rings.at(-1), bark]]) {
+      const neighbor = path[i === 0 ? 1 : i - 1];
+      const normal = path[i].map((p, k) => p - neighbor[k]);
+      for (let k = 1; k < sides - 1; k++) {
+        const uv = side => [.5 + .47 * Math.cos(side * Math.PI / 3), .5 + .47 * Math.sin(side * Math.PI / 3)];
+        kit.tri(material, cap[0], cap[k], cap[k + 1], normal, true, uv(0), uv(k), uv(k + 1));
+      }
+    }
+  }
+
+  limb([[-.45, .076, .081], [-.23, .107, .075], [.032, .10, .018], [.29, .145, -.027], [.47, .135, -.10]],
+    [.065, .053, .041, .023, .006], .37, true);
+  limb([[-.24, .099, .075], [-.30, .154, -.055], [-.36, .19, -.19]], [.035, .019, .003], .74);
+  limb([[.035, .11, .018], [.086, .185, -.118], [.199, .232, -.254]], [.027, .015, .003], .94);
+  limb([[.087, .182, -.116], [.032, .22, -.18], [-.03, .252, -.222]], [.012, .008, .002], .12);
+  limb([[.27, .144, -.025], [.30, .201, .09], [.414, .250, .157]], [.018, .010, .002], .51);
+  limb([[-.23, .06, -.19], [-.05, .079, -.133], [.18, .088, .022], [.29, .127, .214]],
+    [.052, .042, .027, .005], .64, true);
+  limb([[-.05, .079, -.133], [-.154, .143, -.221], [-.14, .197, -.271]], [.023, .013, .003], .28);
+  if (weathered) {
+    limb([[.073, .045, .18], [.223, .069, .124], [.386, .106, .203]], [.033, .023, .004], .81, true);
+  } else {
+    limb([[-.31, .038, .24], [-.22, .051, .19], [-.05, .086, .226]], [.031, .022, .004], .81, true);
+  }
 }
 
 const grainOffset = x => Math.sin(x * 12) * .075;
@@ -187,9 +253,11 @@ function scarecrow(kit) {
 
 export function buildTownYardProp(archive, record) {
   const kit = createMeshKit();
+  const deadwood = deadwoodRecords.has(record);
   if (record === '211:3') stoneHeap(kit);
   else if (record === '212:7') bundledNet(kit);
   else if (record === '211:20') scarecrow(kit);
+  else if (deadwood) fallenBranches(kit, record === '213:12');
   else woodPile(kit, record === '212:12');
   const mesh = kit.pack(archive);
   // Vertex profiles let these irregular objects settle over the authored base.
@@ -198,6 +266,7 @@ export function buildTownYardProp(archive, record) {
     foot = Math.min(foot, mesh.positions[i]);
     top = Math.max(top, mesh.positions[i]);
   }
-  for (let i = 1; i < mesh.positions.length; i += 3) mesh.positions[i] = (mesh.positions[i] - foot) / (top - foot);
+  const height = deadwood ? .43 : 1;
+  for (let i = 1; i < mesh.positions.length; i += 3) mesh.positions[i] = (mesh.positions[i] - foot) * height / (top - foot);
   return mesh;
 }

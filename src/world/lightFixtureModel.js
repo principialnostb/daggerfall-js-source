@@ -26,6 +26,7 @@ const fixtures = new Map([
   [25, ['lantern', .082, .24]], [26, ['lantern', .107, .35]], [27, ['lantern', .20, .70]],
 ]);
 export const fixtureRecord = (archive, record) => {
+  if (archive === 200 && record === 10) return 26;
   if (archive === 200 && record >= 7 && record <= 9) return record + 17;
   return archive === 210 && fixtures.has(record) ? record : null;
 };

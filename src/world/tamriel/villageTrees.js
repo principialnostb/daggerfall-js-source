@@ -39,7 +39,9 @@ export function villageTreeForm(archive, record) {
     return (record ^ (record >> 2)) & 1;
   if (base === 504 && [13, 25].includes(record) || [506, 510].includes(base) && [12, 13, 25, 30].includes(record))
     return 2 + ((record ^ (record >> 1)) & 1);
-  const id = woodland.records[archive + ':' + record] ?? woodland.records[base + ':' + record];
+  // The subtropical snag has the same source silhouette as the woodland snag.
+  const snag = base === 508 && record === 24 ? woodland.records[(archive - 2) + ':24'] ?? woodland.records['506:24'] : null;
+  const id = woodland.records[archive + ':' + record] ?? woodland.records[base + ':' + record] ?? snag;
   return id == null ? -1 : assets.meshes.length + id;
 }
 

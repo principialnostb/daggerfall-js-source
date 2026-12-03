@@ -2,6 +2,7 @@ import { textSeed } from '../systems/livingWorld/seed.js';
 import { markStreetLanternCenter, placeStreetLight } from '../world/streetLanternPlacement.js';
 import { layoutTownFlats, layoutTownLights } from '../world/townLanternLayout.js';
 import { markPlacedFurnishing } from '../render/furnishingMorrowind.js';
+import { cropFlatKey } from '../render/placedGardenCrops.js';
 // Exterior location scene: a full location assembled on the block grid.
 // World-Arc milestone 2: assemble and render a full exterior location from
 // original data. Default scene is Daggerfall city (8x8 blocks, 316 buildings),
@@ -879,8 +880,9 @@ export async function bootExterior(canvas, renderer, params, status) {
       if (!_people.has(flat) && isStandFlat(flat.archive, flat.record)) locStandFlats.push({ archive: flat.archive, record: flat.record, x: flat.x + b.originX, y: flat.y, z: flat.z + b.originZ });
       else if (!_people.has(flat)) {
         const key = drawnFlat(flat.archive, flat.record).join('_');   // NUDE-FLATS: base-anchored, so the stand-in stands where the figure did
-        if (!flatGroups.has(key)) flatGroups.set(key, []);
-        flatGroups.get(key).push(markStreetLanternCenter(flat.archive, flat.record, [flat.x + b.originX, hillSeat && isNatureArchive(flat.archive) ? seatNatureFlat(hillSeat, flat.x, flat.z, NATURE_FLATS_Y) : flat.y, flat.z + b.originZ], flat.yaw));   // TREES-SEATED: on the plane or a drawn mound (this host's ground is the plane)
+        const group = cropFlatKey(flat.archive, flat.record, flat.x + b.originX, flat.z + b.originZ, key);
+        if (!flatGroups.has(group)) flatGroups.set(group, []);
+        flatGroups.get(group).push(markStreetLanternCenter(flat.archive, flat.record, [flat.x + b.originX, hillSeat && isNatureArchive(flat.archive) ? seatNatureFlat(hillSeat, flat.x, flat.z, NATURE_FLATS_Y) : flat.y, flat.z + b.originZ], flat.yaw));   // TREES-SEATED: on the plane or a drawn mound (this host's ground is the plane)
       }
       // A4: every archive-201 town animal is an audio source
       // (AddAnimalAudioSource on RMB flats, verbatim).

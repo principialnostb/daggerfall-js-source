@@ -1,3 +1,4 @@
+import { SURFACE_MATERIAL_GLSL } from '../combat/blood/bloodSurface.js';
 import { groundFinishGlsl } from './groundFinishGlsl.js';
 import { FOUNTAIN_WATER_GLSL } from './fountainWaterGlsl.js';
 // @ts-check
@@ -874,6 +875,7 @@ export const EL_DECAL_FS = `#version 300 es
 precision highp float;
 in vec2 vUV; in vec4 vColor; in vec3 vWorld; in float vWet;
 uniform sampler2D uTex;
+${SURFACE_MATERIAL_GLSL}
 uniform vec3 uTint;
 uniform vec3 uDecalSun;
 uniform int uPointCount;
@@ -901,7 +903,8 @@ ${EL_FOG_GLSL}
 ${EL_POINT_LIT_GLSL}
 out vec4 outColor;
 void main() {
-  vec4 t = texture(uTex, vUV);
+  vec2 uv = surfaceUV(vUV);
+  vec4 t = texture(uTex, uv);
   // A DEGENERATE SLOT still rasterises nothing, but a live one whose
   // texel is fully clear must not draw a black square either.
   if (t.a < 0.01) discard;
@@ -944,6 +947,13 @@ void main() {
   // WEAPON-MOUNT (2026-09-26, Mac: "weapons dont show in houses properly"): a picture's albedo IS its texel,
   // decoded as every texel on this lane is - and it is flat: no film, no relief, no sheen. The blood law above read a
   // hung sword's red channel as a thickness and drew it as a pale silhouette of itself.
+  bool authored = uBloodSurface;
+  vec4 material = vec4(0.0);
+  if (authored) {
+    material = texture(uTex, uv + vec2(0.5, 0.0));
+    thick = material.r;
+    albedo = elDecode(surfaceBloodColour(t.rgb, vWet, vColor.rgb));
+  }
   if (uPicture > 0.5) { albedo = elDecode(t.rgb * vColor.rgb); thick = 0.0; }
   // the mark's own surface, from its own quad, facing the eye - and a
   // quad seen edge-on has no derivative to speak of, so it takes up
@@ -978,10 +988,11 @@ void main() {
   // mark, several times the rim signal it was meant to measure, and it
   // fed the diffuse, the shadow lookup, the ambient and the Fresnel.
   vec2 ts = 1.0 / vec2(textureSize(uTex, 0));
-  vec4 tU = texture(uTex, vUV + vec2(ts.x, 0.0));
-  vec4 tV = texture(uTex, vUV + vec2(0.0, ts.y));
+  vec4 tU = texture(uTex, uv + vec2(ts.x, 0.0));
+  vec4 tV = texture(uTex, uv + vec2(0.0, ts.y));
   vec2 duv = vec2(tU.a * clamp((1.0 - tU.r) / ${glslFloat(INK_DEPTH)}, 0.0, 1.0),
                   tV.a * clamp((1.0 - tV.r) / ${glslFloat(INK_DEPTH)}, 0.0, 1.0)) - vec2(thick);
+  if (authored) duv = (material.ba * 2.0 - 1.0) * vec2(-1.0, 1.0);
   vec2 dux = dFdx(vUV), duy = dFdy(vUV);
   float uvDet = dux.x * duy.y - duy.x * dux.y;
   // AUDIT BLOOD3 F2: the WORLD frame is guarded too. dot(c, c) is the
@@ -993,7 +1004,8 @@ void main() {
     vec3 tu = (duy.y * dpx - dux.y * dpy) / uvDet;
     vec3 tv = (dux.x * dpy - duy.x * dpx) / uvDet;
     vec3 slope = duv.x * normalize(tu) + duv.y * normalize(tv);
-    n = normalize(n - slope * ${glslFloat(BLOOD_MENISCUS)});
+    if (authored) n = normalize(n - slope * 0.45);
+    else n = normalize(n - slope * ${glslFloat(BLOOD_MENISCUS)});
   }
   // BLOOD AUDIT 4: THE SURFACE'S TERMS, not the flat's. The normal was
   // read here since AUDIT 3 and spent on the shadow lookups alone; the
@@ -1019,6 +1031,10 @@ void main() {
   // AUDIT BLOOD3 F5 moved the angle to where it belongs, beside each
   // light's own half-vector (wetFresnel). One gate for both glints.
   float sheen = vWet * smoothstep(${glslFloat(WET_THICK_LO)}, ${glslFloat(WET_THICK_HI)}, thick);
+  if (authored) {
+    elWetPow = mix(150.0, 22.0, material.g * material.g);
+    sheen *= 1.6 * (1.0 - material.g);
+  }
   vec3 glint;
   vec3 lit = albedo * (ambient + sunLit + moonLit + elPointLitWet(vWorld, n, sheen, glint) + elIndirectLit(vWorld, n));
   // BLOOD2f: THE WET SHEEN. A fresh mark is wet, and wet is a glint: the
@@ -1030,7 +1046,7 @@ void main() {
   if (sheen > 0.0) {
     vec3 V = normalize(uCamPos - vWorld);
     vec3 H = normalize(uLightDir + V);
-    sunGlint = uDecalSun * (pow(max(dot(n, H), 0.0), ${EL_WET_GLOSS}.0) * ${glslFloat(EL_WET_STRENGTH)} * sheen * wetFresnel(dot(V, H)) * sunVis);
+    sunGlint = uDecalSun * (pow(max(dot(n, H), 0.0), elWetPow) * ${glslFloat(EL_WET_STRENGTH)} * sheen * wetFresnel(dot(V, H)) * sunVis);
   }
   lit += glint + sunGlint;
   outColor = vec4(elFinish(lit, vWorld), t.a * vColor.a);

@@ -1,8 +1,6 @@
 import { getPref, setPref } from '../../systems/uiPrefs.js';
 
 const EN = new Map([
-  ["Живые пруды", "Living Ponds"],
-  ["Пруды получают объёмное дно, пологие берега и прибрежную растительность. У домов берег повторяет контур стен.", "Ponds have sculpted beds, sloping banks and shoreline plants. Near houses, the bank follows the walls."],
   ["Локальный адрес", "Local address"],
   ["Активные профили", "Active profiles"],
   ["Проверяем локальный сервер…", "Checking local server…"],
@@ -224,7 +222,7 @@ const EN = new Map([
     "3D customization"
   ],
   [
-    "Меняет 3D-модель предметов на вашем персонаже: броню — на любую модель Morrowind её весового класса, одежду и оружие — на модели того же типа, плюс дополнительные облики из раздела «Предметы и снаряжение», если они подключены. Облик видите только вы: другие игроки видят прежнюю модель. Выберите предмет в инвентаре — вкладка «3D».",
+    "Меняет 3D-модель предметов на вашем персонаже: броню — на любую модель Morrowind её весового класса, одежду и оружие — на модели того же типа. Облик видите только вы: другие игроки видят прежнюю модель. Выберите предмет в инвентаре — вкладка «3D».",
     "Changes the 3D model of items on your character: armor to any Morrowind model of its weight class, clothing and weapons to models of the same type, plus the additional looks in Items and equipment when connected. Only you see it: other players keep the original model. Pick an item in the inventory, tab \"3D\"."
   ],
   [
@@ -444,7 +442,7 @@ EN.set("Ресурсы реакций применяются по сохранё
 EN.set("Единый профиль движения. ReAnimation и OpenMW дополняют друг друга; порядок применения сохраняется.","A fixed movement profile. ReAnimation and OpenMW complement each other in the existing overlay order.");
 EN.set("Общая связка тел, кожи, рук и перчаток. Компоненты включаются вместе.","A combined set of bodies, skin, hands and gauntlets. Components are enabled together.");
 EN.set("Меняет 2D-облик предметов на карточке персонажа в инвентаре: лицо, броню в пределах её материала, одежду — любую того же типа: верх, полное облачение, низ, обувь, плащ (с учётом поднятого или опущенного капюшона), оружие и щиты в пределах их класса. Облик видите только вы: мир и другие игроки видят прежний. Работает с Paperdoll Enhanced и без него. Выберите предмет в инвентаре — вкладка «2D».","Customize the 2D appearance of items on your inventory paperdoll: face, armor within its material, clothing to any garment of its type: top, full outfit, legs, feet, cloak (with separate hood-up and hood-down cloak looks), weapons and shields within their class. Only you see these changes; the world and other players keep the original appearance. Works with or without Paperdoll Enhanced. Select an inventory item and open the 2D tab.");
-EN.set("Меняет 3D-модель предметов на вашем персонаже: броню — на любую модель Morrowind её весового класса, одежду и оружие — на модели того же типа, плюс дополнительные облики из раздела «Предметы и снаряжение», если они подключены. Облик видите только вы: другие игроки видят прежнюю модель. Выберите предмет в инвентаре — вкладка «3D».","Customize 3D equipment on your character: armor can use Morrowind models of the same weight class; clothing and weapons use models of the same type. Additional looks in Items and equipment are available when connected. Only you see these changes; other players keep seeing the original model. Select an inventory item and open the 3D tab.");
+EN.set("Меняет 3D-модель предметов на вашем персонаже: броню — на любую модель Morrowind её весового класса, одежду и оружие — на модели того же типа, плюс дополнительные облики из раздела «Предметы и снаряжение», если они подключены. Облик видите только вы: другие игроки видят прежнюю модель. Выберите предмет в инвентаре — вкладка «3D».","Customize 3D equipment on your character: armor can use Morrowind models of the same weight class; clothing and weapons use models of the same type. Only you see these changes; other players keep seeing the original model. Select an inventory item and open the 3D tab.");
 EN.set("Выберите 2D-карточку персонажа или 3D-инвентарь. В режиме 2D модели Morrowind продолжают работать в игровом мире, а персонаж и значки предметов в инвентаре остаются двумерными. Paperdoll Enhanced улучшает 2D-карточку.","Choose a 2D paperdoll or a 3D inventory. In 2D mode, Morrowind models remain active in the game world, while the inventory character and item icons stay two-dimensional. Paperdoll Enhanced improves the 2D paperdoll.");
 EN.set("Работает без модов · улучшают:","Works without mods · enhanced by:");
 EN.set("Перерисовывает 2D-облики в высоком разрешении (женские персонажи)","Repaints the 2D looks in high resolution (female characters)");
@@ -468,6 +466,19 @@ export function emcText(value) {
 }
 
 EN.set("Предметы и снаряжение","Items and equipment");
+EN.set('3D-модели мира', 'World 3D models');
+EN.set('3D-ресурсы Morrowind подключены', 'Morrowind 3D assets connected');
+EN.set('Растительность и грядки', 'Vegetation and crop beds');
+EN.set('Живые пруды', 'Living ponds');
+EN.set('У прудов есть объёмное дно, пологие берега и прибрежная растительность. У домов берег огибает стены. Требуется улучшенная вода.', 'Ponds have shaped beds, sloping banks and shoreline vegetation. Their banks curve around walls. Requires Enhanced Water.');
+EN.set('Автор: SquidKamer (Low Poly Trees)', 'Author: SquidKamer (Low Poly Trees)');
+EN.set('Ресурсы Morrowind: Bethesda Game Studios', 'Morrowind assets: Bethesda Game Studios');
+EN.set('Обновлённые деревья, кусты и растения открытого мира используют настройку «Пикселизация ландшафта». Часть растительности и грядок использует модели DFO Online.', 'Updated outdoor trees, shrubs and plants use Landscape pixelation. Selected vegetation and crop beds use DFO Online models.');
+EN.set('Заменяет кучки сокровищ и отдельные находки в подземельях объёмными моделями, включая монеты, украшения, книги и снаряжение.', 'Replaces dungeon treasure piles and individual finds with 3D models, including coins, jewelry, books and equipment.');
+EN.set('Реквизит поселений и выпавшие предметы', 'Settlement props and dropped items');
+EN.set('Переключатель также управляет расставленной мебелью, посудой, инструментами и другими предметами в поселениях. Часть моделей встроена, остальным нужны ресурсы Morrowind.', 'This toggle also controls placed furniture, tableware, tools and other settlement props. Some models are built in. Other models require Morrowind assets.');
+EN.set('3D-декор подземелий', '3D dungeon decor');
+EN.set('Заменяет спрайты мебели, инструментов, останков и растений в подземельях. Растения используют настройку «Пикселизация ландшафта», реквизит — «Предметы и декор».', 'Replaces dungeon sprites for furniture, tools, remains and plants. Plants use Landscape pixelation, while props use Objects and decor.');
 EN.set("Комплекты снаряжения из TES 5","Equipment sets from TES 5");
 EN.set("Улучшенные секиры","Improved battleaxes");
 EN.set("Броня","Armor");

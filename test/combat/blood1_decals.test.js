@@ -607,7 +607,7 @@ test('BLOOD1a: the collider is a GETTER, and the mark survives the world being s
   }
 });
 
-test('BLOOD1a/BLOOD2b: the mark wears the PORT’S OWN ART, made at boot - and the port still ships no blood picture', () => {
+test('Blood marks use the shared DFO atlas and keep the splash frame for gibs', () => {
   const src = readFileSync(new URL('../../src/scenes/hitEffects.js', import.meta.url), 'utf8');
   // BLOOD1a wore the splash's settled frame. BLOOD2b makes an atlas at
   // boot (bloodArt.js) - the mark takes NOTHING from the splash now but
@@ -618,14 +618,13 @@ test('BLOOD1a/BLOOD2b: the mark wears the PORT’S OWN ART, made at boot - and t
   assert.match(mk, /function useArt\(archive, record\) \{/, 'the frame count is no longer the mark’s business');
   assert.match(mk, /_gibArt = \{ archive, record \};/, 'the chunks still take the splash’s record');
   assert.doesNotMatch(mk, /_texKey/, 'no splash frame key remains');
-  // the atlas: uploaded ONCE through the renderer's own cache, by one
-  // key every host spells the same, LINEAR so a splat's edge is soft
-  assert.match(mk, /_atlasTex = renderer\.uploadTexture\(BLOOD_ATLAS_ARCHIVE, BLOOD_ATLAS_RECORD, atlas\(\), \{ smooth: true \}\) \?\? null;/);   // BLOOD AUDIT 4: built when first worn
+  assert.match(mk, /surfaceTexture = renderer\.uploadTexture\(BLOOD_ATLAS_ARCHIVE, 'surface-material', sheet, \{ clamp: true \}\);/);
+  assert.match(mk, /_batch\.bloodSurface = !!surfaceTexture;/);
+  assert.match(mk, /_atlasTex = renderer\.uploadTexture\(BLOOD_ATLAS_ARCHIVE, BLOOD_ATLAS_RECORD, pixelBloodAtlas\(\), \{ clamp: true \}\) \?\? null;/);
   assert.match(mk, /const markTexture = texture \?\? \(\(\) => _atlasTex\);/);
-  // the port ships NO blood picture: the only archive named is the
-  // classic one the splash already reads out of the player's ARENA2
+  // The splash still reads the classic archive from the player's ARENA2.
   const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
-  assert.ok(!/public\/art|\.png|BloodPool|Gibs|Corpseplosion/i.test(code), 'no art asset, ours or anybody else’s');
+  assert.ok(!/public\/art|\.png|BloodPool|Gibs|Corpseplosion/i.test(code), 'the splash host does not load surface art');
 });
 
 test('BLOOD1a by source: FOUR HOSTS, one spelling - the switch bag, the draw under the billboards, the shift on the call they already make', () => {
@@ -2718,7 +2717,7 @@ test('BLOOD2b: a mark wears a cell of its KIND, is born a fresh red of its own, 
   fx.showBloodSplash(0, [0, 1, 0], null, { damage: 80, maxHealth: 40, fromPlayer: true, heavy: false, throw: [0.001, 0] });
   const ds = marks._pool().decals();
   assert.equal(ds.length, 24, 'the top rung, every drop landed somewhere');
-  assert.deepEqual(uploads, [{ archive: BLOOD_ATLAS_ARCHIVE, record: BLOOD_ATLAS_RECORD, w: ATLAS_SIZE, opts: { smooth: true } }], 'the atlas, uploaded ONCE with the first mark, smooth');
+  assert.deepEqual(uploads, [{ archive: BLOOD_ATLAS_ARCHIVE, record: BLOOD_ATLAS_RECORD, w: ATLAS_CELLS * 32, opts: { clamp: true } }], 'the fallback atlas uploads once with nearest sampling');
   const pool = ds.find((d) => d.pos[0] === 0 && d.pos[2] === 0 && d.normal[1] > 0);
   assert.equal(pool.uv.kind, 'pool', 'the pool wears a pool');
   assert.ok(ds.some((d) => d.stretch > 1.5 && d.uv.kind === 'streak'), 'a drop that flew wears a streak');
@@ -3576,7 +3575,7 @@ test('BLOOD2e: blood on the lens - a real blow throws drops that slide and fade,
   const spat = hud.indexOf("if (blow && bloodScreenOn() && lastHealthLostPercent() >= SCREEN_SPATTER_MIN) playerBloodScreen.spatter(lastHealthLostPercent(), bloodAtlas());");
   assert.ok(hud.indexOf('const blow = playerDamageFlash.takeBlow();') > 0 && hud.indexOf('const blow = playerDamageFlash.takeBlow();') < spat, 'BLOOD AUDIT 5: and a BLOW - the RemoveHealth latch, read once, before the amount');
   const tick = hud.indexOf('playerBloodScreen.tick(dt);');
-  const draw = hud.indexOf('playerBloodScreen.draw(renderer, canvas, renderer.uploadTexture(BLOOD_ATLAS_ARCHIVE, BLOOD_ATLAS_RECORD, bloodAtlas(), { smooth: true }));');
+  const draw = hud.indexOf('playerBloodScreen.draw(renderer, canvas, renderer.uploadTexture(BLOOD_ATLAS_ARCHIVE, BLOOD_ATLAS_RECORD, pixelBloodAtlas(), { clamp: true }));');
   const detector = hud.indexOf('const rig = updateHudVitals(');
   const artReturn = hud.indexOf('  if (!art) return;');
   assert.ok(detector > 0 && spat > detector && tick > spat && draw > tick && draw < artReturn, 'after the detector, before the art return');
@@ -3624,7 +3623,7 @@ test('BLOOD2f: the wet float rides the slot - one fresh, falling as the square w
   assert.ok(print && print.wet === 1);
 });
 
-test('BLOOD2f: the lane glints a wet mark - the lamp and the sun seen in it at the wet gloss, scaled by the wetness, nothing when dry; the classic set does not know the float', () => {
+test('BLOOD2f: enhanced lighting adds wet highlights and classic lighting uses wetness for the surface tint', () => {
   assert.ok(EL_WET_GLOSS > F_SPEC_GLOSS * 2 && EL_WET_STRENGTH > F_SPEC_STRENGTH * 4, 'far tighter and far brighter than stone');
   assert.equal(EL_WET_GLOSS, 64); assert.equal(EL_WET_STRENGTH, 0.55);   // BLOOD3: Schlick took the head-on case to 4%, so what is left is the grazing band
   // the attribute, the varying
@@ -3635,7 +3634,8 @@ test('BLOOD2f: the lane glints a wet mark - the lamp and the sun seen in it at t
   assert.match(r, /gl\.vertexAttribPointer\(3, 1, gl\.FLOAT, false, DECAL_STRIDE, 36\);/, 'the tenth float, after the colour');
   assert.match(r, /gl\.vertexAttribPointer\(2, 4, gl\.FLOAT, false, DECAL_STRIDE, 20\);\s*\n\s*gl\.enableVertexAttribArray\(3\);/);
   const classicFs = r.slice(r.indexOf('const DECAL_FS = `'), r.indexOf('`;', r.indexOf('const DECAL_FS = `')));
-  assert.doesNotMatch(classicFs, /vWet/, 'the classic set has no specular at all - the float means nothing to it');
+  assert.match(classicFs, /surfaceBloodColour\(t\.rgb, vWet, vColor\.rgb\)/);
+  assert.doesNotMatch(classicFs, /sunGlint|wetFresnel/, 'classic lighting has no specular response');
   // the lane's term
   assert.match(F_DECAL_FS, /in float vWet;/);
   assert.match(F_DECAL_FS, /lit \+= glint \+ sunGlint;/, 'added AFTER the albedo multiply - a highlight is the light’s colour');
@@ -3643,7 +3643,8 @@ test('BLOOD2f: the lane glints a wet mark - the lamp and the sun seen in it at t
   // gloss, the ONE sun visibility, skipped entirely when dry - and takes
   // its Fresnel at ITS OWN half-vector, not at a view angle hoisted out
   // in front of every light.
-  assert.match(F_DECAL_FS, /vec3 sunGlint = vec3\(0\.0\);\s*\n\s*if \(sheen > 0\.0\) \{\s*\n\s*vec3 V = normalize\(uCamPos - vWorld\);\s*\n\s*vec3 H = normalize\(uLightDir \+ V\);\s*\n\s*sunGlint = uDecalSun \* \(pow\(max\(dot\(n, H\), 0\.0\), 64\.0\) \* 0\.55 \* sheen \* wetFresnel\(dot\(V, H\)\) \* sunVis\);/, 'the sun glint: Blinn-Phong at the wet gloss, Schlick at its own half-vector, on the ONE sun visibility (BLOOD AUDIT 5)');
+  assert.match(F_DECAL_FS, /elWetPow = mix\(150\.0, 22\.0, material\.g \* material\.g\);/, 'surface roughness changes the wet highlight');
+  assert.match(F_DECAL_FS, /vec3 sunGlint = vec3\(0\.0\);\s*\n\s*if \(sheen > 0\.0\) \{\s*\n\s*vec3 V = normalize\(uCamPos - vWorld\);\s*\n\s*vec3 H = normalize\(uLightDir \+ V\);\s*\n\s*sunGlint = uDecalSun \* \(pow\(max\(dot\(n, H\), 0\.0\), elWetPow\) \* 0\.55 \* sheen \* wetFresnel\(dot\(V, H\)\) \* sunVis\);/, 'the sun glint uses the material gloss, its own half-vector and the shared sun visibility');
   // BLOOD AUDIT 5: ONE lantern loop for the diffuse and the glint - the
   // same shadow answer for both (a mark in a contact shadow is
   // glint-shadowed too), the pow skipped where the mark is dry

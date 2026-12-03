@@ -67,7 +67,7 @@ function makePreview(context, { id, archive, record, variant, size, base, mesh, 
   context.uploadRecord(archive, record);
   const batch = context.renderer.createBillboardBatch(archive, record, size, [base]);
   try {
-    if (archive === RANDOM_TREASURE_ARCHIVE) return markTreasurePile(batch, base);
+    if (archive === RANDOM_TREASURE_ARCHIVE) return markTreasurePile(batch, base, undefined, true);
     mountTorchBatch(batch, [base], context.collider, { only: ['dungeon'] });
     return markDungeonProp(batch, [base], variant);
   } catch (error) {

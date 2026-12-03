@@ -355,8 +355,8 @@
   {
     "name": "LPT1-B4-no-cull",
     "file": "src/systems/lowPolyTreesAssets.js",
-    "old": "      const visible = cullNear(gathered, planes, vis);",
-    "new": "      const visible = cullNear(gathered, null, vis);",
+    "old": "      const visible = cullNear(gathered, planes, vis, ex, ez);",
+    "new": "      const visible = cullNear(gathered, null, vis, ex, ez);",
     "tests": [
       "test/systems/lpt1_lowpolytrees.test.js"
     ]

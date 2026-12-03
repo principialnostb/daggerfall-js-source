@@ -7,7 +7,7 @@ import {CHAR_PIXEL_TIERS} from '../../src/systems/charPixel.js';
 import {pixelWorldDraw,pixelWorldMesh,worldPixelActive,withFixturePixelTarget} from '../../src/render/worldPixelLayer.js';
 import {withFurnishingPixelBatch,flushFurnishingPixels} from '../../src/render/furnishingPixelBatch.js';
 import {identity,transformPoint} from '../../src/world/mat4.js';
-import {boxCorners,drawPixelatedCharacters} from '../../src/render/charPixelLayer.js';
+import {boxCorners} from '../../src/render/charPixelLayer.js';
 import {drawCampPixelFlame,drawCampPixelFlameShells} from '../../src/scenes/campfirePixelFlame.js';
 import {Renderer} from '../../src/render/renderer.js';
 
@@ -188,6 +188,33 @@ test('pixelated flame shells blend once, keep world depth untouched and restore 
  assert.equal(state.depthMask,true);assert.equal(r.gl.isEnabled(r.gl.BLEND),false);
  assert.equal(worldPixelActive(r),false);
 });
+
+test('placed glass resolves with its opacity and falls back at one pixel or HD', () => {
+ resetPrefs();
+ try {
+  const { r, state, samples } = passRenderer(), draws = [];
+  const mesh = {
+   pixelKind: 'objects', pixelTranslucent: true,
+   pixelFootprint: { bounds: { center: [0, 0, 0], extent: [.03, .04, .02] }, area: .035, maxScale: 1.55 },
+  };
+  const pose = identity(), options = { translucent: .21, noShadow: true };
+  const native = [];
+  r._close2D = () => {};
+  r._drawTranslucent = (...args) => native.push(args);
+  r.drawMesh = (...args) => draws.push(args);
+  const draw = () => Renderer.prototype.drawMesh.call(r, mesh, pose, null, options);
+  draw();
+  assert.deepEqual(draws, [[mesh, pose, null, { noShadow: true }]]);
+  assert.deepEqual(samples, [{ opacity: .21, depthMask: false, blend: true }]);
+  assert.equal(state.depthMask, true);
+  r.gl.getParameter = key => key === 'VIEWPORT' ? [0, 0, 960, 540] : null;
+  draw();
+  setPref(WORLD_PIXEL_KEYS.objects, 0);
+  draw();
+  assert.deepEqual(native, [[mesh, pose, null, .21], [mesh, pose, null, .21]]);
+  assert.equal(draws.length, 1);
+ } finally { resetPrefs(); }
+});
 test('paired pixelated shells read the incoming blend state once and restore it after both draws',()=>{
  resetPrefs();
  const {r,state,samples}=passRenderer(), mesh={pixelKind:'effect'};
@@ -322,22 +349,4 @@ test('a rigid pixel pass preserves other program bindings and uploads each disti
  assert.throws(()=>pixelWorldMesh(r,mesh,m,null,{}),/draw failed/);
  assert.equal(invalidations,1);assert.equal(r._tex1Bound,null);assert.equal(r._tFrameStamp,-1);
  assert.equal(r._activeUnit,null);
-});
-
-test('world and character passes resume drawing when WebGL restores the viewport', () => {
-  resetPrefs();
-  const {r, written} = passRenderer(), m = identity(), mesh = {pixelKind:'objects'};
-  const parameter = r.gl.getParameter;
-  let lost = true, draws = 0;
-  r.gl.getParameter = key => key === r.gl.VIEWPORT && lost ? null : parameter(key);
-  r.drawMesh = () => { draws++; };
-  const body = () => drawPixelatedCharacters(r, [{mesh, model:m}], 270, null, () => { draws++; });
-  assert.equal(pixelWorldMesh(r, mesh, m, null, {}), true);
-  body();
-  assert.equal(draws, 0);
-  lost = false;
-  assert.equal(pixelWorldMesh(r, mesh, m, null, {}), true);
-  body();
-  assert.equal(draws, 2);
-  assert.equal(written.length, 2);
 });

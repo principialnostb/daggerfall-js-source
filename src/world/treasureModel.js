@@ -1,16 +1,32 @@
 import { MeshBench, box, prism } from './ships/galleonMesh.js';
+import { FURNISHING_PAINT } from './furnishingPaintSlots.js';
 import { dfLook } from './dfLook.js';
 import { placedWaterSourcePaints } from './placedWaterSources.js';
 import { townSignPaints } from './townSignModels.js';
 import { yardPropPaints } from './townYardProps.js';
 import { marketPropPaints } from './townMarketProps.js';
+import { gardenTreePaints } from './gardenTrees.js';
+import { gardenFlowerPaints } from './gardenFlowers.js';
+import { approvedGardenPaints } from './approvedGardenProps.js';
+import { cabbagePaints } from './gardenCabbage.js';
+import { cerealPaints } from './gardenCereal.js';
+import { floweringCropPaints } from './gardenFloweringCrops.js';
+import { herbCropPaints } from './gardenHerbCrops.js';
+import { templeCropPaints } from './gardenTempleCrops.js';
+import { remainingPlantPaints } from './gardenRemainingPlants.js';
+import { outdoorStonePaints } from './outdoorStoneProps.js';
+import { groundShovelPaints } from './groundShovel.js';
+import { outdoorStoragePaints } from './outdoorStorageProps.js';
+import { outdoorFishAndPipePaints } from './outdoorFishAndPipes.js';
+import { outdoorYardToolPaints } from './outdoorYardTools.js';
+import { outdoorMarketPaints } from './outdoorMarketProps.js';
 import { dampPostPaint, DAMP_POST_WOOD } from './shorePost.js';
 import { WORKSHOP_WOOD, workshopWoodPaints } from './dungeonWorkshopWood.js';
 import { SLAB_STONE, slabStonePaint } from './dungeonSlabStone.js';
 import { STAINED_PRESS_IRON, STAINED_TABLE_STONE, stainedTablePaint } from './dungeonTortureTable.js';
 
 export const TREASURE_ART = 38343;
-export const FURNISHING_PAINT = { plank: 110, glass: 111, glassEdge: 112, wicker: 113, bone: 114, dryReeds: 125, greenReeds: 126, rackWood: 127, shoreStone: 128, hay: 154 };
+export { FURNISHING_PAINT };
 const LINEN = 0, LEATHER = 1, STEEL = 2, WOOD = 3, GOLD = 4, ROPE = 5, GLASS = 6, CLOTH = 7, RED = 8;
 const DARK_CHEST = 11;
 const palettes = [
@@ -74,6 +90,21 @@ const recipes = new Map([
   ...townSignPaints.recipes,
   ...yardPropPaints.recipes,
   ...marketPropPaints.recipes,
+  ...gardenTreePaints.recipes,
+  ...gardenFlowerPaints.recipes,
+  ...approvedGardenPaints.recipes,
+  ...cabbagePaints.recipes,
+  ...cerealPaints.recipes,
+  ...floweringCropPaints.recipes,
+  ...herbCropPaints.recipes,
+  ...templeCropPaints.recipes,
+  ...remainingPlantPaints.recipes,
+  ...outdoorStonePaints.recipes,
+  ...groundShovelPaints.recipes,
+  ...outdoorStoragePaints.recipes,
+  ...outdoorFishAndPipePaints.recipes,
+  ...outdoorYardToolPaints.recipes,
+  ...outdoorMarketPaints.recipes,
 ]);
 
 // Derived paints read their source through the same bank. Only the mesh's actual records go to the GPU.

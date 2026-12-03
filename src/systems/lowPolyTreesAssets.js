@@ -31,6 +31,8 @@ import {
 import { toColor32 } from '../formats/color32Order.js';
 import { classicRecordRgba } from '../formats/derivedTexture.js';
 import { TreeLibraryGpu } from '../render/lowPolyTreesRender.js';
+import { wildShrubPicture, replaceWildShrubs } from '../world/floweringWildShrub.js';
+import { replaceRegionalWoodland, regionalPlantAtlas } from '../world/woodlandReplacements.js';
 import { addVillageTreeLibrary, TREE_LIBRARY_URL, TREE_STUDY_URL, WOODLAND_MESH_URL, WOODLAND_INK_URL, unpackWoodlandMesh, VILLAGE_TREE_ATLAS, villageTreePicture } from '../world/tamriel/villageTrees.js';
 import { BUILD_RETRY_MS } from '../world/streamingWorld.js'; // AUDIT BANTHA1 TREE-6: a failed load's re-asks
 
@@ -196,6 +198,12 @@ export function createLowPolyTrees({
   /** The atlas's CPU picture, painted (again, if it was let go) - BANTHA1: or a set's own picture, decoded. */
   async function paintPic(entry) {
     if (entry.pic) return entry.pic;
+    const regional = regionalPlantAtlas(entry.name);
+    const shrub = regional ? { ...topDownOf(regional), missing: 0 } : wildShrubPicture(entry.name);
+    if (shrub) {
+      entry.picAt = now();
+      return entry.pic = shrub;
+    }
     if (entry.name.startsWith(VILLAGE_TREE_ATLAS)) {
       entry.picAt = now();
       return entry.pic = villageTreePicture(entry.name, studyPixels, woodlandPixels);
@@ -329,6 +337,7 @@ export function createLowPolyTrees({
           if (treeSet)
             lpt = await treeSet.load(); // BANTHA1: a set's own trees
           else {
+            let library = null;
             const [j, tb, ab] = await Promise.all([
               fetchBytes(LPT_TREES_JSON_URL),
               fetchBytes(LPT_TREES_BIN_URL),
@@ -347,12 +356,14 @@ export function createLowPolyTrees({
                 woodlandPixels = additional?.[1];
                 const extended = addVillageTreeLibrary(index, tb, meshes, additional?.[0], true);
                 studyPixels = study;
-                lpt = readLowPolyTrees(extended.json, extended.data, ab, extended.sources);
+                library = readLowPolyTrees(extended.json, extended.data, ab, extended.sources);
               } catch (err) {
                 warn('[trees] Helbenar library unavailable: ' + err);
               }
             }
-            lpt ??= readLowPolyTrees(index, tb, ab);
+            library ??= readLowPolyTrees(index, tb, ab);
+            library = await stepped(replaceWildShrubs(library));
+            lpt = villageTrees ? await stepped(replaceRegionalWoodland(library)) : library;
           }
           if (destroyed) {
             lpt = null;
@@ -380,7 +391,8 @@ export function createLowPolyTrees({
     proto(archive, record) {
       const custom = lpt?.protos.get(`${archive}_${record}_helbenar`);
       if (custom) return custom;
-      return lptProto(lpt, archive, record);
+      const base = lptProto(lpt, archive, record);
+      return base?.seasonalFallback && sourceOf(base) ? base.seasonalFallback : base;
     },
     /** The source a prototype is painted under now. */
     sourceOf,
@@ -537,7 +549,7 @@ export function createLowPolyTrees({
           });
         }
       }
-      const visible = cullNear(gathered, planes, vis);
+      const visible = cullNear(gathered, planes, vis, ex, ez);
       vis = visible.data;
       if (visible.count || shown) gpu.setInstances(vis, visible.count); // AUDIT BANTHA1 TREE-9/PERF-10: none to show, none shown - no upload
       shown = visible.count;

@@ -1670,8 +1670,8 @@
   {
     "name": "BLOOD2b-the-atlas-is-sampled-nearest",
     "file": "src/combat/blood/bloodMarks.js",
-    "old": "      _atlasTex = renderer.uploadTexture(BLOOD_ATLAS_ARCHIVE, BLOOD_ATLAS_RECORD, atlas(), { smooth: true }) ?? null;",
-    "new": "      _atlasTex = renderer.uploadTexture(BLOOD_ATLAS_ARCHIVE, BLOOD_ATLAS_RECORD, atlas()) ?? null;",
+    "old": "      _atlasTex = renderer.uploadTexture(BLOOD_ATLAS_ARCHIVE, BLOOD_ATLAS_RECORD, pixelBloodAtlas(), { clamp: true }) ?? null;",
+    "new": "      _atlasTex = renderer.uploadTexture(BLOOD_ATLAS_ARCHIVE, BLOOD_ATLAS_RECORD, pixelBloodAtlas(), { clamp: true, smooth: true }) ?? null;",
     "tests": [
       "test/combat/blood1_decals.test.js"
     ]
@@ -2095,7 +2095,7 @@
   {
     "name": "AUDIT4-dried-is-the-old-multiply",
     "file": "src/combat/blood/bloodArt.js",
-    "old": "export const DRIED_TINT = Object.freeze([0.3, 0.13, 0.09, 1]);",
+    "old": "export const DRIED_TINT = Object.freeze([0.20, 0.077, 0.058, 1]);",
     "new": "export const DRIED_TINT = Object.freeze([0.5, 0.36, 0.34, 1]);",
     "tests": [
       "test/combat/blood1_decals.test.js"
@@ -2734,8 +2734,8 @@
   {
     "name": "AUDIT5-the-sun-map-is-read-twice",
     "file": "src/render/enhancedLighting.js",
-    "old": "    sunGlint = uDecalSun * (pow(max(dot(n, H), 0.0), ${EL_WET_GLOSS}.0) * ${glslFloat(EL_WET_STRENGTH)} * sheen * wetFresnel(dot(V, H)) * sunVis);",
-    "new": "    sunGlint = uDecalSun * (pow(max(dot(n, H), 0.0), ${EL_WET_GLOSS}.0) * ${glslFloat(EL_WET_STRENGTH)} * sheen * wetFresnel(dot(V, H)) * cloudShadowAt(vWorld) * sunShadowAt(vWorld, n));",
+    "old": "    sunGlint = uDecalSun * (pow(max(dot(n, H), 0.0), elWetPow) * ${glslFloat(EL_WET_STRENGTH)} * sheen * wetFresnel(dot(V, H)) * sunVis);",
+    "new": "    sunGlint = uDecalSun * (pow(max(dot(n, H), 0.0), elWetPow) * ${glslFloat(EL_WET_STRENGTH)} * sheen * wetFresnel(dot(V, H)) * cloudShadowAt(vWorld) * sunShadowAt(vWorld, n));",
     "tests": [
       "test/combat/blood1_decals.test.js"
     ]

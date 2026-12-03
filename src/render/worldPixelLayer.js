@@ -110,11 +110,13 @@ export function pixelWorldDraw(r,kind,mesh,m,draw,opacity=1,alphaState=null,onEm
   if (target.framebuffer === undefined) target.framebuffer = world.framebuffer;
  }
  const vp=target.viewport ??= pixelViewport(r.gl);
- if (!vp) return true;
- if(blockPixels(vp[3],rows)<=1&&!mesh?.pixelFootprint){ if(grouped) flushFurnishingPixels(r); return false; }
+ const baseBlock=blockPixels(vp[3],rows);
+ if(baseBlock<=1&&!mesh?.pixelFootprint){ if(grouped) flushFurnishingPixels(r); return false; }
  const footprint=mesh?.pixelFootprint;
  const center = footprint ? footprint.bounds.center : mesh?.bounds;
  const corners = center ? worldCorners(r, m, center, footprint?.bounds.extent) : null;
+ // A one-pixel translucent draw still needs the native material's blending.
+ if(opacity<1 && baseBlock<=1 && pixelLayout(r,vp,rows,corners,footprint).px<=1)return false;
  if(mesh?.pixelKind==='effect' && fixtureHidden(r,corners,blockPixels(vp[3],rows)+1))return true;
  if (grouped && world) {
   const empty = onEmptyCoverage ? () => { flushFurnishingPixels(r); onEmptyCoverage(); } : null;
@@ -165,9 +167,14 @@ export function pixelWorldDraw(r,kind,mesh,m,draw,opacity=1,alphaState=null,onEm
 }
 
 export function pixelWorldMesh(r,mesh,m,remap,options){
- if(options.translucent>0||(mesh?.pixelKind!=='objects' && mesh?.pixelKind!=='landscape' && mesh?.pixelKind!=='pond')){
+ const translucent=options.translucent>0;
+ if((translucent&&!mesh?.pixelTranslucent)||(mesh?.pixelKind!=='objects' && mesh?.pixelKind!=='landscape' && mesh?.pixelKind!=='pond')){
   if(!active.has(r) && r._furnishingPixelBatch) flushFurnishingPixels(r);
   return false;
+ }
+ if(translucent){
+  const draw=()=>r.drawMesh(mesh,m,remap,{noShadow:options.noShadow});
+  return pixelWorldDraw(r,mesh.pixelKind,mesh,m,draw,options.translucent,null,null,true);
  }
  // Even a mesh with no resolved colour can cast a visible shadow.
  const onEmptyCoverage = !mesh.wl && !mesh.prepass && mesh.vao && mesh.subMeshes?.length ? () => {

@@ -182,8 +182,8 @@
   {
     "name": "AUDITBLOOD3-the-meniscus-is-a-dent-rather-than-a-bank",
     "file": "src/render/enhancedLighting.js",
-    "old": "    n = normalize(n - slope * ${glslFloat(BLOOD_MENISCUS)});",
-    "new": "    n = normalize(n + slope * ${glslFloat(BLOOD_MENISCUS)});",
+    "old": "    else n = normalize(n - slope * ${glslFloat(BLOOD_MENISCUS)});",
+    "new": "    else n = normalize(n + slope * ${glslFloat(BLOOD_MENISCUS)});",
     "tests": [
       "test/combat/blood1_decals.test.js"
     ]
@@ -218,8 +218,8 @@
   {
     "name": "AUDITBLOOD3-the-suns-glint-drops-its-Fresnel",
     "file": "src/render/enhancedLighting.js",
-    "old": "    sunGlint = uDecalSun * (pow(max(dot(n, H), 0.0), ${EL_WET_GLOSS}.0) * ${glslFloat(EL_WET_STRENGTH)} * sheen * wetFresnel(dot(V, H)) * sunVis);",
-    "new": "    sunGlint = uDecalSun * (pow(max(dot(n, H), 0.0), ${EL_WET_GLOSS}.0) * ${glslFloat(EL_WET_STRENGTH)} * sheen * sunVis);",
+    "old": "    sunGlint = uDecalSun * (pow(max(dot(n, H), 0.0), elWetPow) * ${glslFloat(EL_WET_STRENGTH)} * sheen * wetFresnel(dot(V, H)) * sunVis);",
+    "new": "    sunGlint = uDecalSun * (pow(max(dot(n, H), 0.0), elWetPow) * ${glslFloat(EL_WET_STRENGTH)} * sheen * sunVis);",
     "tests": [
       "test/combat/blood1_decals.test.js"
     ]
@@ -254,8 +254,8 @@
   {
     "name": "AUDITBLOOD3-F9-the-meniscus-dial-reaches-GLSL-bare-so-a-round-value-breaks-the-shader",
     "file": "src/render/enhancedLighting.js",
-    "old": "    n = normalize(n - slope * ${glslFloat(BLOOD_MENISCUS)});",
-    "new": "    n = normalize(n - slope * ${BLOOD_MENISCUS});",
+    "old": "    else n = normalize(n - slope * ${glslFloat(BLOOD_MENISCUS)});",
+    "new": "    else n = normalize(n - slope * ${BLOOD_MENISCUS});",
     "tests": [
       "test/combat/blood1_decals.test.js"
     ]

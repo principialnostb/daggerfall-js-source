@@ -2,6 +2,7 @@ import { dungeonChainRecords } from '../world/dungeonChainModel.js';
 import { dungeonRemainsRecords } from '../world/dungeonRemainsModel.js';
 import { treasurePreviewRecords } from '../world/treasureModel.js';
 import { dungeonFurnishingRecords } from '../world/dungeonFurnishings.js';
+import { dungeonRdbPropRecords, fixedDungeonLootRecords } from '../world/dungeonRdbArt.js';
 import { dungeonCaveRecords } from '../world/dungeonCaveProps.js';
 import { RANDOM_TREASURE_ARCHIVE } from '../systems/loot/lootDataTables.js';
 import { violetSarcophagusShells } from '../world/dungeonSarcophagus.js';
@@ -52,6 +53,8 @@ export const decorPreviewGroups = [
   ['Лут', treasurePreviewRecords().map(([record, parts]) => [
     RANDOM_TREASURE_ARCHIVE + ':' + record, parts.split(' ').map(part => lootNames[part]).join(', '),
   ])],
+  ['Реквизит RDB', dungeonRdbPropRecords],
+  ['Фиксированный лут', fixedDungeonLootRecords.map(([record, label]) => [RANDOM_TREASURE_ARCHIVE + ':' + record, label])],
   ['Освещение', [
     ...lights.map((name, record) => ['210:' + record, name]),
     ['190:3', 'Факел на стойке'], ['200:7', 'Фонарь на длинной цепи'],

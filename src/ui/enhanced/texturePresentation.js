@@ -84,7 +84,8 @@ function appendTextureActions(tile, id, render) {
   const pack = MOD_PACKS.find(pack => pack.feature === id);
   if (!pack) return;
   const state = modPackState(pack.id);
-  tile.append(node('p', 'meta emc-credits', local('Автор уточняется · Интеграция: BLOODBATH', 'Author unconfirmed · Integration: BLOODBATH')));
+  const credit = pack.author ? local(`Автор: ${pack.author}`, `Author: ${pack.author}`) : local('Автор уточняется', 'Author unconfirmed');
+  tile.append(node('p', 'meta emc-credits', local(`${credit} · Интеграция: BLOODBATH`, `${credit} · Integration: BLOODBATH`)));
   tile.append(node('p', 'meta emc-status', state.connected
     ? local(`Пакет EMC подключён · файлов: ${state.count}`, `EMC pack connected · files: ${state.count}`)
     : local('Отдельный пакет EMC не подключён', 'Separate EMC pack not connected')));
