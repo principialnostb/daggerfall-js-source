@@ -36,7 +36,11 @@ what the picture wore. A picture with no outfit yet keeps the wardrobe (`Morrowi
   dress bodice and sleeves in the bind pose. The straps follow the ankle contour and leave the foot open. The
   bodice overlaps the sleeve caps at the shoulder seam. The back hem has room for the calf during a step. The bake
   retains the original weights, textures and skin coverage rules.
-  Outfit 387 also has raised boot cuffs that meet the exposed shins.
+- Outfit 387 has raised boot cuffs that meet the exposed shins. Its vest and shoulder panels share the fitting offset
+  at their seam. The shoulder flaps on 388 and 389 follow the upper arms more closely. The bodice and sleeves on
+  398 share a shoulder fitting offset through their seam and retain the open neckline.
+  The tunics on 381 and 383 have more room at the shoulders. The shared Breton and Nord tunic keeps clearance
+  around the armholes. The kilt on 387 and dress on 398 give the leading leg room during a step.
 
 ## Daggerfall Unity
 

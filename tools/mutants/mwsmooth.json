@@ -12,8 +12,8 @@
   {
     "name": "MWSMOOTH-skinned-normals-left-unposed",
     "file": "src/formats/morrowind/mwFirstPerson.js",
-    "old": "      fns.skinBatch(p.batch, skeleton, pose, mats, p.positions, normals ?? null);   // MW-SMOOTH: and its normals",
-    "new": "      fns.skinBatch(p.batch, skeleton, pose, mats, p.positions, null);   // MW-SMOOTH: and its normals",
+    "old": "      fns.skinBatch(fitted.batch, skeleton, pose, mats, p.positions, normals ?? null);   // MW-SMOOTH: and its normals",
+    "new": "      fns.skinBatch(fitted.batch, skeleton, pose, mats, p.positions, null);   // MW-SMOOTH: and its normals",
     "tests": [
       "test/formats/morrowind/mwsmooth.test.js"
     ]
@@ -21,7 +21,7 @@
   {
     "name": "MWSMOOTH-rigid-normals-left-unposed",
     "file": "src/formats/morrowind/mwFirstPerson.js",
-    "old": "      if (normals && p.sourceNormals) placeNormalsAtBone(p.sourceNormals, placed, p.mirrored, normals);   // MW-SMOOTH",
+    "old": "      if (normals && fitted.sourceNormals) placeNormalsAtBone(fitted.sourceNormals, placed, p.mirrored, normals);   // MW-SMOOTH",
     "new": "",
     "tests": [
       "test/formats/morrowind/mwsmooth.test.js"
@@ -104,8 +104,8 @@
   {
     "name": "MWSMOOTH-the-hung-part-lit-by-its-bone",
     "file": "src/formats/morrowind/mwFirstPerson.js",
-    "old": "      if (normals && p.sourceNormals) placeNormalsAtBone(p.sourceNormals, placed, p.mirrored, normals);   // MW-SMOOTH",
-    "new": "      if (normals && p.sourceNormals) placeNormalsAtBone(p.sourceNormals, at, p.mirrored, normals);   // MW-SMOOTH",
+    "old": "      if (normals && fitted.sourceNormals) placeNormalsAtBone(fitted.sourceNormals, placed, p.mirrored, normals);   // MW-SMOOTH",
+    "new": "      if (normals && fitted.sourceNormals) placeNormalsAtBone(fitted.sourceNormals, at, p.mirrored, normals);   // MW-SMOOTH",
     "tests": [
       "test/formats/morrowind/mwsmooth.test.js"
     ],

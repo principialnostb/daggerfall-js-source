@@ -82,7 +82,8 @@ import { materialName } from '../systems/item/itemInfo.js';
 import { modelLookFor } from '../systems/modelLookSource.js';   // The player's own 3D look of a piece (a leaf)
 import { ARMOR_MATERIAL } from '../systems/armorMaterials.js';
 import { composeWornArmor, composeWornModest, shadowSkinRows, fpWornAdds, mwArmorRecords, mwClothingRecord, CLOTHING_NAME, werewolfRobeOf, firstPersonPartGroup } from '../formats/morrowind/mwItemMap.js';   // WEREWOLF1: the robe and its first-person ladder; NUDE-FLATS: the upper weld
-import { fitThighPlates, fitTrousersUnderGreaves, isGreavesPanel, tuckTrouserCuffs } from '../formats/morrowind/mwBootFit.js';
+import { fitThighPlates, fitTrouserCalves, fitTrousersUnderGreaves, isGreavesPanel, tuckTrouserCuffs } from '../formats/morrowind/mwBootFit.js';
+import { prepareEquipmentFit, prepareShirtFitPoses } from '../formats/morrowind/mwPreparedEquipmentFit.js';
 import { showNudity } from '../characters/nudeFlats.js';   // NUDE-FLATS: Show Nudity, the weld's switch
 import { getPref } from '../systems/uiPrefs.js';   // MW-STEEL1: the Steel Helm switch, read where the worn set is composed
 import { skinMips, skinUseOf, skinUseKey } from '../characters/werewolfSkin.js';   // SHADOW-FANG: the werewolf's skin, a law over its own textures
@@ -2930,6 +2931,8 @@ export function ownBodyPart(add, rows, find) {
   return {
     ...(add.fitBodySlots ? {
       fitMode: add.fitMode,
+      fitBodySlots: add.fitBodySlots,
+      ...(add.fitBothSides ? { fitBothSides: true } : {}),
       trouserEase: add.trouserEase,
       fitSources: sources.filter((b) => add.fitBodySlots.includes(b.slot)),
     } : {}),
@@ -3340,12 +3343,14 @@ async function buildTpBody({
     const bare = bareHeadRows(rows, worn, arm.pieces, werewolf);
     const boundSlots = new Set(arm.pieces.map((p) => p.slot));
     const failedTrousers = worn.adds.filter((row) => worn.shadows.includes(row.missingMeshSkin) && !boundSlots.has(row.slot));
-    const bareLegs = new Set(failedTrousers.map((row) => row.missingMeshSkin));
+    const bareLegs = new Set(failedTrousers
+      .filter((row) => !worn.adds.some((other) => other.partName === row.partName && boundSlots.has(other.slot)))
+      .map((row) => row.missingMeshSkin));
     if (failedTrousers.some((row) => row.wholeTrousers)) {
       for (const slot of worn.shadows.filter((key) => /^(upperleg|knee):/.test(key))) {
         const [region, side] = slot.split(':');
         const part = `${side} ${region === 'upperleg' ? 'upper leg' : region}`;
-        if (!worn.adds.some((row) => row.partName === part)) bareLegs.add(slot);
+        if (!worn.adds.some((row) => row.partName === part && boundSlots.has(row.slot))) bareLegs.add(slot);
       }
     }
     if (bare.length || bareLegs.size) {
@@ -3375,9 +3380,11 @@ async function buildTpBody({
       }
     }
     arm.legWear = worn.adds.filter(row => row.legWear || isGreavesPanel(row));
-    const fittedCuffs = tuckTrouserCuffs(arm, arm.legWear);
-    if (fitThighPlates(arm, arm.legWear) || fittedCuffs) poseAssembly(arm);
+    const fittedCalves = fitTrouserCalves(arm, arm.legWear);
+    if (fitThighPlates(arm, arm.legWear) || fittedCalves) poseAssembly(arm);
     if (fitTrousersUnderGreaves(arm, arm.legWear)) poseAssembly(arm);
+    if (tuckTrouserCuffs(arm, arm.legWear)) poseAssembly(arm);
+    prepareEquipmentFit(arm);
     hangHipLight(arm);   // HT-WAIST: the hook and the anchor, once, on the assembled skeleton
     const cloakUnderRows = [...skinRows, ...worn.adds, ...(betterBodiesPart ? [{ slot: 'betterBodies' }] : [])];
     if (!buildCurrent()) return { ok: false, stage: 'build', error: 'superseded third-person rig' };
@@ -3680,6 +3687,7 @@ async function buildTpBody({
     }
     const accumRoot = sources.reduce((acc, so) => (acc ?? so.wouldAccumRoot), null) ?? null;
     for (const so of sources) so.accumRoot = accumRoot;
+    prepareShirtFitPoses(arm, sources, accumRoot);
     poseAssembly(arm, { tracks: idlePick.source.trackMap, sampleTrack, time: idlePick.state.startTime, accumRoot });
 
     return {

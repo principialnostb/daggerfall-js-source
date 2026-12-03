@@ -2103,17 +2103,17 @@ test('MW-D30: the priority law - armor beats clothing, the robe beats the cuiras
   // shirt alone still dresses.
   const c = composeWornArmor({ pieces: [shirt], armors, clothes, bodyPool, female: false });
   assert.deepEqual(c.adds.map(({ recordId, fitMode, fitBodySlots }) => [recordId, fitMode, fitBodySlots]),
-    [['b_shirt', 'shirt', ['chest', 'groin']]]);
-  // THE +1 ITSELF, swept at the source: in the reference's own walk
-  // order armor always precedes the generic garments, so with a
-  // first-claimant tie rule the armor bit never flips an outcome this
-  // fixture can stage - an equivalent mutant. It stays because it is
-  // the reference's formula (npcanimation.cpp:625-630), and the sweep
-  // keeps a refactor from quietly flattening it into "equivalent
-  // today, wrong the day a garment walks first".
-  const src = readFileSync('src/formats/morrowind/mwItemMap.js', 'utf8');
-  assert.match(src, /\(\(0 \+ 1\) << 1\) \+ 1;/, 'armor lost its +1');
-  assert.match(src, /\(\(base \+ 1\) << 1\) \+ 0;/, 'clothing lost its +0 formula');
+    [['b_shirt', 'shirt', ['neck', 'chest', 'groin', 'upperarm']]]);
+  // An imported CLOT may claim the carried-shield body part. It walks before a shield.
+  // Equal clothing priorities keep the first claimant. Armour must supersede either garment.
+  const covering = { kind: 'record', record: { id: 'first_cover', parts: [{ part: 10, male: 'b_glove' }] } };
+  const other = { kind: 'record', record: { id: 'second_cover', parts: [{ part: 10, male: 'b_shirt' }] } };
+  const shield = { kind: 'armor', templateIndex: ARMOR_ENUM.Kite_Shield, material: ARMOR_MATERIAL.Iron, mwRecord: 'iron_shield' };
+  const shieldRecord = { id: 'iron_shield', model: 'm/shield.nif', name: '', enchanted: false, parts: [] };
+  const carried = (pieces) => composeWornArmor({ pieces, armors: [shieldRecord], bodyPool, female: false }).adds;
+  assert.deepEqual(carried([covering, other]).map(p => p.recordId), ['b_glove']);
+  assert.deepEqual(carried([other, covering]).map(p => p.recordId), ['b_shirt']);
+  assert.deepEqual(carried([covering, shield]).map(p => p.model), ['m/shield.nif']);
 });
 
 test('MW-D30: the skirt reserve and the readout - garments ride the equip table', () => {
@@ -2197,6 +2197,40 @@ test('default Casual Pants keep their knee seams and boots replace only covered 
   assert.deepEqual(full['left upper leg'].fitBodySlots, []);
   assert.deepEqual(full['left knee'].fitBodySlots, []);
   assert.equal(parts((path) => path !== 'meshes/shaft.nif')['left ankle'].recordId, 'ankle');
+});
+
+test('a chain hip panel can layer over a whole trouser mesh without dropping its legs', () => {
+  const part = (name) => ARMO_PART.findIndex((row) => row.name === name);
+  const groin = part('groin'), knee = part('right knee');
+  const pants = { kind: 'clothing', name: 'Casual Pants', mwRecord: 'war_misc_trsrs_03e' };
+  const chain = { kind: 'armor', templateIndex: ARMOR_ENUM.Greaves, material: ARMOR_MATERIAL.Chain };
+  const options = {
+    pieces: [pants, chain],
+    clothes: [{ id: pants.mwRecord, type: 0, model: 'pants.nif', parts: [{ part: groin, male: 'pants' }, { part: knee }] }],
+    armors: [{ id: 'imperial_chain_greaves', model: 'chain.nif', parts: [{ part: groin, male: 'chain' }, { part: knee }] }],
+    bodyPool: [{ id: 'pants', model: 'cmsc/t/war_misc_trsr03e.nif' }, { id: 'chain', model: 'chain_hip.nif' }],
+  };
+  const { adds, shadows } = composeWornArmor(options);
+  assert.deepEqual(adds.map(({ recordId, wholeTrousers }) => [recordId, !!wholeTrousers]), [['chain', false], ['pants', true]]);
+  assert.deepEqual(shadows, ['groin', 'knee:right']);
+  const missing = (model) => composeWornArmor({ ...options, hasMesh: path => !path.endsWith(model) });
+  assert.deepEqual(missing('war_misc_trsr03e.nif').adds.map(row => row.recordId), ['chain']);
+  assert.deepEqual(missing('chain_hip.nif').adds.map(row => row.recordId), ['pants']);
+});
+
+test('the Westly blacksmith shirt uses donors from the torso and both arms', () => {
+  const id = 'war_blacksmith_shirt01d';
+  const { adds } = composeWornArmor({
+    pieces: [{ kind: 'clothing', name: 'Short Shirt', mwRecord: id }],
+    clothes: [{ id, type: 2, model: 'ground.nif', parts: [
+      { part: ARMO_PART.findIndex(({ name }) => name === 'left forearm'), male: 'war_blksmth_01mdshrt' },
+    ] }],
+    armors: [],
+    bodyPool: [{ id: 'war_blksmth_01mdshrt', model: 'shirt.nif' }],
+  });
+  assert.deepEqual(adds.map(({ partName, fitBothSides, fitBodySlots }) => [partName, fitBothSides, fitBodySlots]), [
+    ['left forearm', true, ['neck', 'chest', 'groin', 'upperarm', 'forearm', 'wrist']],
+  ]);
 });
 
 test('paired Westly trousers and boots hide skin in their overlap only when both meshes exist', () => {

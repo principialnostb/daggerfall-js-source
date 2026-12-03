@@ -679,18 +679,24 @@ function fitNordGreenOutfit(mesh, paint) {
   const positions = mesh.positions.slice();
   for (let i = 0; i < positions.length; i += 3) {
     const [x, y, z] = positions.slice(i, i + 3);
-    if (paint === 'shoulders_nord3') {
-      positions[i] += Math.sign(x) * (-1.6 + 2.5 * ramp(Math.abs(x), 8, 14));
-      positions[i + 1] = y * 1.31;
-      positions[i + 2] += 1.1;
-    } else if (paint === 'tunic_nord3' && Math.abs(x) <= 15 && y < 0) {
-      positions[i + 1] = y * (1 + (0.24 + 0.16 * (1 - ramp(Math.abs(x), 3, 5))) * ramp(z, 99, 10));
+    if (paint === 'shoulders_nord3' || paint === 'tunic_nord3') {
+      // The vest and shoulder panel touch at the seam, so both need the same offset there.
+      const shoulder = ramp(Math.abs(x), 6, 4) * ramp(z, 102, 10);
+      positions[i] += Math.sign(x) * (-1.6 + 2.5 * ramp(Math.abs(x), 8, 14)) * shoulder;
+      const backEase = y < 0 ? (0.24 + 0.16 * (1 - ramp(Math.abs(x), 3, 5))) * ramp(z, 99, 10) : 0;
+      positions[i + 1] = y * (1 + 0.31 * shoulder + backEase * (1 - shoulder));
+      positions[i + 2] += 1.1 * shoulder;
     } else if (paint === 'skirt_redguard2' && z < 30) {
       positions[i + 2] += 4 * ramp(z, 18, 11);
     } else if (paint === 'skirt_redguard2' && z > 50 && z < 78) {
       const ease = 1 + 0.09 * (1 - ramp(z, 52, 26));
       positions[i] = x * ease;
       positions[i + 1] = y * ease;
+    }
+    if (paint === 'skirt_redguard2' && z > 30 && z < 65) {
+      const lower = ramp(z, 30, 10) * (1 - ramp(z, 46, 19));
+      positions[i] *= 1 + 0.13 * lower;
+      positions[i + 1] *= 1 + 0.53 * lower;
     }
   }
   return fittedMesh(mesh, positions);
@@ -699,7 +705,8 @@ function fitNordGreenOutfit(mesh, paint) {
 /** Fit the close-cut panels in the authored bind, before they follow the wearer. */
 export function fitTownsfolkOutfit(mesh, archive, paint) {
   if (archive === 387) return fitNordGreenOutfit(mesh, paint);
-  if (![381, 382, 383, 388, 389, 398].includes(archive)) return mesh;
+  const fittedTunic = [385, 386, 388, 389, 390].includes(archive);
+  if (!fittedTunic && ![381, 382, 383, 398].includes(archive)) return mesh;
   const positions = mesh.positions.slice();
   let changed = false;
   for (const island of islandsOf(mesh)) {
@@ -715,32 +722,41 @@ export function fitTownsfolkOutfit(mesh, archive, paint) {
         positions[at] = Math.sign(x) * (6 + Math.cos(angle) * (3.15 + 0.28 * lower));
         positions[at + 1] = 1.05 + 0.8 * lower + Math.sin(angle) * (3.55 + 0.45 * lower);
       } else if ((archive === 381 || archive === 383) && (cls === 'skirt' || cls.startsWith('arm:'))) {
-        positions[at + 1] = y * (1 + 0.23 * ramp(z, 96, 14));
+        const ribs = ramp(z, 94, 12) * ramp(ax, 4, 8);
+        positions[at] = x * (1 + 0.07 * ribs);
+        positions[at + 1] = y * (1 + 0.23 * ramp(z, 96, 14) + 0.12 * ribs);
         positions[at + 2] += 1.1 * ramp(ax, 7, 7) * ramp(z, 108, 7);
       } else if (cls === 'hood' && (archive === 388 || archive === 389 || archive === 398)) {
         // Leave the front opening intact. The back and sides need room for different heads.
         const back = ramp(-y, 0, 7);
         positions[at] = x * (1 + 0.16 * back);
         positions[at + 1] = y - 2.8 * back;
-      } else if ((archive === 388 || archive === 389) && cls === 'torso') {
-        const shoulder = ramp(ax, 5, 9);
-        positions[at + 1] = y * (1 + 0.36 * shoulder);
-        positions[at + 2] += (2.8 * ramp(z, 108, 10) - 1.0) * shoulder;
-      } else if (archive === 398 && cls === 'torso') {
+      } else if (fittedTunic && (cls === 'torso' || cls === 'skirt' || (archive === 385 && cls.startsWith('arm:')))) {
+        const sleeve = cls.startsWith('arm:') ? 1 - ramp(ax, 17, 7) : 1;
+        const shoulder = ramp(ax, 5, 9) * ramp(z, 99, 8) * sleeve;
+        const rim = ramp(ax, 13, 8);
+        // Bring the flared tips around the upper arm while leaving the collar in place.
+        const edge = rim * ramp(z, 101, 9) * sleeve;
+        positions[at] -= Math.sign(x) * 3.6 * edge;
+        positions[at + 1] = y * (1 + 0.46 * shoulder);
+        positions[at + 2] += (2.8 * ramp(z, 108, 10) - 1.0) * shoulder - 4.2 * edge;
+        if (cls === 'skirt') {
+          const armhole = ramp(ax, 9, 6) * ramp(z, 99, 10) * (1 - ramp(z, 115, 5));
+          positions[at] += Math.sign(x) * 1.3 * armhole;
+        }
+      } else if (archive === 398 && (cls === 'torso' || cls.startsWith('arm:'))) {
         const panel = ramp(z, 93, 9) * (1 - ramp(z, 112, 8));
         const shoulderSeam = ramp(ax, 4, 5) * ramp(z, 104, 9);
-        positions[at] += Math.sign(x) * 3.2 * shoulderSeam;
-        positions[at + 1] = y + 4.0 * ramp(y, 0, 7) * panel - 1.9 * ramp(-y, 0, 6)
+        const outerSleeve = ramp(ax, 13, 6);
+        positions[at] += Math.sign(x) * 2.3 * shoulderSeam * (1 - outerSleeve);
+        positions[at + 1] = y * (1 + 0.25 * outerSleeve) + 4.0 * ramp(y, 0, 7) * panel * (1 - outerSleeve)
+          - 1.9 * ramp(-y, 0, 6) * (1 - outerSleeve)
           + 3.2 * ramp(y, 0, 4) * shoulderSeam;
-      } else if (archive === 398 && cls.startsWith('arm:')) {
-        const seam = (1 - ramp(ax, 10, 9)) * ramp(z, 106, 10);
-        positions[at] -= Math.sign(x) * 5.9 * seam;
-        positions[at + 1] = y * 1.35 + (4.6 * ramp(y, -0.2, 2.3) - 1.5 * ramp(-y, 0, 3)) * seam;
-        positions[at + 2] = 114 + (z - 114) * 1.24;
       } else if (archive === 398 && cls === 'skirt') {
         const hem = 1 - ramp(z, 25, 24);
-        positions[at] = x * (1 + 0.12 * hem);
-        positions[at + 1] = y - 5.0 * ramp(-y, 0, 6) * hem;
+        const stride = ramp(z, 19, 17) * (1 - ramp(z, 45, 25));
+        positions[at] = x * (1 + 0.12 * hem + 0.17 * stride);
+        positions[at + 1] = y * (1 + 0.45 * stride) - 5.0 * ramp(-y, 0, 6) * hem;
       }
       if (positions[at] !== x || positions[at + 1] !== y || positions[at + 2] !== z) changed = true;
     }

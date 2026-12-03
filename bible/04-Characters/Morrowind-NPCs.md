@@ -32,8 +32,12 @@ The player turns it on and sizes it under Settings, Combat > With Morrowind data
   trousers and paired miscellaneous or Summerset boots cover the bare ankle when both meshes are present.
   The third-person rig fits trouser cuffs to the measured boot shafts during assembly. The fitted geometry keeps
   its skin weights and serves both the GPU and CPU render paths. Empty or failed trouser knee panels leave skin
-  on the leg when the rest of the garment does not cover it. Whole trouser meshes fit beneath the bound greaves along
-  the covered height of the thigh. Parts outside the panels retain their own geometry.
+  on the leg when the rest of the garment does not cover it. Whole trouser meshes stay beneath the hip panel of greaves
+  and taper within the covered thigh. The taper fades out at the lower edge of the armour. Separate knee panels keep
+  their width when a greave replaces the thigh above them.
+- **Legwear on morphed bodies.** Short Summerset robes leave the knees and ankles below their hems visible. Open steel, Dwemer and Daedric
+  thigh plates fit their lower rims to the wearer's exposed knees during assembly. One-piece trousers keep their bind fit. Other cuffs
+  and thigh plates still fit against the posed legs on a morphed body.
 - **Creatures.** `CREATURE_MATCH` names every creature mobile: a list of Morrowind creature ids (the first the
   attached masters carry wins) or a declared miss with its reason, which keeps the sprite. Flyers stand only in a
   record that flies. Spectral foes draw translucent under `SPECTRAL_VEIL`. A mod's monsters register their own rows

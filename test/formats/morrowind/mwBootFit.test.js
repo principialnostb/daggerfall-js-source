@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AFFINE_IDENTITY } from '../../../src/formats/morrowind/mwAffine.js';
-import { fitThighPlates, fitTrousersUnderGreaves, tuckTrouserCuffs } from '../../../src/formats/morrowind/mwBootFit.js';
+import { fitThighPlates, fitTrouserCalves, fitTrousersUnderGreaves, tuckTrouserCuffs } from '../../../src/formats/morrowind/mwBootFit.js';
+import { prepareEquipmentFit, preparedEquipmentSources } from '../../../src/formats/morrowind/mwPreparedEquipmentFit.js';
 
 function tube(slot, top, bottom, radius) {
   const positions = Float32Array.from([top, bottom].flatMap((x) => Array.from({ length: 8 }, (_, i) => {
@@ -24,6 +25,38 @@ function rig(boot, pants) {
 }
 
 const worn = [{ slot: 'boot', legWear: 'footwear' }, { slot: 'pants', legWear: 'trousers' }];
+
+test('whole trousers clear the skin between their cuff vertices without changing the knee', () => {
+  const calf = tube('ankle', 10, 28, 5);
+  const pants = tube('pants', 4, 30, 4);
+  const arm = rig(calf, pants);
+  const rows = [{ slot: 'pants', legWear: 'trousers', wholeTrousers: true }];
+  const knee = pants.source.slice(0, 24);
+  assert.equal(fitTrouserCalves(arm, rows), true);
+  assert.deepEqual(pants.source.slice(0, 24), knee);
+  assert.ok(pants.source[25] > 4, 'nearby sections reach the cuff vertex even beyond the body triangles');
+  calf.slot = 'boot';
+  assert.equal(fitTrouserCalves(arm, rows), false, 'a boot does not act as a skin surface');
+});
+
+test('whole trousers reuse their fitted source across live poses and refit only when proportions change', () => {
+  const calf = tube('ankle', 10, 28, 5);
+  const trousers = { ...tube('pants', 6, 24, 4), morphSlot: 'groin' };
+  const arm = rig(calf, trousers);
+  arm.legWear = [{ slot: trousers.slot, legWear: 'trousers', wholeTrousers: true }];
+  arm.pose = new Map();
+  arm.fns = { attachmentTransform: (mats, bone) => mats.get(bone) };
+  const original = trousers.source.slice();
+  prepareEquipmentFit(arm);
+
+  const fitted = preparedEquipmentSources(arm, { bodyWidth: 0.25 });
+  assert.notDeepEqual(fitted.get(trousers).source, original);
+  arm.mats = new Map([['calf', { ...AFFINE_IDENTITY, t: [12, 0, 0] }], ['foot', AFFINE_IDENTITY]]);
+  assert.equal(preparedEquipmentSources(arm, { bodyWidth: 0.25, headScale: 0.4 }), fitted);
+  assert.notDeepEqual(preparedEquipmentSources(arm, { bodyWidth: 0.75 }).get(trousers).source, fitted.get(trousers).source);
+  assert.equal(preparedEquipmentSources(arm, {}), null);
+  assert.deepEqual(trousers.source, original);
+});
 
 test('trouser cuffs tuck into the shaft in the source mesh and keep their silhouette above it', () => {
   const boot = tube('boot', 12, 36, 5);
@@ -80,14 +113,20 @@ test('a single trouser mesh fits beneath a bound greave while its uncovered wais
   };
   const rows = [
     { slot: plate.slot, partName: 'right upper leg', piece: { kind: 'armor' } },
-    { slot: pants.slot, legWear: 'trousers' },
+    { slot: pants.slot, legWear: 'trousers', wholeTrousers: true },
   ];
   const original = pants.source;
+  assert.equal(fitTrousersUnderGreaves(arm, [rows[0], { ...rows[1], wholeTrousers: false }]), false,
+    'a separate knee panel keeps the same width when the greave replaces its thigh');
   assert.equal(fitTrousersUnderGreaves(arm, rows), true);
   assert.deepEqual(pants.source.slice(0, 24), original.slice(0, 24));
   assert.ok(pants.source[25] > 4 && pants.source[25] <= 4.35, 'the cloth fits inside the plate with clearance');
   assert.equal(original[25], 7);
   assert.equal(plate.source[25], 5);
+  const exposed = tube(pants.slot, 28, 36, 7);
+  exposed.attachRef = 'thigh';
+  arm.pieces[1] = exposed;
+  assert.equal(fitTrousersUnderGreaves(arm, rows), false, 'the cloth below the rim keeps its width');
   arm.pieces.shift();
   assert.equal(fitTrousersUnderGreaves(arm, rows), false, 'an unresolved plate leaves clothing intact');
 });

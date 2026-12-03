@@ -111,7 +111,7 @@ export function tuckTrouserCuffs(arm, wornAdds, { poseOnly = false } = {}) {
 function moveVertices(arm, piece, target, poseOnly = false) {
   const targets = [];
   for (const vertex of new Set(piece.indices)) {
-    const shift = target(piece.positions.subarray(vertex * 3, vertex * 3 + 3));
+    const shift = target(piece.positions.subarray(vertex * 3, vertex * 3 + 3), vertex);
     if (shift) targets.push([vertex, shift]);
   }
   if (!targets.length) return false;
@@ -207,20 +207,78 @@ export function fitThighPlates(arm, wornAdds, { poseOnly = false } = {}) {
   return fitted;
 }
 
-function legRings(pieces, local, count) {
+function legRings(pieces, local, count, maxRadius = Infinity) {
   const rings = Array.from({ length: count }, () => []);
   for (const piece of pieces) {
     const vertices = Array.from({ length: piece.positions.length / 3 }, (_, i) => local(piece.positions.subarray(i * 3, i * 3 + 3)));
     for (let i = 0; i < piece.indices.length; i += 3) {
       const points = [vertices[piece.indices[i]], vertices[piece.indices[i + 1]], vertices[piece.indices[i + 2]]];
+      if (points.some(([, y, z]) => Math.hypot(y, z) > maxRadius)) continue;
       const [a, b, c] = points.map(point => point[0]);
       const triangle = { points, min: Math.min(a, b, c), max: Math.max(a, b, c) };
-      for (let height = Math.max(0, Math.ceil(triangle.min)); height <= Math.min(count - 1, Math.floor(triangle.max)); height++) {
+      for (let height = Math.max(0, Math.floor(triangle.min)); height <= Math.min(count - 1, Math.floor(triangle.max)); height++) {
         rings[height].push(triangle);
       }
     }
   }
   return rings;
+}
+
+/** Clear visible calves under the long wraps of a one-piece trouser mesh. */
+export function fitTrouserCalves(arm, wornAdds, { poseOnly = false } = {}) {
+  const slots = new Set(wornAdds.filter(row => row.wholeTrousers).map(row => row.slot));
+  if (!slots.size) return false;
+  const trousers = arm.pieces.filter(piece => slots.has(piece.slot));
+  const skin = arm.pieces.filter(piece => /^ankle(?::|$)/.test(piece.bodySection ?? piece.slot));
+  if (!trousers.length || !skin.length) return false;
+  const bone = name => arm.mats.get(arm.skeleton.byName.get(name));
+  const calves = ['l', 'r'].flatMap(side => {
+    const calf = bone(`bip01 ${side} calf`), foot = bone(`bip01 ${side} foot`);
+    const inverse = calf && invert33(calf.a);
+    if (!inverse || !foot) return [];
+    const local = point => mat33Apply(inverse, ...subtract(point, calf.t));
+    const height = local(foot.t)[0];
+    if (height < 12) return [];
+    const count = Math.ceil(height + 1);
+    const rings = legRings(skin, local, count, 11);
+    const cloth = legRings(trousers, local, count, 11);
+    // Sample the triangle interiors too. Checking only the trouser vertices
+    // misses the strip of calf that can cross a long triangle between them.
+    const profile = rings.map((section, x) => {
+      if (x < 4 || !cloth[x].length) return 0;
+      let push = 0;
+      for (const [y, z] of LEG_DIRECTIONS) {
+        const outer = legSurfaceRadius(cloth[x], x, y, z);
+        const inner = legSurfaceRadius(section, x, y, z);
+        if (outer > 0.8 && inner > outer - 0.65) push = Math.max(push, inner + 0.65 - outer);
+      }
+      return push;
+    });
+    return [{ calf, local, rings, profile }];
+  });
+  let fitted = false;
+  for (const piece of trousers) {
+    fitted = moveVertices(arm, piece, point => {
+      let fit = null, nearest = 10;
+      for (const candidate of calves) {
+        const [x, y, z] = candidate.local(point);
+        const radius = Math.hypot(y, z);
+        if (x < 4 || x >= candidate.rings.length || radius < 0.5 || radius >= nearest) continue;
+        fit = { candidate, x, y, z, radius };
+        nearest = radius;
+      }
+      if (!fit) return null;
+      const { candidate, x, y, z, radius } = fit;
+      const surface = legSurfaceRadius(candidate.rings[Math.floor(x)], x, y / radius, z / radius);
+      let clearance = surface ? surface + 0.65 - radius : 0;
+      for (let i = Math.max(4, Math.ceil(x - 4)); i < Math.min(candidate.profile.length, x + 4); i++) {
+        clearance = Math.max(clearance, candidate.profile[i] * Math.min(1, (4 - Math.abs(x - i)) / 2));
+      }
+      const push = Math.min(4, clearance) * Math.min(1, (x - 4) / 5);
+      return push > 0 ? mat33Apply(candidate.calf.a, 0, y * push / radius, z * push / radius) : null;
+    }, poseOnly) || fitted;
+  }
+  return fitted;
 }
 
 const LEG_DIRECTIONS = Array.from({ length: 16 }, (_, i) => {
@@ -232,9 +290,19 @@ export function isGreavesPanel(row) {
   return row.legWear === 'thighPlate' || (row.piece?.kind === 'armor' && / (?:upper leg|knee)$/.test(row.partName));
 }
 
+export function bakeSourceDisplacement(arm, piece, original) {
+  moveVertices(arm, piece, (point, v) => {
+    const shift = subtract(point, original.subarray(v * 3, v * 3 + 3));
+    return shift.some(Boolean) ? shift : null;
+  });
+  return piece.kind === 'skinned' ? { batch: piece.batch } : { source: piece.source, sourceNormals: piece.sourceNormals };
+}
+
 /** Fit the cloth under an armour panel, including trousers carried on the groin slot. */
 export function fitTrousersUnderGreaves(arm, wornAdds, { poseOnly = false } = {}) {
-  const trousers = new Set(wornAdds.filter(row => row.legWear === 'trousers').map(row => row.slot));
+  // Segmented trousers have already yielded their covered slots to the armour.
+  // Their remaining panels need the original profile to meet the calf and boot.
+  const trousers = new Set(wornAdds.filter(row => row.wholeTrousers).map(row => row.slot));
   const clothes = arm.pieces.filter(piece => trousers.has(piece.slot));
   if (!clothes.length) return false;
   const fittings = [];
@@ -267,7 +335,8 @@ export function fitTrousersUnderGreaves(arm, wornAdds, { poseOnly = false } = {}
       }
       return scale;
     });
-    fittings.push({ thigh, local, count, rings: rings.some(scale => scale < 1) ? rings : null });
+    const lastCovered = armour.findLastIndex(section => section.length);
+    fittings.push({ thigh, local, count, lastCovered, rings: rings.some(scale => scale < 1) ? rings : null });
   }
   if (!fittings.some(fit => fit.rings)) return false;
   let fitted = false;
@@ -283,6 +352,8 @@ export function fitTrousersUnderGreaves(arm, wornAdds, { poseOnly = false } = {}
       }
       if (!fit?.candidate.rings) return null;
       const { candidate, x, y, z } = fit;
+      const rimBlend = Math.max(0, Math.min(1, (candidate.lastCovered - x) / 3));
+      if (!rimBlend) return null;
       // Spread the tightest neighbouring profile into the seam so long cloth
       // triangles cannot bridge two fitted rings and cross the plate.
       let scale = 1;
@@ -290,7 +361,7 @@ export function fitTrousersUnderGreaves(arm, wornAdds, { poseOnly = false } = {}
         const weight = Math.min(1, (4 - Math.abs(x - i)) / 2);
         scale = Math.min(scale, 1 - (1 - candidate.rings[i]) * weight);
       }
-      return scale < 1 ? mat33Apply(candidate.thigh.a, 0, y * (scale - 1), z * (scale - 1)) : null;
+      return scale < 1 ? mat33Apply(candidate.thigh.a, 0, y * (scale - 1) * rimBlend, z * (scale - 1) * rimBlend) : null;
     }, poseOnly) || fitted;
   }
   return fitted;

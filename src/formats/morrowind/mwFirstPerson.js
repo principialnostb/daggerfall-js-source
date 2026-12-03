@@ -3,7 +3,8 @@ export { MW_UNITS_PER_METER, placeAtBone, placeNormalsAtBone };
 import { enhancedAxeRecord } from '../../characters/ownModels/enhancedBattleaxe.js';
 import { bindElbowSkin } from '../../characters/bodyMotion/elbowSkin.js';
 import { configureEquipmentFit, poseEquipmentMorph } from './mwEquipmentFit.js';
-import { fitThighPlates, fitTrousersUnderGreaves, tuckTrouserCuffs } from './mwBootFit.js';
+import { fitThighPlates, tuckTrouserCuffs } from './mwBootFit.js';
+import { preparedEquipmentSources } from './mwPreparedEquipmentFit.js';
 import { preserveOwnedPose } from './mwPoseContinuity.js';
 import { getBodyMorphs } from '../../characters/bodyMorphs.js';
 // MW-D: THE DIAGNOSTIC, and it deliberately draws nothing.
@@ -1822,19 +1823,25 @@ export function bindPartsInto(assembly, parts) {
   }
   const bodyReplacement = parts.find((candidate) => candidate.slot === 'betterBodies')?.bytes ?? null;
   let bodySources, donorSkins;
+  let replacementFitSources;
   let restFitContext;
   function equipmentFitSources(part) {
-    if (!part.fitSources?.length) return NO_FIT_SOURCES;
+    if (!part.fitSources?.length && !(bodyReplacement && part.fitBodySlots?.length)) return NO_FIT_SOURCES;
     bodySources ??= new Map();
     donorSkins ??= new Map();
-    return part.fitSources.flatMap((source) => {
+    if (bodyReplacement) replacementFitSources ??= bindReplacementFitSources(assembly, bodyReplacement, donorSkins);
+    const retail = (part.fitSources ?? NO_FIT_SOURCES).flatMap((source) => {
+      if (replacementFitSources?.has(source.slot)) return [];
       let sections = bodySources.get(source.bytes);
       if (!sections) bodySources.set(source.bytes, sections = new Map());
       if (!sections.has(source.slot)) {
-        sections.set(source.slot, bindGarmentFitSources(assembly, [source], bodyReplacement, donorSkins));
+        sections.set(source.slot, bindGarmentFitSources(assembly, [source], donorSkins));
       }
       return sections.get(source.slot);
     });
+    const slots = part.fitBodySlots ?? part.fitSources.map(source => source.slot);
+    return replacementFitSources ? [...new Set(slots)].flatMap(slot => replacementFitSources.get(slot) ?? [])
+      .concat(retail) : retail;
   }
   for (const part of boundParts) {
     // `part.bones` overrides the table so a test can drive real assembly
@@ -1905,12 +1912,12 @@ export function bindPartsInto(assembly, parts) {
           if (geomFitCandidate(original, part)) {
             const sideMatch = String(part.partName ?? part.slot).toLowerCase().match(/\b(left|right)\b/);
             const fitted = fitGarmentClearance(original, fitSources, fitCtx, {
-              clearance: 0.2,
-              maxDistance: 2.5,
-              maxPush: 1.25,
+              clearance: part.fitBothSides ? 0.55 : 0.2,
+              maxDistance: part.fitBothSides ? 3.5 : 2.5,
+              maxPush: part.fitBothSides ? 2 : 1.25,
               // A leg panel must not snap to the opposite thigh just because
               // baggy source geometry happens to be closer to that surface.
-              side: sideMatch?.[1] ?? null,
+              side: part.fitBothSides ? null : sideMatch?.[1] ?? null,
             });
             if (fitted !== original) bound.skinned[i] = fitted;
           }
@@ -2051,7 +2058,7 @@ export function bindPartsInto(assembly, parts) {
         for (const original of bound.attached) {
           const batch = part.fitMode === 'trousers' && fitCtx && geomFitCandidate(original, part)
             ? fitRigidTrousers(original, bound, mirror, bone, fitSources, fitCtx, part.trouserEase,
-              bodyReplacement ? () => bindGarmentFitSources(assembly, fitSourceNifs, null, donorSkins) : null)
+              bodyReplacement ? () => bindGarmentFitSources(assembly, fitSourceNifs, donorSkins) : null)
             : original;
           const normals = posedNormals(batch);   // MW-SMOOTH
           pieces.push({ slot: part.slot, bone, kind: 'rigid', mirrored: mirror, tag: part.tag ?? null,   // WS1: a part's own tag (the quiver slot's index)
@@ -2525,18 +2532,20 @@ export function poseAssembly(assembly, { tracks = null, sampleTrack = null,
     if (typeof globalThis.__mwPoseAssemblyProbe === 'function') globalThis.__mwPoseAssemblyProbe(assembly);
     return assembly;
   }
+  const fittedSources = preparedEquipmentSources(assembly, geometryMorph);
   for (const p of pieces) {
     if (deferSkin?.has(p)) continue;
     // Collision and tight framing still read the positions of every piece.
     const normals = !morphRender || morphRender.posed.has(p) ? p.normals : null;
+    const fitted = fittedSources?.get(p) ?? p;
     if (p.kind === 'skinned') {
-      fns.skinBatch(p.batch, skeleton, pose, mats, p.positions, normals ?? null);   // MW-SMOOTH: and its normals
+      fns.skinBatch(fitted.batch, skeleton, pose, mats, p.positions, normals ?? null);   // MW-SMOOTH: and its normals
       if (assembly.wolfPeltMotion?.moving.has(p)) p.sourceGen = ((p.sourceGen | 0) + 1) >>> 0;
     } else {
       const at = fns.attachmentTransform(mats, p.attachRef);
       const placed = p.hang ? hangAffine(at, p.hang) : at;   // HT-WAIST
-      placeAtBone(p.source, placed, p.mirrored, p.positions, p.boneOffset);
-      if (normals && p.sourceNormals) placeNormalsAtBone(p.sourceNormals, placed, p.mirrored, normals);   // MW-SMOOTH
+      placeAtBone(fitted.source, placed, p.mirrored, p.positions, p.boneOffset);
+      if (normals && fitted.sourceNormals) placeNormalsAtBone(fitted.sourceNormals, placed, p.mirrored, normals);   // MW-SMOOTH
     }
   }
   fitPieces(pieces);   // POSE-LAB: a tool's fit of a piece, the CPU skin's half
@@ -2546,7 +2555,7 @@ export function poseAssembly(assembly, { tracks = null, sampleTrack = null,
     fit.shift.fill(0);
   }
   if (morphed) {
-    poseEquipmentMorph(pieces, geometryMorph, { skeleton, pose, mats, skinBatch: fns.skinBatch, morphRender });
+    poseEquipmentMorph(pieces, geometryMorph, { skeleton, pose, mats, skinBatch: fns.skinBatch, morphRender, fittedSources });
   }
   assembly.pose = pose;
   // The rig-space transform of every node, kept so rule 54 can read the
@@ -2555,8 +2564,7 @@ export function poseAssembly(assembly, { tracks = null, sampleTrack = null,
   if (morphed && assembly.legWear?.length) {
     const options = { poseOnly: true };
     fitThighPlates(assembly, assembly.legWear, options);
-    fitTrousersUnderGreaves(assembly, assembly.legWear, options);
-    tuckTrouserCuffs(assembly, assembly.legWear, options);
+    tuckTrouserCuffs(assembly, assembly.preparedEquipmentFit?.otherLegWear ?? assembly.legWear, options);
   }
   assembly.time = time;
   // AUDIT MW-CLOAK: what the assembly's owner places after every piece is posed - the stowed gear that goes with the
@@ -2765,18 +2773,41 @@ export function armPieceRows(pieces) {
  * its authored skinning, UVs and material; only its private vertex positions
  * are adjusted against these already-bound body surfaces.
  */
-function bindGarmentFitSources(assembly, fitSources, replacement, donorSkins) {
+function bindReplacementFitSources({ skeleton, fns: mod }, bytes, donorSkins) {
+  const sections = new Map();
+  let bound = donorSkins.get(bytes);
+  if (!bound) {
+    try { bound = mod.bindPart(skeleton, mod.parseNif(bytes)); }
+    catch { return sections; }
+    donorSkins.set(bytes, bound);
+  }
+  for (const batch of bound.skinned) {
+    const key = betterBodiesSectionKey(batch.name);
+    if (!key || key === 'head' || !batch.indices.length ||
+        batch.skin?.bones.some(bone => bone.ref == null)) continue;
+    const [slot, side] = key.split(':');
+    const otherSide = side === 'left' ? 'right' : 'left';
+    const entries = side
+      ? [visibleBodyLegBatch(batch, key, [`${slot}:${otherSide}`]), visibleBodyLegBatch(batch, key, [key])]
+      : [{ batch, key }];
+    for (const entry of entries) {
+      if (!entry) continue;
+      const fitSide = entry.key.split(':')[1];
+      const fitBone = (mod.PART_BONES[slot] ?? []).find(bone => !fitSide || bone.startsWith(fitSide + ' '));
+      if (!fitBone) continue;
+      if (!sections.has(slot)) sections.set(slot, []);
+      sections.get(slot).push({ ...entry.batch, fitSlot: slot, fitBone,
+        ...(entry.batch !== batch ? { fitVertices: [...new Set(entry.batch.indices)] } : {}) });
+    }
+  }
+  return sections;
+}
+
+function bindGarmentFitSources(assembly, fitSources, donorSkins) {
   const mod = assembly.fns;
   const { skeleton, notes } = assembly;
   const sources = [];
   for (const src of fitSources) {
-    if (replacement && replacement !== src.bytes && src.slot !== 'head' && src.slot !== 'neck') {
-      const replacementSources = bindGarmentFitSources(assembly, [{ ...src, bytes: replacement }], null, donorSkins);
-      if (replacementSources.length) {
-        sources.push(...replacementSources);
-        continue;
-      }
-    }
     // A skinned donor binds by name to this skeleton. Rigid donors bind separately at each attachment.
     let shared = donorSkins.get(src.bytes);
     let srcNif;
@@ -2816,7 +2847,7 @@ function bindGarmentFitSources(assembly, fitSources, replacement, donorSkins) {
 }
 
 function geomFitCandidate(batch, part) {
-  return !!part.fitSources?.length && !!batch?.positions?.length && !!batch?.indices?.length;
+  return !!(part.fitBodySlots?.length || part.fitSources?.length) && !!batch?.positions?.length && !!batch?.indices?.length;
 }
 
 function fitRigidTrousers(batch, { attachRef, boneOffset }, mirror, bone, sources, ctx, ease = 0.35, fallback = null) {

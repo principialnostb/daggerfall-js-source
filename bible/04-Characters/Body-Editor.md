@@ -208,7 +208,15 @@ long as the NIF's; the beast's mesh by race, sex and underwear and all its skins
 
 Visible rigid skin segments use their attachment bone to participate in the same morph and seam pass as skinned segments. The width and depth controls carry the hand with its wrist displacement. Shoulder displacement follows the weighted arm side, including when an arm crosses the torso. Third-person trousers only hide the skin at a named mesh slot when that mesh is present in the loaded archives. A meshless armour knee reservation leaves a trouser panel in place and hides bare skin when the slot has no mesh. A solid armour knee part has priority over trousers when its mesh is available. Shoulder spread and leg spacing use a skeletal length, keeping their amplitude independent of which skin pieces clothing covers.
 
-Equipment fitting recognizes both full side names and skeleton abbreviations (Bip01 L/R). Rigid equipment selects donors on its own side; cloth clearance uses the same side parser. The regression is in test/formats/morrowind/mwEquipmentFit.test.js. This continues the 3D equipment departure from DFU ItemHelper.GetItemImage, whose paper-doll images do not fit a posed skeleton.
+Equipment fitting recognizes both full side names and skeleton abbreviations (Bip01 L/R). Better Bodies supplies its own anatomical sections for fitting, including covered sections and slots without matching retail BODY records. Rigid equipment selects donors on its own side. Cloth clearance uses the same side parser. Shirt fronts check the shoulder and neck surfaces, and full-length trousers check through the ankle. This continues the 3D equipment departure from DFU ItemHelper.GetItemImage, whose paper-doll images do not fit a posed skeleton.
+
+Westly's blacksmith shirt carries the torso and both sleeves in one mesh attached to the left forearm. Its fit uses
+the torso and both arms. One-piece trousers with long wraps check the visible calves in cross-section so that skin
+between cloth vertices stays below the wraps. The blacksmith shirt, other shirt torso panels and the one-piece trousers
+are fitted in the bind pose for the current body proportions and equipment. Animation skins the fitted mesh without
+recalculating its clearance on each frame. The blacksmith shirt also checks several animation poses during preparation.
+Fully bound sleeves cover the arm skin, while the wrists and hands remain visible. Its back panel has extra clearance
+around the shoulder blades for poses with the arms forward.
 
 
 ## Visual motion over the cosmetics service (2026-11-17)

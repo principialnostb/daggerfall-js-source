@@ -39,6 +39,8 @@ export const MW_CLOTHING_TYPE = Object.freeze({
   Amulet: 9,
 });
 
+const WHOLE_TROUSER_MODEL = /(?:^|[\\/])war_misc_trsr0[23][a-f]\.nif$/i;
+
 /** Template index -> garment NAME for the wearable range (equipRules'
  *  MensClothing/WomensClothing, 141-216). The DB names garments and
  *  the rows below key on those names - two sexes, one law. */
@@ -938,6 +940,7 @@ export function composeWornArmor({
   let cloakName = null; // MW-CLOAK1: the cloak, which no slot holds
   let outfitAdd = null; // MW-FOLK1: a townsperson's whole outfit, which no slot holds either
   const covers = new Set();
+  let trouserUnderlay = null;
   // MW-FP-SEAM: a part's `hides` is a skin fallback, not permission to
   // evict another armour mesh that fills that slot. Resolve these claims
   // after all worn pieces have had a chance to provide their own geometry.
@@ -1060,7 +1063,7 @@ export function composeWornArmor({
       const legWear = rec.type === MW_CLOTHING_TYPE.Pants ? 'trousers' : rec.type === MW_CLOTHING_TYPE.Shoes ? 'footwear' : null;
       const groin = legWear === 'trousers' && rec.parts?.find(({ part }) => ARMO_PART[part]?.name === 'groin');
       const groinModel = groin && bodyById.get((female && groin.female) || groin.male || groin.female)?.model;
-      const wholeTrousers = /(?:^|[\\/])war_misc_trsr0[23][a-f]\.nif$/i.test(groinModel || '') &&
+      const wholeTrousers = WHOLE_TROUSER_MODEL.test(groinModel || '') &&
         (!hasMesh || hasMesh(`meshes/${groinModel}`));
       const claimClothing = (part, priority, add) => {
         if (shortRobe && !add && /^(knee|ankle):/.test(ARMO_PART[part].shadows ?? '')) return;
@@ -1070,9 +1073,14 @@ export function composeWornArmor({
           // Segmented trousers need a mesh in the slot before they cover it.
           return;
         }
-        claim(part, priority, add && legWear ? { ...add, legWear,
+        const garment = add && legWear ? { ...add, legWear,
           ...(part === groin?.part && wholeTrousers ? { wholeTrousers: true } : {}),
-        } : add);
+        } : add;
+        const owner = slots[part].add;
+        if (garment?.wholeTrousers && owner?.piece?.templateIndex === ARMOR_ENUM.Greaves) {
+          // A greave's hip panel cannot stand in for the legs of a one-piece garment.
+          trouserUnderlay ??= garment;
+        } else claim(part, priority, garment);
       };
       composeRefs(rec, prio, female, bodyById, claimClothing, notes, piece);
       for (const part of RESERVES[res.row.reserve] ?? []) claimClothing(part, prio, null);
@@ -1195,7 +1203,8 @@ export function composeWornArmor({
           deferredHides.push({ part, prio: priority, under: null });
           return;
         }
-        if (add && footOrLeg && hasMesh && !hasMesh(`meshes/${add.model}`)) return;
+        const greaveHip = piece.templateIndex === ARMOR_ENUM.Greaves && add?.partName === 'groin';
+        if (add && (footOrLeg || greaveHip) && hasMesh && !hasMesh(`meshes/${add.model}`)) return;
         const legWear = piece.templateIndex === ARMOR_ENUM.Boots ? 'footwear'
           : /^(daedric|dwemer)_greaves$/.test(armo.id) && /upper leg$/.test(add?.partName ?? '') ? 'thighPlate' : null;
         claim(part, priority, add && legWear ? { ...add, legWear } : add);
@@ -1239,6 +1248,7 @@ export function composeWornArmor({
     if (key && !(slots[i2].under && !fpWornAdds([slots[i2].under]).length)) fpShadows.add(key);
   }
   if (outfitAdd) adds.push(outfitAdd); // MW-FOLK1
+  if (trouserUnderlay) adds.push(trouserUnderlay);
   if (cloakAdd) adds.push(cloakAdd);
   return { adds, shadows: [...shadows], fpShadows: [...fpShadows], covers: [...covers], notes };
 }
@@ -1363,6 +1373,9 @@ const EQUIPMENT_FIT_SLOTS = Object.freeze({
   'left foot': Object.freeze(['foot', 'ankle']),
 });
 
+const SHIRT_CHEST_FIT = ['neck', 'chest', 'groin', 'upperarm'];
+const WHOLE_SHIRT_FIT = [...SHIRT_CHEST_FIT, 'forearm', 'wrist'];
+
 function equipmentFit(partName, mode, slots = EQUIPMENT_FIT_SLOTS[partName]) {
   // Independent nearest-surface projection breaks the authored trouser/boot seam.
   // Keep lower-leg panels on their own skinning; body morphs still apply.
@@ -1403,6 +1416,17 @@ function composeRefs(rec, prio, female, bodyById, claim, notes, piece = null) {
     const retailTrousers = trousers && /^c[\\/]c_[fm]_pants_/i.test(body.model)
       && ![rec.id, rec.name].some((name) => /^expen[sc]ive[ _]+pants[ _]+0?6$/i.test(name ?? ''));
     const bulkyTrousers = /(?:^|[\\/])c_[fm]_pants_common_1_[ae]_(?:g|ul|k|a)\.nif$/i.test(body.model);
+    const shirt = rec.type === MW_CLOTHING_TYPE.Shirt;
+    // Westly attaches this entire shirt, including both sleeves, to the left forearm slot.
+    const wholeShirt = shirt && row.name === 'left forearm' && rec.parts.length === 1 &&
+      /^war_blacksmith_shirt01[a-e]?$/i.test(rec.id);
+    const fitMode = retailTrousers ? 'trousers' : trousers ? 'posedClearance' : shirt ? 'shirt' : 'clearance';
+    // Keep the authored knee seam on the original segmented trousers.
+    let fitSlots;
+    if (trousers && rec.id === 'common_pants_01') fitSlots = [];
+    if (trousers && row.name === 'groin' && WHOLE_TROUSER_MODEL.test(body.model)) fitSlots = [];
+    if (shirt && row.name === 'cuirass') fitSlots = SHIRT_CHEST_FIT;
+    if (wholeShirt) fitSlots = WHOLE_SHIRT_FIT;
     // `slot` names the record for the notes; `partName` is the part's own
     // identity, which is what the binder's rules key on - the reference
     // tests the part TYPE (npcanimation.cpp:799-801's PRT_Hair filter),
@@ -1414,12 +1438,10 @@ function composeRefs(rec, prio, female, bodyById, claim, notes, piece = null) {
       model: body.model,
       recordId: id,
       piece,
+      ...(wholeShirt ? { fitBothSides: true } : {}),
       ...(trousers && piece?.kind === 'clothing' && row.shadows ? { missingMeshSkin: row.shadows } : {}),
       ...(piece?.kind === 'clothing'
-        // The default pants have separate panels sharing the knee seam. Keep
-        // the authored seam rather than projecting their panels independently.
-        ? equipmentFit(row.name, retailTrousers ? 'trousers' : trousers ? 'posedClearance' : rec.type === MW_CLOTHING_TYPE.Shirt ? 'shirt' : 'clearance',
-          trousers && rec.id === 'common_pants_01' ? [] : undefined)
+        ? equipmentFit(row.name, fitMode, fitSlots)
         : piece ? equipmentFit(row.name, armorFitMode(piece, rec.id)) : {}),
       ...(retailTrousers && bulkyTrousers ? { trouserEase: 0.12 } : {}),
     });

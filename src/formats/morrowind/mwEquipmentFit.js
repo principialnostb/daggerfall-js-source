@@ -9,7 +9,7 @@ export function configureEquipmentFit(pieces, part, sources) {
   for (const piece of pieces) {
     piece.morphSlot = part.morphSlot;
     if (!sources.length || !piece.indices?.length) continue;
-    const side = equipmentBoneSide(piece.bone);
+    const side = part.fitBothSides ? null : equipmentBoneSide(piece.bone);
     if (part.fitMode === 'rigid') {
       const donors = sources.filter((source) => {
         const donorSide = equipmentBoneSide(source.fitBone);
@@ -23,13 +23,17 @@ export function configureEquipmentFit(pieces, part, sources) {
         ...((part.morphSlot === 'groin' || part.morphSlot === 'upperleg') && part.trouserEase != null
           ? { maxClearance: 0.75 } : {}),
       };
+      if (part.fitMode === 'shirt' && (part.fitBothSides || part.partName === 'cuirass')) {
+        piece.prepareClearance = part.fitBothSides ? 'wholeShirt' : 'shirtPanel';
+      }
     }
   }
 }
 
 export function poseEquipmentMorph(pieces, morph, ctx) {
   const skin = pieces.filter((p) => isMorphedBodySlot(p.slot) && p.positions?.length);
-  const worn = pieces.filter((p) => (p.morphSlot || p.rigidBodySources || p.bodyClearance) && p.positions?.length);
+  const worn = pieces.filter((p) => (p.morphSlot || p.rigidBodySources || p.bodyClearance) &&
+    p.positions?.length && !ctx.fittedSources?.has(p));
   const donors = new Map();
   for (const piece of worn) {
     for (const batch of piece.rigidBodySources ?? piece.bodyClearance?.sources ?? []) {
@@ -41,7 +45,9 @@ export function poseEquipmentMorph(pieces, morph, ctx) {
   const frame = measureBodyFrame(bare.length ? bare : worn, ctx.skeleton, ctx.mats, !!shape);
   if (!frame) return;
   for (const p of skin) deformPlayerBodyGeometry(p, morph, frame, ctx.skeleton, shape);
-  for (const p of worn) if (!p.rigidBodySources && p.morphSlot) deformPlayerBodyGeometry(p, morph, frame, ctx.skeleton, shape);
+  for (const p of worn) {
+    if (!p.rigidBodySources && p.morphSlot && !ctx.preMorphed?.has(p)) deformPlayerBodyGeometry(p, morph, frame, ctx.skeleton, shape);
+  }
   weldMorphedNormals(skin, frame);
   fitMorphedEquipment(worn, morph, frame, ctx, donors, shape);
 }
@@ -89,22 +95,27 @@ export function fitMorphedEquipment(pieces, morph, frame, ctx, donors = new Map(
 
 function fitRigidPiece(piece, donors, getDonor, paletteFit) {
   const sources = piece.rigidBodySources;
-  const length = sources.reduce((sum, batch) => sum + batch.positions.length, 0);
+  const length = sources.reduce((sum, batch) => sum + (batch.fitVertices ? batch.fitVertices.length * 3 : batch.positions.length), 0);
   const body = new Float32Array(length);
-  let offset = 0;
-  for (const batch of sources) {
-    const morphed = getDonor(batch);
-    body.set(donors.get(batch).positions, offset);
-    offset += morphed.positions.length;
+  for (const batch of sources) getDonor(batch);
+  function donorBounds(posed) {
+    let offset = 0;
+    for (const batch of sources) {
+      const { positions } = posed(batch);
+      if (batch.fitVertices) {
+        for (const vertex of batch.fitVertices) {
+          body.set(positions.subarray(vertex * 3, vertex * 3 + 3), offset);
+          offset += 3;
+        }
+      } else {
+        body.set(positions, offset);
+        offset += positions.length;
+      }
+    }
+    return boundsOf(body);
   }
-  const before = boundsOf(body);
-  offset = 0;
-  for (const batch of sources) {
-    const { positions } = getDonor(batch);
-    body.set(positions, offset);
-    offset += positions.length;
-  }
-  const after = boundsOf(body);
+  const before = donorBounds(batch => donors.get(batch));
+  const after = donorBounds(getDonor);
   // A uniform scale and translation keep the plate's silhouette and normals.
   const scale = before[3] > 1e-5 ? Math.max(1, after[3] / before[3]) : 1;
   if (paletteFit) {

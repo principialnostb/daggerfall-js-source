@@ -3,6 +3,65 @@ import assert from 'node:assert/strict';
 import { bodyFrameFromBounds, deformPlayerBodyGeometry } from '../../../src/characters/bodyShape.js';
 import { garmentFitSurfaces, fitGarmentToSurfaces } from '../../../src/formats/morrowind/mwSkinTransfer.js';
 import { configureEquipmentFit, fitMorphedEquipment, poseEquipmentMorph } from '../../../src/formats/morrowind/mwEquipmentFit.js';
+import { assembleFirstPersonArm, poseAssembly } from '../../../src/formats/morrowind/mwFirstPerson.js';
+import { prepareEquipmentFit } from '../../../src/formats/morrowind/mwPreparedEquipmentFit.js';
+import { AFFINE_IDENTITY } from '../../../src/formats/morrowind/mwAffine.js';
+import { skinnedMeshesToNif } from '../../../tools/nifWrite.mjs';
+import { retailSkeleton } from '../../fixtures/mw/retailRig.mjs';
+
+test('a hidden Better Bodies section supplies fitting geometry without a retail BODY record', async () => {
+  const bone = 'Bip01 Spine2';
+  const mesh = { positions: [5, -2, 100, 5, 2, 100, 5, 0, 105], indices: [0, 1, 2] };
+  const nif = (name) => skinnedMeshesToNif([
+    { name, mesh, texture: 't.dds', weights: mesh.indices.map(() => [[bone, 1]]) },
+  ], { bones: [{ name: bone, bind: AFFINE_IDENTITY }] });
+  const arm = await assembleFirstPersonArm({
+    skeletonBytes: retailSkeleton(),
+    parts: [
+      { slot: 'betterBodies', bones: [], bytes: nif('Tri Chest'), hideSlots: ['chest'] },
+      { slot: 'shirt', partName: 'cuirass', bones: [], bytes: nif('Tri Shirt'), morphSlot: 'chest', fitMode: 'shirt', fitBodySlots: ['chest'], fitSources: [] },
+    ],
+  });
+  assert.ok(arm.ok, arm.error);
+  assert.deepEqual(arm.pieces.map(p => [p.slot, p.bodyClearance?.sources.map(s => s.fitSlot)]), [['shirt', ['chest']]]);
+  const [shirt] = arm.pieces;
+  const [donor] = shirt.bodyClearance.sources;
+  const { skinBatch } = arm.fns;
+  let donorPasses = 0;
+  arm.fns = {
+    ...arm.fns,
+    skinBatch(batch, ...args) {
+      if (batch === donor) donorPasses++;
+      return skinBatch(batch, ...args);
+    },
+  };
+  arm.legWear = [];
+  prepareEquipmentFit(arm);
+  poseAssembly(arm, { bodyProportions: { bodyWidth: 0.3 } });
+  assert.ok(donorPasses > 0);
+  const prepared = arm.preparedEquipmentFit.sources.get(shirt).batch;
+  assert.notDeepEqual(prepared.positions, shirt.batch.positions);
+  donorPasses = 0;
+  poseAssembly(arm, { time: 1, bodyProportions: { bodyWidth: 0.3 } });
+  assert.equal(arm.preparedEquipmentFit.sources.get(shirt).batch, prepared);
+  assert.equal(donorPasses, 0);
+});
+
+test('a bound whole shirt covers arm skin and leaves the wrists and hands available', () => {
+  const sleeveBones = ['l upperarm', 'r upperarm', 'l forearm', 'r forearm']
+    .map((name, ref) => ({ name: `bip01 ${name}`, ref }));
+  const shirt = { slot: 'shirt', prepareClearance: 'wholeShirt', batch: { skin: { bones: sleeveBones } } };
+  const bare = ['upperarm:left', 'upperarm:right', 'forearm:right', 'wrist:right', 'hand:right']
+    .map(bodySection => ({ slot: 'betterBodies', bodySection }));
+  const arm = { legWear: [], pieces: [shirt, ...bare] };
+  prepareEquipmentFit(arm);
+  assert.deepEqual(arm.pieces, [shirt, ...bare.slice(3)]);
+
+  const partial = { ...shirt, batch: { skin: { bones: sleeveBones.slice(0, 3) } } };
+  const missingSleeve = { legWear: [], pieces: [partial, ...bare] };
+  prepareEquipmentFit(missingSleeve);
+  assert.deepEqual(missingSleeve.pieces, [partial, ...bare]);
+});
 
 test('trouser clearance follows the morphed pose of a covered thigh', () => {
   const source = {

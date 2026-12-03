@@ -532,7 +532,7 @@ test('MW-FOLK1: what each outfit hides is the skin it covers all round - every r
     assert.ok(TOWNSFOLK_OUTFITS[a].hides.every((h) => ARMO_PART.some((p) => p.name === h && p.shadows)), `${a}: every hide a part with a skin`);
   }
   // the near misses that keep their skin: a V-neck, a cuff short of the wrist, the open bodice
-  assert.deepEqual([seen[381].chest, seen[387].chest, seen[385].wrist, seen[398].chest, seen[398].neck], [77 / 80, 77 / 80, 60 / 80, 50 / 80, 65 / 80]);
+  assert.deepEqual([seen[381].chest, seen[387].chest, seen[385].wrist, seen[398].chest, seen[398].neck], [77 / 80, 77 / 80, 60 / 80, 50 / 80, 47 / 80]);
   // the legs in one skirt: the dress closes round both thighs; its hem rises to 29.4 at the sides, over the knee's
   // lowest ray (27.1), so the knees are hers; every hem above the knee stops short of the thigh's span (its lowest ray,
   // 47.2 up), so the leg below a tunic is the body's
@@ -814,6 +814,7 @@ test('MW-FOLK1 (AUDIT): striding, the leg stays inside the cloth that hangs roun
     const sp = asm.mats.get(asm.skeleton.byName.get('bip01 spine2')), spb = pack.get('Bip01 Spine2');
     asm.pieces.forEach((piece, i) => {
       const mesh = shapeMesh(outfitOf(a), outfitOf(a).shapes[i]);
+      const fitted = fitTownsfolkOutfit(mesh, a, outfitOf(a).shapes[i].paint);
       for (const isl of islandsOf(mesh)) {
         if (!['torso', 'skirt'].includes(islandClass(isl))) continue;
         for (const v of isl.verts) {
@@ -821,7 +822,7 @@ test('MW-FOLK1 (AUDIT): striding, the leg stays inside the cloth that hangs roun
           if (p[2] < 95) continue;
           const far = ['R', 'L'].every((S) => [['Clavicle', 'UpperArm'], ['UpperArm', 'Forearm']].every(([x, y]) => segmentDistance(p, pack.get(`Bip01 ${S} ${x}`).t, pack.get(`Bip01 ${S} ${y}`).t) >= ARM_REACH + ARM_FADE));
           if (!far) continue;
-          const pull = Math.abs(inFrame(p, spb)[2]) - Math.abs(inFrame(P(piece, v), sp)[2]);
+          const pull = Math.abs(inFrame(fitted.positions.slice(v * 3, v * 3 + 3), spb)[2]) - Math.abs(inFrame(P(piece, v), sp)[2]);
           assert.ok(pull < 0.1, `${a} ${outfitOf(a).shapes[i].paint} [${p.map((x) => x.toFixed(1))}]: pulled ${pull.toFixed(2)} toward the spine in the idle`);
         }
       }
