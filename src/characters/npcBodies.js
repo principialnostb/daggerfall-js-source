@@ -21,6 +21,7 @@
 //     `dd`, the death (playRandomDeath) - see combat/fpArm.js `hurt`/`die`.
 //
 // The populations' adapters (which actor wears what - MWNPC5 onward) fill the actor; this module never reads a host.
+import { baseActorLook } from './baseActorLook.js';
 import { PeerBodies, BODY_BUILD_GATE } from '../net/peer/peerBodies.js';
 import { getPref } from '../systems/uiPrefs.js';
 import { isEnhanced } from '../systems/uiSkin.js';
@@ -252,10 +253,10 @@ export function createNpcBodies({ renderer, enabled = () => true, generation = (
     stand(laneName, actor, conceal = null, flash = 0, fx = null, anchored = false) {
       if (!actor?.look || !actor.feet || npcBodiesHeld()) return;   // AUDIT MW-NPC II H2: none under the Overworld
       const enemy = actor.enemy ?? (laneName === 'foe' || laneName === 'gate' || laneName === 'siege');
-      if (getPref(enemy ? 'enhancedEnemies' : 'enhancedNpcs') === false) return;
+      const look = getPref(enemy ? 'enhancedEnemies' : 'enhancedNpcs') === false ? baseActorLook(actor.look) : actor.look;
       conceal ??= actor.look.veil ?? null;   // MWNPC13: a spectral's standing veil - the host's concealment first
       const id = npcPeerId(laneName, actor.id);
-      peers.push({ id, name: '', told: true, look: actor.look, shown: npcShown(actor) });
+      peers.push({ id, name: '', told: true, look, shown: npcShown(actor) });
       let r = info.get(id);
       if (!r) info.set(id, (r = { conceal: null, flash: 0, fx: null, dead: false, scale: 1, frame: 0, anchored: false }));
       r.conceal = conceal; r.flash = flash > 0 ? flash : 0; r.fx = fx; r.dead = !!actor.dead; r.frame = frame; r.anchored = !!anchored;

@@ -8,7 +8,7 @@
 // idle, ghost/wraith, slaughterfish). The scene owns rendering (a
 // live billboard batch per foe); this module owns the state/frames.
 //
-// The Spell anim state is LIVE (casters play over records 20-24
+// C14: the Spell anim state is LIVE (casters play over records 20-24
 // when HasSpellAnimation - Orc Shaman - else the primary records,
 // verbatim GetStateAnims). SpellAnimFrames only SEEDS the state: it
 // is not one of AnimateEnemy's doingAttackAnimation states, so the
@@ -16,7 +16,7 @@
 // (AUDIT 18). RangedAttack1/2 are N/A
 // for monsters (HasRangedAttack1 is class-enemy-only in EnemyBasics
 // - the rigs' bow path owns it).
-// The -1 frame IS the damage moment (doMeleeDamage -> the scene's
+// C16: the -1 frame IS the damage moment (doMeleeDamage -> the scene's
 // MeleeDamage resolution; the machine's hit frame stays the RIGS'
 // clock).
 //
@@ -42,6 +42,9 @@
 // port cleared both flags at the top of every update, which made them
 // edges: a blow the player should have taken on waking was dropped.
 
+import tigerAttacks from './tigerAttacks.json' with { type: 'json' };
+import spiderAttacks from './spiderAttacks.json' with { type: 'json' };
+import scorpionAttacks from './scorpionAttacks.json' with { type: 'json' };
 import { rand } from '../../formats/dfRandom.js'; // NT2 (F210): the gender roll is a DFRandom draw
 import { MOBILE_TYPES } from './mobileTypes.js';
 import { hitResponse } from '../../combat/hitResponse.js'; // HIT-RESPONSE: the struck foe's held beat
@@ -77,6 +80,7 @@ export const PRIMARY_ATTACK_ANIMS = Object.freeze([
   A(7, PRIMARY_ATTACK_ANIM_SPEED, true),
   A(6, PRIMARY_ATTACK_ANIM_SPEED, true),
 ]);
+const FLYING_MELEE_ANIMS = PRIMARY_ATTACK_ANIMS.map(anim => ({ ...anim, fps: 5 }));
 export const HURT_ANIMS = Object.freeze([
   A(10, HURT_ANIM_SPEED, false),
   A(11, HURT_ANIM_SPEED, false),
@@ -245,7 +249,7 @@ export function stateAnims(
   if (state === 'attack') {
     if (mobileType === MOBILE_GHOST || mobileType === MOBILE_WRAITH) return GHOST_WRAITH_ATTACK_ANIMS;
     if (wingedSeducer) return SEDUCER_ATTACK_ANIMS;
-    return PRIMARY_ATTACK_ANIMS;
+    return mobileType === 3 || mobileType === 1 ? FLYING_MELEE_ANIMS : PRIMARY_ATTACK_ANIMS;
   }
   if (state === 'spell') {
     if (wingedSeducer) return SEDUCER_ATTACK_ANIMS; // :845 - ahead of the HasSpellAnimation ternary
@@ -334,6 +338,9 @@ export function _resetForcedGenders() {
   _forcedGenders.length = 0;
 }
 
+const groundAttacks = { [MOBILE_TYPES.SabertoothTiger]: tigerAttacks, [MOBILE_GIANT_SCORPION]: scorpionAttacks, [MOBILE_TYPES.Spider]: spiderAttacks };
+const groundGestures = { [MOBILE_TYPES.SabertoothTiger]: ['Pounce','PawSwipe'], [MOBILE_GIANT_SCORPION]: ['PinchLeft','PinchRight','Sting'], [MOBILE_TYPES.Spider]: ['Bite','HookBite'] };
+
 /**
  * One monster's animation unit. The scene feeds intent each frame
  * ({moving, striking, hurting}) plus the camera; the unit owns state
@@ -342,6 +349,22 @@ export function _resetForcedGenders() {
  * @param frameCount (record) => frames in that record (texture data)
  */
 export class MobileUnit {
+  get groundGesture() { return groundGestures[this.mobileType][this.groundAttack ?? 0]; }
+  get groundKeys() { return groundAttacks[this.mobileType][this.groundGesture]; }
+
+  get groundStep() {
+    // The classic sequence skips -1 on contact; tiger has one extra tell frame.
+    const marker = this._attackFrames.indexOf(-1);
+    const step = this._iter - 1 - Number(this._iter > marker);
+    return Math.max(0, Math.min(this.groundKeys.length-2, step));
+  }
+
+  groundStepSeconds(fps) {
+    const keys = this.groundKeys, i = this.groundStep;
+    // Baked at 30 Hz, with classic primary attacks running at 10 fps.
+    return (keys[i+1]-keys[i]) / 30 * (PRIMARY_ATTACK_ANIM_SPEED / fps);
+  }
+
   /** NT2 (F210) - GetTextureArchive's gender arm
    *  (DaggerfallMobileUnit.cs:621-630): a HUMAN enemy with unspecified
    *  gender rolls `DFRandom.random_range(0, 2)` - ONE draw off the
@@ -545,12 +568,19 @@ export class MobileUnit {
     // without idle anims (their idle IS the move loop).
     const pair = (a, b) => (this.state === a && state === b) || (this.state === b && state === a);
     const keepFrame = !(this.basics.hasIdle ?? false) && pair('idle', 'move');
+    if (groundAttacks[this.mobileType] && this.state === 'attack' && this._iter < this._attackFrames.length) this._timer = 0;
     this.state = state;
     if (!keepFrame) {
       this.frame = 0;
       this._reversed = false;
     }
     if (state === 'attack') {
+      if (groundAttacks[this.mobileType]) {
+        this.groundAttack = this.meleeSeq % groundGestures[this.mobileType].length;
+        this._timer = 0;
+      }
+      if (this.mobileType === 1) this.impBackhand = this.meleeSeq % 2 === 1;
+      if (this.mobileType === 3 || this.mobileType === 1) this._timer = 0;
       this._attackFrames = rollAttackFrames(this.basics, Math.floor(this.rolls() * 100) + 1);
       this.frame = this._attackFrames[0];
       this._iter = 1;
@@ -641,6 +671,9 @@ export class MobileUnit {
     // TELL4 (Feud-Arc.md 6.1): 'spent' - an overreach: the held swing strikes, then its follow-through STANDS (the frame
     // after its strike - the world boss's SPENT_FRAME; never the list's later strike or its rest pose); when the word
     // goes, the swing is over (to idle - a stagger's Hurt may take the same frame).
+    if (this.mobileType === 1 && this._underHold && this._hold === true && hold !== true && this.frame === 2) this._timer = 0;
+    // Resume from the held pose, independent of the sprite clock's remainder.
+    if (groundAttacks[this.mobileType] && this._underHold && this._hold === true && hold !== true && this._attackFrames[this._iter] === -1) this._timer = 0;
     if (this._heldSwing && this._struck && this.state === 'attack' && this._hold === 'spent' && hold !== 'spent') {
       this._heldSwing = false;
       this._change('idle');
@@ -716,8 +749,22 @@ export class MobileUnit {
       fps = fps / div;
       if (fps < 4) fps = 4;
     }
+    const impGesture = this.mobileType === 1 && (this.state === 'attack' || this.state === 'spell');
+    if (impGesture || ((this.mobileType === 3 || this.mobileType === 1) && (this.state === 'move' || this.state === 'idle'))) {
+      // A sprite record can restart on turning. The wingbeat spans those changes.
+      const moving = this.state === 'move';
+      const beatsPerSecond = this.mobileType === 1 ? (moving ? 1.65 : 1.45) : (moving ? 1.8 : 2.5);
+      this.flightPhase = ((this.flightPhase ?? 0) + dt * beatsPerSecond * (impGesture ? 1/div : fps/FLY_ANIM_SPEED)) % 1;
+    }
+    if (groundAttacks[this.mobileType] && (this.state === 'move' || this.state === 'idle')) {
+      const walkFrames = this.mobileType === MOBILE_TYPES.Spider ? 26 : this.mobileType === MOBILE_TYPES.SabertoothTiger ? 28 : 32;
+      const idleFrames = this.mobileType === MOBILE_TYPES.SabertoothTiger ? 64 : 60;
+      const period = (this.state === 'move' ? walkFrames : idleFrames) / 30;
+      this.groundPhase = ((this.groundPhase ?? 0) + dt / (period * div)) % 1;
+    }
     this._timer += dt;
-    const stepEvery = 1 / fps;
+    const groundSwing = groundAttacks[this.mobileType] && this.state === 'attack';
+    let stepEvery = groundSwing ? this.groundStepSeconds(fps) : 1 / fps;
     while (this._timer >= stepEvery) {
       this._timer -= stepEvery;
       const before = this.state;
@@ -727,6 +774,7 @@ export class MobileUnit {
       // new state's material at once) - the old record with the new
       // state's frame 0 flashed the wrong sprite for a frame.
       if (this.state !== before) a = this._anims()[this.orientation];
+      if (groundSwing) stepEvery = this.state === 'attack' ? this.groundStepSeconds(fps) : 1 / Math.max(4,a.fps/div);
     }
     // OrientEnemy: scorpion animations are inverted (verbatim quirk).
     const flip = this.mobileType === MOBILE_GIANT_SCORPION ? !a.flip : a.flip;

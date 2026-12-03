@@ -1,3 +1,4 @@
+import { markFlyingCreature } from '../render/giantBat.js';
 // Shared dungeon build for scene transitions (P5): lay a location's
 // dungeon out against a HOST scene's caches and return everything the
 // host needs to render and crawl it. Semantics match the standalone
@@ -4381,7 +4382,7 @@ export async function buildDungeonContext(deps, dfLocation, blocks, climateBaseT
     // billboard and lets the data decide, and so does this.
     armFlatAnim(batch, t, ct.archive, ct.record, flatAnims, uploadRecordFrame);
     if (isEliteCorpse(f.entity)) markEliteCorpseBatch(batch, Math.random(), !!f.entity.staffBoss);   // ELITE FOES: the blue outline stays, the embers stop
-    f.corpseBatch = batch;   // SL2: the rewind frees a corpse BY ITS FOE
+    f.corpseBatch = markFlyingCreature(batch, f, eliteSize(f.entity));   // SL2: the rewind frees a corpse BY ITS FOE
     batch.castOnly = !!_npcLane?.has('foe', foeId(f));   // AUDIT MW-NPC II H3: the body stands from the kill - the flat minted under it casts alone from its first frame (the level's pass draws it before drawFoes marks it)
     billboardBatches.push(batch);   // hosts draw + destroy() frees
   }
@@ -7947,6 +7948,10 @@ export async function buildDungeonContext(deps, dfLocation, blocks, climateBaseT
       // spell branch and DoTouchSpell both sit BELOW TakeAction's
       // return at EnemyMotor.cs:466, so a transforming Seducer - which
       // carries a spell table - casts nothing.
+      if (f.caster?.windup && (!_tgt || _fParalyzed || _fPaused || !f.ai.isHostile)) {
+        f.caster.windup = null;
+        f.caster.selectedSpell = null;
+      }
       if (_tgt && f.caster && !_fParalyzed && !_fPaused && f.ai.isHostile) {
         // MT-iv: the decision aims at the SELECTED target and reads
         // that target's own entity, so a foe duelling another foe
@@ -8113,6 +8118,7 @@ export async function buildDungeonContext(deps, dfLocation, blocks, climateBaseT
         } else f.batch.origin = f.ai.feet;
         // MWNPC5b: a class foe is offered to its body, dressed as its billboard is - concealed, flashing, its tells; the
         // billboard draws until the lane says the body stands (below), and casts its shadow either way
+        markFlyingCreature(f.batch, f, szE);
         f.batch.castOnly = false;
         if (npcLane && isBodyFoe(f)) { npcLane.stand('foe', foeActor(f, foeId(f), { scale: szE }), f.batch.conceal ?? null, f.batch.hitFlash || 0, foeFx(f)); _npcStood.push(f); }   // AUDIT MW-NPC D3: the size its sprite is
         _mobileBatches.push(f.batch);

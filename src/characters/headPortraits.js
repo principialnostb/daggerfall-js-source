@@ -17,6 +17,7 @@
 import { portraitRenderer } from '../render/portraitRenderer.js';
 import { EQUIP_SLOTS, equipTableOf } from '../systems/equip.js';
 import { drawnPiece } from '../net/appearanceLaw.js'; // APPEARANCES: a worn helm's look
+import { baseActorLook } from './baseActorLook.js';
 import { getPref } from '../systems/uiPrefs.js';
 import { activeAppearanceIdentity, appearanceDisplayKey, currentAppearanceResult } from './activeAppearance.js';
 
@@ -122,7 +123,8 @@ export async function playerHeadImage(who, { px = 128, ph = px, renderer = portr
 export async function npcHeadImage(look, { px = 128, ph = px, renderer = portraitRenderer() } = {}) {
   if (!look || look.creature || !renderer) return null;
   const { npcBodiesOn } = await import('./npcBodies.js');
-  if (!npcBodiesOn() || getPref('enhancedNpcs') === false) return null;
+  if (!npcBodiesOn()) return null;
+  if (getPref('enhancedNpcs') === false) look = baseActorLook(look);
   const [{ headPortrait }, { peerBuildOpts }] = await Promise.all([
     import('../combat/fpArm.js'),
     import('../net/peer/peerBodies.js'),

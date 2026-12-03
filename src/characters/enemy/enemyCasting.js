@@ -146,6 +146,7 @@ export class EnemyCaster {
     // whether the foe stands off at all is the same call. Null = "the
     // last classic tick's CanCastRangedSpell answered false".
     this.selectedSpell = null;
+    this.windup = null;
   }
 
   /** DoRangedAttack's band term, as the motor asks it
@@ -175,6 +176,26 @@ export class EnemyCaster {
     // paralysis casts nothing. `!== false` keeps bare-object ai stubs
     // on the permissive default.
     const canAct = ai.canAct !== false;
+    if (this.windup) {
+      const wind = this.windup;
+      const outside = wind.touch ? dist > MELEE_DISTANCE : dist <= MIN_RANGED_DISTANCE || dist >= MAX_RANGED_DISTANCE;
+      if (!canAct || !idle || !ai.inSight || !ai.detected || ai.giveUpTimer <= 0 ||
+          ai.target !== wind.target || outside ||
+          (wind.touch ? ai._tacStrike : ai._tacShoot) === false || !hasMagickaToCast(ent) || silenceBlocksCast(ent)) {
+        this.windup = null;
+        this.selectedSpell = null;
+        return null;
+      }
+      wind.progress = Math.min(1,wind.progress + dt/.4);
+      if (wind.progress < 1) return null;
+      this.windup = null;
+      if (effectsAlreadyOnTarget(wind.spell,playerEntity)) return null;
+      if (!wind.touch) {
+        if (!withinYaw(ai.yaw,playerFeet[0]-ai.feet[0],playerFeet[2]-ai.feet[2],SPELL_YAW_DEG) || !clearPathToShootSpell(ai)) return null;
+        ai._tacShot = (ai._tacShot ?? 0) + 1;
+      }
+      return {spell:wind.spell,touch:wind.touch};
+    }
     // DoTouchSpell: sight + melee reach + the melee timer at 0; a
     // touch cast RESETS the melee timer (ResetMeleeTimer, verbatim).
     // AUDIT 26 F013: NO one-shot term - DFU's condition (:621-623) has
@@ -202,6 +223,10 @@ export class EnemyCaster {
         // melee decision already makes.
         if (!idle) { attack.machine.state = 'Idle'; attack.machine.acc = 0; }
         attack.meleeTimer = resetMeleeTimer(attack.playerLevel, attack.reflexes, this.rolls());
+        if (ent.mobileType === 1) {
+          this.windup = { spell:sp, target:ai.target, touch:true, progress:0 };
+          return null;
+        }
         return { spell: sp, touch: true };
       }
     }
@@ -252,6 +277,10 @@ export class EnemyCaster {
       if (!idle || !withinYaw(ai.yaw, dx, dz, SPELL_YAW_DEG)) continue;
       if (ai._tacShoot === false) continue;   // TACT2: no ranged token - it waits its turn (unset with the switch off)
       if (this.rolls() >= RANGED_SPELL_CHANCE) continue;
+      if (ent.mobileType === 1) {
+        this.windup = { spell:this.selectedSpell, target:ai.target, touch:false, progress:0 };
+        return null;
+      }
       decision = { spell: this.selectedSpell, touch: false };
       ai._tacShot = (ai._tacShot ?? 0) + 1;   // AUDIT TACT A2: a ranged spell spends the ranged token as a shot does
     }

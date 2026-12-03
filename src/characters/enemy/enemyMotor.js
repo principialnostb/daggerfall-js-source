@@ -2182,7 +2182,22 @@ export class EnemyAI {
       this._obstacleCheck(d);
       this._fallCheck(d);
       if (this.fallDetected || this.obstacleDetected) { this._detourIfDue(d); this.lastGroundedY = this.feet[1]; return; }
-      const moveResult = this.collider.move(this.feet, d[0] * this.speed * dt, d[1] * this.speed * dt, d[2] * this.speed * dt, this.controllerHeight, true, FOE_KEEPS_FLOOR);
+      let mx = d[0] * this.speed * dt, mz = d[2] * this.speed * dt;
+      // The classic decision runs less often than movement. A flyer following
+      // the previous destination can cross its opponent between decisions.
+      const flyerType = this.vitals?.()?.mobileType;
+      if (targetFeet && !this._following && (flyerType === 3 || flyerType === 1) &&
+          Math.abs(targetFeet[1] + this._targetCentreOffset() - this.feet[1] - this.centreOffset) < 1.5) {
+        const x = targetFeet[0] - this.feet[0], z = targetFeet[2] - this.feet[2];
+        const distance = Math.hypot(x,z);
+        if (distance > 0) {
+          const inward = (mx*x + mz*z) / distance;
+          const excess = Math.max(0, inward - Math.max(0,distance - 1.25));
+          mx -= excess*x/distance;
+          mz -= excess*z/distance;
+        }
+      }
+      const moveResult = this.collider.move(this.feet, mx, d[1] * this.speed * dt, mz, this.controllerHeight, true, FOE_KEEPS_FLOOR);
       this.isGrounded = moveResult.grounded;
       this.collidedSides = !!moveResult.sides;   // DOOR-JAM
       this.lastGroundedY = this.feet[1];   // the altitude-control anchor, post-move

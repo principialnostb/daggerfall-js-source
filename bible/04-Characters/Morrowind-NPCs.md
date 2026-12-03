@@ -120,3 +120,5 @@ wardrobe-dressed body does not.
 
 - Water creatures (the dreugh) keep their sprite: the swimming groups are not driven (`CREATURE_MATCH`).
 - Not checked here: the game itself with Morrowind's data, frame by frame.
+
+The EMC Enhanced enemies and Enhanced NPCs switches select custom appearances. With a switch off, the actor lane keeps available Morrowind bodies and ordinary equipment. The giant bat, imp, giant scorpion, spider and sabertooth tiger use animated replacements with Enhanced enemies enabled and their classic sprites otherwise.

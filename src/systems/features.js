@@ -1465,14 +1465,14 @@ export const FEATURES = Object.freeze([
   Object.freeze({
     id: 'enhancedEnemies', group: 'world',
     get title() { return t('features.enhancedEnemies.title', 'Enhanced enemies'); },
-    get note() { return t('features.enhancedEnemies.note', 'Show animated enemy models.'); },
+    get note() { return t('features.enhancedEnemies.note', 'Use custom enemy models and outfits. Available Morrowind bodies stay active when disabled.'); },
     effect: 'Takes effect at once.', kinds: Object.freeze(['enhanced']),
     control: Object.freeze({ store: 'prefs', key: 'enhancedEnemies', initial: true, online: 'player' }),
   }),
   Object.freeze({
     id: 'enhancedNpcs', group: 'world',
     get title() { return t('features.enhancedNpcs.title', 'Enhanced NPCs'); },
-    get note() { return t('features.enhancedNpcs.note', 'Show animated townspeople and guards.'); },
+    get note() { return t('features.enhancedNpcs.note', 'Use custom appearances for townspeople and guards. Available Morrowind bodies stay active when disabled.'); },
     effect: 'Takes effect at once.', kinds: Object.freeze(['enhanced']),
     control: Object.freeze({ store: 'prefs', key: 'enhancedNpcs', initial: true, online: 'player' }),
   }),

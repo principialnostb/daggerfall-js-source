@@ -1,3 +1,4 @@
+import { drawFlyingCreatures, releaseFlyingPose } from './giantBat.js';
 import { SURFACE_MATERIAL_GLSL } from '../combat/blood/bloodSurface.js';
 import { groundRelief } from '../world/terrain/groundRelief.js';
 import { pondSoilLayer, MAX_GROUND_LAYERS } from './pondSoilTexture.js';
@@ -4204,7 +4205,7 @@ export class Renderer {
         }
         const useTex = r.tex ? 1 : 0;
         const alphaCut = r.alphaCut || 0;
-        const hairLight = !this._studioDepth && r.slot === 'hair' ? 1 : 0;
+        const hairLight = r.twoSidedLight ?? (!this._studioDepth && r.slot === 'hair' ? 1 : 0);
         if (lastUseTex !== useTex) { gl.uniform1f(c.useTex, useTex); lastUseTex = useTex; }
         if (lastAlphaCut !== alphaCut) { gl.uniform1f(c.alphaCut, alphaCut); lastAlphaCut = alphaCut; }
         if (lastHairLight !== hairLight) { gl.uniform1f(c.hairLight, hairLight); lastHairLight = hairLight; }
@@ -7737,6 +7738,7 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
     const gl = this.gl;
     if (!batch) return;
     if (batch.villageShrubs) releaseVillageShrubFlat(this,batch);
+    releaseFlyingPose(this,batch);
     releaseCampfireBatch(batch);
     releaseTreasurePile(this, batch);
     releasePlacedFurnishing(this, batch, releaseTreasureModel);
@@ -7798,6 +7800,7 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
   /** Release a billboard batch's GPU resources. */
   destroyBatch(batch) {
     if (batch.villageShrubs) releaseVillageShrubFlat(this,batch);
+    releaseFlyingPose(this,batch);
     releaseCampfireBatch(batch);
     releaseTreasurePile(this, batch);
     releasePlacedFurnishing(this, batch, releaseTreasureModel);
@@ -9183,6 +9186,7 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
 
   drawBillboards(batches, camRight, camUp) {
     this._close2D();   // PERF-2D: the baseline back, before anything that needs it
+    batches = drawFlyingCreatures(this, batches);
     batches = drawTreasurePiles(this, drawCampfireBillboards(this, batches));
     batches = drawPlacedFurnishings(this, drawGroundLoot(this, batches), acquireTreasureModel, releaseTreasureModel);
     const gl = this.gl;

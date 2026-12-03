@@ -58,8 +58,8 @@ export function enhancedModCatalog({ section, render, openFiles, textureNodes, p
     inventory.append(node('h3',null,'Отображение инвентаря'),node('p','meta','Выберите 2D-карточку персонажа или 3D-инвентарь. В режиме 2D модели Morrowind продолжают работать в игровом мире, а персонаж и значки предметов в инвентаре остаются двумерными. Paperdoll Enhanced улучшает 2D-карточку.'),button(getPref('morrowindThirdPersonOnly')?'Инвентарь: 2D':'Инвентарь: 3D',()=>{setInventory2D(!getPref('morrowindThirdPersonOnly'));render();}));
     page.append(inventory);
     for (const [key, title, description] of [
-      ['enhancedEnemies', 'Enhanced enemies', 'Show animated enemy models.'],
-      ['enhancedNpcs', 'Enhanced NPCs', 'Show animated townspeople and guards.'],
+      ['enhancedEnemies', 'Enhanced enemies', 'Use custom enemy models and outfits. Available Morrowind bodies stay active when disabled.'],
+      ['enhancedNpcs', 'Enhanced NPCs', 'Use custom appearances for townspeople and guards. Available Morrowind bodies stay active when disabled.'],
     ]) {
       const card = node('section', 'card');
       const enabled = getPref(key) !== false;

@@ -134,7 +134,7 @@ jobs:
           $description = "Test build from $env:GITHUB_SHA"
           $subject = git log -1 --format=%s
           $displayVersion = $env:VERSION -replace '^13\.11\.', '11.13.'
-          if ($subject.StartsWith("$displayVersion - ")) {
+          if ($subject.StartsWith("$env:VERSION - ") -or $subject.StartsWith("$displayVersion - ")) {
             $title = $subject
             $body = ((git log -1 --format=%b) -join "`n").Trim()
             if ($body) { $description = $body }
