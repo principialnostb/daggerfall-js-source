@@ -361,7 +361,9 @@ export function textureDecodeActivity(trackPaths = false) {
   if (trackPaths && !syncDecodePaths) syncDecodePaths = new Map();
   return { sync: syncDecodes, paths: syncDecodePaths ? Object.fromEntries(syncDecodePaths) : null };
 }
-export function endTextureDecodeTrace() { syncDecodePaths = null; }
+export function endTextureDecodeTrace() {
+  syncDecodePaths = null;
+}
 
 /** ImageManager's routing (imagemanager.cpp:104-118): the path's own
  *  extension picks the decoder, "targa" aliases to "tga", and a format

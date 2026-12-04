@@ -1112,7 +1112,9 @@ export function fitStowedGear(
         if (stride === 1) return vertices;
         const subset = new Float32Array(Math.ceil(vertices.length / (3 * stride)) * 3);
         for (let v = 0, o = 0; v < vertices.length; v += 3 * stride) {
-          subset[o++] = vertices[v]; subset[o++] = vertices[v + 1]; subset[o++] = vertices[v + 2];
+          subset[o++] = vertices[v];
+          subset[o++] = vertices[v + 1];
+          subset[o++] = vertices[v + 2];
         }
         return subset;
       });

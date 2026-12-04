@@ -1077,11 +1077,18 @@ export class WindowLightPass {
   _releaseCandidateTails(near, far) {
     for (let i = near; i < this._retainedNear; i++) {
       const c = this._pool[i];
-      c.s = null; c.ap = null; c.t = null; c.mask = null;
+      c.s = null;
+      c.ap = null;
+      c.t = null;
+      c.mask = null;
     }
     for (let i = far; i < this._retainedFar; i++) {
       const c = this._farPool[i];
-      c.s = null; c.sub = null; c.t = null; c.mask = null; c.row = null;
+      c.s = null;
+      c.sub = null;
+      c.t = null;
+      c.mask = null;
+      c.row = null;
     }
     this._retainedNear = near;
     this._retainedFar = far;

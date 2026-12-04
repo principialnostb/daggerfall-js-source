@@ -39,8 +39,9 @@ export function writeFirstVisitPins(root) {
 // shipped data, including changes under directories that previously contained no matching files.
 function fileIdentity(path) {
   let s;
-  try { s = statSync(path, { bigint: true, throwIfNoEntry: false }); }
-  catch { return undefined; } // No reliable stamp for this input; the normal reader decides availability.
+  try {
+    s = statSync(path, { bigint: true, throwIfNoEntry: false });
+  } catch { return undefined; } // No reliable stamp for this input; the normal reader decides availability.
   if (!s) return null;
   if (!s.ino || !s.ctimeNs) return undefined;
   return [s.dev, s.ino, s.mode, s.size, s.mtimeNs, s.ctimeNs].join('/');
@@ -86,7 +87,9 @@ function devPins(root, cacheDir) {
           renameSync(temp, stamp);
         } catch { /* The dev server also works with a read-only cache. */ }
         finally {
-          try { rmSync(temp, { force: true }); } catch { /* A restricted cache may also refuse cleanup. */ }
+          try {
+            rmSync(temp, { force: true });
+          } catch { /* A restricted cache may also refuse cleanup. */ }
         }
       }
     }

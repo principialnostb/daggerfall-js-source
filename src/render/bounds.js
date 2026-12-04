@@ -62,7 +62,10 @@ export function townMaterialPlanes(proj, view, model, bounds, pv, planes) {
   for (let i = 0; i < 16; i += 4) {
     const a = planes[i], b = planes[i + 1], c = planes[i + 2];
     const norm = Math.hypot(a, b, c);
-    if (!norm) { planes.fill(0, i, i + 4); continue; }
+    if (!norm) {
+      planes.fill(0, i, i + 4);
+      continue;
+    }
     planes[i] = a / norm;
     planes[i + 1] = b / norm;
     planes[i + 2] = c / norm;
