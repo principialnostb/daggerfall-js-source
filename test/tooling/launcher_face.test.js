@@ -297,8 +297,8 @@ test('LAUNCHER-FACE: the scene and the icons are drawn by code from the brand\'s
     assert.doesNotMatch(src, /fetch\(|XMLHttpRequest|WebSocket|import\(|new Image|\.src\s*=|innerHTML|insertAdjacentHTML/, `${f}: no request and no markup`);
   }
   const html = rd('app/launcher/index.html');
-  assert.match(html, /<canvas id="scene" class="scene" aria-hidden="true"><\/canvas>/, 'the night is decoration: a reader skips it');
-  assert.deepEqual([...html.matchAll(/<script[^>]*src="([^"]+)"/g)].map((m) => m[1]), ['icons.js', 'scene.js', 'pointer.js', 'launcher.js', 'pad.js'], 'each its own file - the page runs no inline code');
+  assert.match(html, /<div class="night" aria-hidden="true"><\/div>/, 'the splash is decorative');
+  assert.deepEqual([...html.matchAll(/<script[^>]*src="([^"]+)"/g)].map((m) => m[1]), ['test-access.js', 'icons.js', 'pointer.js', 'launcher.js', 'pad.js'], 'each its own file - the page runs no inline code');
   // every icon the page asks for is drawn, 16 by 16, in ink and air only
   const icons = rd('app/launcher/icons.js');
   const drawn = new Map([...icons.matchAll(/^ {4}(\w+): \[\n((?: {6}'[^']*',\n)+) {4}\],/gm)].map((m) => [m[1], [...m[2].matchAll(/'([^']*)'/g)].map((r) => r[1])]));
@@ -325,7 +325,7 @@ test('LAUNCHER-FACE: the stylesheet - every small word at AA on the night, the s
     const c = ratio(colourOf(sel), '#0a0c11');
     assert.ok(c >= 4.5, `${sel}: ${c.toFixed(2)}:1 on the night`);
   }
-  assert.match(css, /\.scene \{[^}]*image-rendering: pixelated;/, 'the scene\'s pixels stay square');
+  assert.match(css, /url\('helbenar\.png'\)/, 'the launcher uses the bundled Helbenar artwork');
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{[^@]*\*, \*::before, \*::after \{ animation: none !important; transition: none !important; \}/);
   // the page under a window is out of reach, and the closed drawer too (launcher.js sets inert; the pad loop skips it)
   assert.match(rd('app/launcher/index.html'), /<aside id="settings" class="drawer" role="dialog" aria-modal="true" aria-labelledby="settings-title" inert>/);

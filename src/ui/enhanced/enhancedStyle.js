@@ -37,7 +37,7 @@ import { badgeCss } from '../playerBadge.js';   // ACC3c: one rule per title and
 import { STONE_WORD, PLUS_CSS, PLUS_STYLE_ID, applyPlusTheme } from './enhancedPlusStyle.js';   // PLUS1: the Enhanced Plus sheet, laid over this one
 import { installPlusCursor } from '../plus/plusCursor.js';   // PLUS7: the gauntlet cursor
 import { injectUiCalmStyle } from '../uiCalmStyle.js';   // UI-CALM: the quiet pass, laid after the Plus sheet
-import { MOONLIT_HARBOR_CSS } from './moonlitHarbor.js';
+import { HELBENAR_BACKDROP_CSS } from './helbenarBackdrop.js';
 import { installWindowMotion } from '../windowMotion.js';   // PLUS1/WM1: windows unfold and fold - Enhanced Plus only
 import { isEnhancedPlus } from '../../systems/uiSkin.js';   // PLUS1: the Plus sheet is laid only under Plus
 import { pageHas } from '../../systems/pageQuery.js';   // PERF-URL: the page's query, parsed once a search
@@ -131,7 +131,7 @@ export const ENHANCED_FONTS_URL = fontsUrl([FONT_DISPLAY, FONT_DATA, FONT_PIXEL_
    are not. Ledger A row "THE HUD LINE AS A TOAST". */
 
 export const ENHANCED_CSS = `
-${MOONLIT_HARBOR_CSS}
+${HELBENAR_BACKDROP_CSS}
 .pixelation-intro {position:relative}
 .pixelation-intro .emc-language {justify-content:flex-end; flex-wrap:wrap; margin-bottom:12px}
 .pixelation-card .ft-seg {width:100%; box-sizing:border-box}

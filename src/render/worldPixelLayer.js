@@ -99,7 +99,7 @@ function enqueueOpaque(r, batch, layout, draw, meshOnly) {
 export function pixelWorldDraw(r,kind,mesh,m,draw,opacity=1,alphaState=null,onEmptyCoverage=null,meshOnly=false,furnishing=false){
  if(active.has(r)||!r.gl||r._spriteDepth>0||r._panelSaved)return false;
  const batch = r._furnishingPixelBatch;
- const grouped = batch && furnishing && opacity === 1 && !alphaState && !r._fixturePixelTarget;
+ const grouped = batch && furnishing && opacity === 1 && !alphaState && !r._fixturePixelTarget && !mesh?.pixelFootprint?.softEdges;
  if (batch && !grouped) flushFurnishingPixels(r);
  const rows=worldPixelRows(kind)/(mesh?.pixelBlockScale??1);
  if(!rows){ if(grouped) flushFurnishingPixels(r); return false; }

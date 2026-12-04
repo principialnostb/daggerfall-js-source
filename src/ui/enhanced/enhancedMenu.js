@@ -159,7 +159,7 @@ import { YARD_RANGE_TIERS, yardRangeOf } from '../../net/yardRange.js';   // YAR
 import { replacementCount } from '../../systems/musicReplacement.js';   // M-EXT: the packs card reports what the pick covers
 import { midiOutSupported, midiOutDenied, midiOutName, midiOutputs, setMidiOut, nextMidiOut, MIDI_OUT_PREF } from '../../systems/midiOut.js';   // MIDI-OUT1: the Audio tab's device row
 import { brandMark } from '../brandMark.js';   // INTRO2: Mac's supplied logo, shared with the final splash
-import { moonlitHarbor } from './moonlitHarbor.js';
+import { helbenarBackdrop } from './helbenarBackdrop.js';
 import { titleHeld } from '../intro/titleHeld.js';   // TITLE-DOOR: the film's held title, the boot home's ground
 import { soundReplacementCount } from '../../systems/soundReplacer.js';   // SNDREP1: the sound pack's count
 import { textureReplacementCount, bundleTextureCount } from '../../systems/textureReplacement.js';   // M-TEX: and the texture half; DFMOD1: and the bundles'
@@ -4897,10 +4897,10 @@ function renderHome() {
   // TITLE-DOOR (2026-10-27, the owner: "we use the intro title screen as the landing pad itself"): the boot door's face
   // keeps the doors in a row under the title mark after the film lands (uiCalmStyle.js TITLE_DOOR_CSS).
   const title = onTitle();
-  const harbor = twoQuestionDoor();
+  const showBackdrop = twoQuestionDoor();
   const home = el('div', `px-home${paused ? ' px-over' : ''}${title ? ' px-title' : ''}`);
-  // The enhanced door uses the harbor illustration in place of DaggerfallStartWindow's native start image.
-  if (harbor) home.append(moonlitHarbor(home.ownerDocument));
+  // The enhanced door uses the Helbenar illustration in place of DaggerfallStartWindow's native start image.
+  if (showBackdrop) home.append(helbenarBackdrop(home.ownerDocument));
   else if (!paused && !title) {
     const ground = document.createElement('canvas');
     ground.className = 'px-ground';
@@ -4920,7 +4920,7 @@ function renderHome() {
     }
     home.append(ground);
   }
-  if (!title && !harbor) home.append(el('div', 'px-vignette'));
+  if (!title && !showBackdrop) home.append(el('div', 'px-vignette'));
 
   // PX3: PAUSE IS A WINDOW, NOT A SECOND MAIN MENU (Mac's reference:
   // Skyrim's journal - a framed panel with tabs over the paused game).
@@ -5030,8 +5030,8 @@ function renderHome() {
   }
 
   const stage = el('div', 'px-stage');
-  if (!title || harbor) {
-    const mark = el('h1', title ? 'px-harbor-title' : 'px-wordmark');
+  if (!title && !showBackdrop) {
+    const mark = el('h1', 'px-wordmark');
     mark.append(brandMark());
     stage.append(mark);
   }

@@ -1,4 +1,3 @@
-import { createArtistAxeMotion, artistAxeActive } from './artistAxeMotion.js';
 import { poseElbowSkin } from './elbowSkin.js';
 // @ts-check
 // BODY-WEIGHT (2026-10-27, MOTION-DOCTRINE pilot step 2, bible/05-Combat/Motion-Doctrine.md section 7): THE BODY'S MASS,
@@ -136,7 +135,6 @@ export function createBodyWeight() {
   const freshReturn = createFreshReturn();
   let bodyKind = 'male',
     bodySwing = false;
-  const artistAxe = createArtistAxeMotion();
   const fingers = createHandFingers(),
     guard = createGuardElbows();
   const sword = createArmouredSword();
@@ -211,10 +209,9 @@ export function createBodyWeight() {
       frameDt = Math.max(0, dt);
       bodyKind = word?.kind ?? 'male';
       bodySwing = !!word?.blow?.section;
-      artistAxe.step(frameDt, word, dead);
-      fingers.step(dt, !!on && !dead && !artistAxeActive(word), word);
+      fingers.step(dt, !!on && !dead, word);
       guard.step(dt, !!on && !dead, word); // TRUNK-SKIN: the clearance reads this body's trunk and its blow
-      freshReturn.step(dt, !!word?.blow?.section, !!on && !word?.enhancedAxe && !dead && !word?.busy && carryClassOf(word ?? {}) === 'two');
+      freshReturn.step(dt, !!word?.blow?.section, !!on && !dead && !word?.busy && carryClassOf(word ?? {}) === 'two');
       const mv = cam?.move ?? null;
       clearOn = !!on;
       const active =
@@ -366,7 +363,6 @@ export function createBodyWeight() {
             : null;
           armCap('clear', skeleton, pose, rootRef, skelMats); // TEMP ARM-TRACE
           if (clearOn) fingers.apply(skeleton, pose); // HAND-FINGERS, on the hands as they now stand
-          artistAxe.apply(skeleton, pose, rootRef, skelMats);
           poseElbowSkin(skeleton, pose, rootRef, skelMats);
           armCap('final', skeleton, pose, rootRef, skelMats); // TEMP ARM-TRACE
           if (AT?.on && AT.cur) {
@@ -385,7 +381,6 @@ export function createBodyWeight() {
       fingers.reset();
       guard.reset();
       freshReturn.reset();
-      artistAxe.step(0, null, true);
       elbowTurns.L = elbowTurns.R = 0;
       frameDt = 0;
       sword.reset();

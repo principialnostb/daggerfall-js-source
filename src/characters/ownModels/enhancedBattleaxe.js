@@ -11,7 +11,7 @@ export const enhancedAxeModel = (model) =>
   '.nif';
 export function enhancedAxeRecord(record) {
   if (!record?.model || record.type !== 8 || getPref('enhancedBattleaxes') === false) return record;
-  return { ...record, model: enhancedAxeModel(record.model), enhancedAxe: true, firstPersonAttitude: AXE_FIRST_PERSON, thirdPersonAttitude: AXE_FIRST_PERSON };
+  return { ...record, model: enhancedAxeModel(record.model), firstPersonAttitude: AXE_FIRST_PERSON };
 }
 
 export function enhancedAxeArchive(archives) {

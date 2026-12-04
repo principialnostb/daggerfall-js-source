@@ -30,10 +30,8 @@ html.press, html.press *, html.press *::before, html.press *::after { cursor: ur
 html .address { cursor: text !important; }
 .trail { position: fixed; left: 0; top: 0; z-index: 8; pointer-events: none; image-rendering: pixelated; mix-blend-mode: screen; }
 
-/* THE NIGHT. The canvas (scene.js) is drawn in scene pixels three screen pixels wide; the gradient below it shows only
-   if the canvas cannot draw. The shade darkens the left, where the headline sits, and the foot, where the dock sits. */
-.night { position: fixed; inset: 0; background: linear-gradient(#12161b, #0a0c11 55%, #050608); }
-.scene { position: fixed; left: 0; top: 0; image-rendering: pixelated; animation: fade 1200ms ease-out both; }
+/* Keep the headline and dock legible over the Helbenar illustration. */
+.night { position: fixed; inset: 0; background: #12161b url('helbenar.png') center top / cover no-repeat; }
 .shade {
   position: fixed; inset: 0; pointer-events: none;
   background-image:

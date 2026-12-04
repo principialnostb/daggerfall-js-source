@@ -78,11 +78,3 @@ the layer steps aside for every blow and for an unarmed body and does not drive 
 again and the body slides under a blow. The paragraph below records the layer as it was built. (Since then the legs
 under a blow are the doctrine's: the stride's while moving, LOWER-BODY, and BLOW-LEGS' standing -
 `05-Combat/Motion-Doctrine.md` 7f and its section 8 ledger.)
-
-## Better Axes carry
-
-The third-person Better Axes guard comes from the player's saved Axe Studio pose on the Better Bodies model (`tools/provingGround/axeStudio/artist-pose.json`). The right hand grips nearer the head and the left hand lower on the haft. During fitting, distances from the weighted finger vertices to sections of the equipped Adamantium axe mesh set the local rotations of the thumbs, index fingers and coupled outer fingers. The production rotations and both grip transforms live in `src/characters/bodyMotion/axeArtistGuard.js` `axeArtistGuard`.
-
-The body keeps its lower-body clip. As travel speed rises, more of the clip's torso rotation carries both shoulders and the axe through each step. During wind-up the arms blend into the current body attack clip. The release uses that clip's movement and the follow-through recovers the authored guard. The weapon rides the right wrist through the sequence. The left elbow bends in the sampled animation's plane to keep its hand at the saved grip. When the lower grip moves beyond reach, both hands move together. The body-weight motion slot runs the guard with the optional general body motion switched on or off.
-
-DFU's WeaponManager.UpdateHands selects the first-person screen weapon. The full-body guard and grip solve are DFO's addition. The live rig retains its attack keys and hit timing. The regression exercises run, chop, thrust and both slash directions through the body-weight slot. [DFU WeaponManager](https://github.com/Interkarma/daggerfall-unity/blob/master/Assets/Scripts/Game/WeaponManager.cs)

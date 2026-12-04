@@ -49,8 +49,6 @@ test('improved axes load directly from Morrowind without body resources or custo
       assert.equal(output.model, rec.type === 8 ? enhancedAxeModel(rec.model) : rec.model);
       assert.equal(output.id, rec.id);
       assert.equal(output.speed, rec.speed);
-      assert.equal(output.enhancedAxe === true, rec.type === 8);
-      if (rec.type === 8) assert.deepEqual(output.thirdPersonAttitude, output.firstPersonAttitude);
       if (rec.type !== 8) continue;
       const path = 'meshes/' + output.model;
       assert.equal(archive.has(path), true);

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { firstPersonLens, stepAxePlacement, axeReadyHold } from '../../src/combat/weapon/axeViewPlacement.js';
 import { lookAt } from '../../src/world/mat4.js';
 
-const axe = () => ({ arm: {}, weapon: { model: 'enhanced_axe_steel.nif', enhancedAxe: true } });
+const axe = () => ({ arm: {}, weapon: { model: 'skyrim_steel_battleaxe.nif' } });
 const normal = lookAt([0, 0, 0], [0, 0, -1], [0, 1, 0]);
 test('axe uses the original first-person lens; weapon changes never move the camera', () => {
   const rig = axe();
@@ -12,7 +12,7 @@ test('axe uses the original first-person lens; weapon changes never move the cam
   rig.weapon.model = 'w_iron_claymore.nif';
   stepAxePlacement(rig, true, 1 / 60);
   assert.deepEqual(firstPersonLens([0, 0, 0], 0, rig), normal);
-  rig.weapon.model = 'enhanced_axe_steel.nif';
+  rig.weapon.model = 'skyrim_steel_battleaxe.nif';
   assert.deepEqual(firstPersonLens([0, 0, 0], 0, rig), normal);
   stepAxePlacement(rig, false, 1);
   assert.deepEqual(firstPersonLens([0, 0, 0], 0, rig), normal);

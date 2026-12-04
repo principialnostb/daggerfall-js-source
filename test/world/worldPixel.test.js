@@ -85,6 +85,27 @@ test('an object enters the shared pass once and restores projection and recursio
  assert.equal(draws,1);assert.equal(written.length,1);assert.equal(r._proj,P);assert.equal(worldPixelActive(r),false);
 });
 
+test('a spoked cart writes depth for solid pixels and blends partial pixels without writing depth', () => {
+ resetPrefs();
+ const {r,written,state,samples}=passRenderer(), gl=r.gl;
+ r._worldFixtureDestination={framebuffer:{},viewport:[0,0,1440,1080]};
+ gl.getUniformLocation=(_,name)=>name;
+ const coverage=[];
+ gl.uniform1i=(name,value)=>{if(name==='uCoveragePass')coverage.push(value);};
+ const mesh={pixelKind:'objects',pixelFootprint:{bounds:{center:[0,0,0],extent:[.3,.2,.3]},area:.05,minScale:.65,maxScale:1,softEdges:true}};
+ let raster=0;
+ withFurnishingPixelBatch(r,()=> {
+  assert.equal(pixelWorldDraw(r,'objects',mesh,identity(),()=>{raster++;},1,null,null,true,true),true);
+  assert.equal(r._furnishingPixelBatch.entries.length,0);
+ });
+ assert.equal(raster,1);
+ assert.deepEqual(coverage,[1,2,0]);
+ assert.equal(written.length,2);
+ assert.deepEqual(samples.map(({depthMask,blend})=>[depthMask,blend]),[[true,false],[false,true]]);
+ assert.equal(state.depthMask,true);
+ assert.equal(gl.isEnabled(gl.BLEND),false);
+});
+
 test('disjoint opaque furnishings share a target without changing raster or resolve scissors', () => {
  resetPrefs();
  function run(group) {

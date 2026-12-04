@@ -111,7 +111,9 @@ function fittedArt(entry, target, original = null) {
     uvs: Float32Array.from(new Uint16Array(packedArtBytes(uv).buffer), n => n / 65535),
     subMeshes: [{ textureArchive: ARCHIVE, textureRecord: 0, startIndex: 0, primitiveCount: indices.length / 3 }],
     pixelKind: 'objects',
-    pixelFootprint: meshPixelFootprint(positions, original ? { area: .045, minScale: .45 } : { area: .05, minScale: 1, maxScale: 1.55 }),
+    pixelFootprint: original
+      ? meshPixelFootprint(positions, { area: .045, minScale: .45 })
+      : { ...meshPixelFootprint(positions, { area: .05, minScale: .65 }), softEdges: true },
     collision: collisionMesh(boxes, (...coords) => axes.map((apply, i) => apply(coords[i])[0])),
     doors: [],
   };

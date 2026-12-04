@@ -44,6 +44,7 @@ uniform vec3 uGrid;   // the viewport's corner and the block size, in target pix
 uniform float uOpacity; // optional translucent mesh write-back; character blocks remain opaque
 uniform int uSub;     // CHAR-PIX-AVG: the low texels a block holds along each side (PIX_SUB_MAX at most)
 uniform float uMinCoverage;
+uniform int uCoveragePass;
 out vec4 outColor;
 void main() {
   ivec2 t = ivec2(floor((gl_FragCoord.xy - uGrid.xy) / uGrid.z)) * uSub;
@@ -60,8 +61,12 @@ void main() {
       d = min(d, texelFetch(uDepth, s, 0).r);
     }
   }
-  if (n < max(1.0, uMinCoverage * float(uSub * uSub))) discard;
-  outColor = vec4(sum / n, uOpacity);
+  float count = float(uSub * uSub);
+  if (n < 1.0) discard;
+  if (uCoveragePass == 0 && n < uMinCoverage * count) discard;
+  if (uCoveragePass == 1 && n < count) discard;
+  if (uCoveragePass == 2 && n == count) discard;
+  outColor = vec4(sum / n, uCoveragePass == 2 ? n / count : uOpacity);
   gl_FragDepth = d;   // the nearest the body stands in the block
 }`;
 
@@ -85,6 +90,7 @@ function layerOf(renderer) {
     w: 0, h: 0, uColor: gl.getUniformLocation(prog, 'uColor'), uDepth: gl.getUniformLocation(prog, 'uDepth'),
     uGrid: gl.getUniformLocation(prog, 'uGrid'), uOpacity: gl.getUniformLocation(prog, 'uOpacity'), uSub: gl.getUniformLocation(prog, 'uSub'), proj: new Float32Array(16),
     uMinCoverage: gl.getUniformLocation(prog, 'uMinCoverage'),
+    uCoveragePass: gl.getUniformLocation(prog, 'uCoveragePass'),
     samplersSet: false, gridX: NaN, gridY: NaN, block: 0, sub: 0, minCoverage: NaN, opacity: NaN,
   };
   layers.set(renderer, L);
@@ -202,7 +208,7 @@ export function drawPixelatedCharacters(renderer, draws, rows, corners = null, d
     return;
   }
   if (!rect[2]) return;
-  drawPixelTarget(renderer, vp, px, rect, draws, draw, opacity, target, minCoverage);
+  drawPixelTarget(renderer, vp, px, rect, draws, draw, opacity, target, minCoverage, false, opacity === 1 && footprintProfile?.softEdges);
 }
 
 export function pixelLayout(renderer, vp, rows, corners, footprintProfile, onEmptyCoverage) {
@@ -221,7 +227,7 @@ export function drawFurnishingPixelGroup(renderer, target, batch, draw) {
   drawPixelTarget(renderer, target.viewport, batch.block, batch.entries[0].rect, batch.entries, draw, 1, target, .5, true);
 }
 
-function drawPixelTarget(renderer, vp, px, rect, draws, draw, opacity, target, minCoverage, separate = false) {
+function drawPixelTarget(renderer, vp, px, rect, draws, draw, opacity, target, minCoverage, separate = false, softEdges = false) {
   const gl = renderer.gl, vw = vp[2], vh = vp[3];
   const L = layerOf(renderer);
   const lw = Math.ceil(vw / px), lh = Math.ceil(vh / px), sub = pixSub(px);
@@ -299,7 +305,7 @@ function drawPixelTarget(renderer, vp, px, rect, draws, draw, opacity, target, m
   const alpha = opacity < 1;
   // Every shell restores the state it borrowed. Its neighbours can reuse that
   // snapshot until a regular translucent mesh (e.g. lantern glass) owns it.
-  const saved = alpha ? (target?.blendState ?? readPixelBlendState(gl)) : null;
+  const saved = alpha || softEdges ? (target?.blendState ?? readPixelBlendState(gl)) : null;
   if (saved && target) target.blendState = saved;
   if (alpha) { gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); }
   function resolve([rx, ry, rw, rh]) {
@@ -307,10 +313,22 @@ function drawPixelTarget(renderer, vp, px, rect, draws, draw, opacity, target, m
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
   try {
-    if (separate) for (const d of draws) resolve(d.rect);
+    if (softEdges) {
+      // Resolve solid blocks first. Partial coverage then shades thin edges
+      // without claiming the depth of the ground visible through the spokes.
+      gl.disable(gl.BLEND);
+      gl.uniform1i(L.uCoveragePass, 1);
+      resolve(rect);
+      gl.enable(gl.BLEND);
+      gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(false);
+      gl.uniform1i(L.uCoveragePass, 2);
+      resolve(rect);
+    } else if (separate) for (const d of draws) resolve(d.rect);
     else resolve(rect);
   } finally {
-    if (saved) { gl.depthMask(saved.depthMask); gl.blendFuncSeparate(...saved.factors); if (!saved.enabled) gl.disable(gl.BLEND); }
+    if (softEdges) gl.uniform1i(L.uCoveragePass, 0);
+    if (saved) { gl.depthMask(saved.depthMask); gl.blendFuncSeparate(...saved.factors); if (saved.enabled) gl.enable(gl.BLEND); else gl.disable(gl.BLEND); }
     if (culled) gl.enable(gl.CULL_FACE);
     gl.disable(gl.SCISSOR_TEST);
     gl.activeTexture(gl.TEXTURE6);

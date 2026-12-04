@@ -2937,9 +2937,8 @@ export function resolveWeaponParts({ weapon, hasAmmo = false, allWeapons, find, 
         const bone = typed === 'Weapon Bone' || skeletonHasBone(skeletonBytes, typed)
           ? typed : 'Weapon Bone';
         const weaponBytes = nifBytes(arc, path);
-        const attitude = firstPerson ? rec.firstPersonAttitude : rec.thirdPersonAttitude;
-        parts.push({ slot: 'weapon', bones: [bone], bytes: weaponBytes, ...(attitude ? { preTransform: attitude } : {}) });
-        weaponInfo = { id: rec.id, name: rec.name, model: rec.model, type: mwType, bone, ...(rec.enhancedAxe ? { enhancedAxe: true } : {}),
+        parts.push({ slot: 'weapon', bones: [bone], bytes: weaponBytes, ...(firstPerson && rec.firstPersonAttitude ? { preTransform: rec.firstPersonAttitude } : {}) });
+        weaponInfo = { id: rec.id, name: rec.name, model: rec.model, type: mwType, bone,
           // MW-D28: the record's own attack speed (character.cpp:1326).
           speed: rec.speed || 1 };
 
