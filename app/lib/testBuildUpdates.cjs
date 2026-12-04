@@ -15,6 +15,12 @@ function testReleases(releases) {
     : [];
 }
 
+function testReleaseNews(releases) {
+  if (!Array.isArray(releases)) return [];
+  return releases.filter(r => !r?.draft && !r?.prerelease && (TEST_TAG.test(r?.tag_name) || /^dfo-1311-v13\.11\.\d+$/.test(r?.tag_name)))
+    .map(r => ({ ...r, body: r.release_body ?? r.body, tag_name: r.tag_name.replace(/^dfo-(?:0412|1311)-v/, 'app-v') }));
+}
+
 function testRelease(releases) {
   return testReleases(releases).reduce((latest, release) =>
     !latest || isNewerRelease(latest.tag_name.slice(5), release.tag_name) ? release : latest, null);
@@ -89,4 +95,4 @@ async function retryGitHub(request, { signal, shouldRetry = (value) => value.sta
   }
 }
 
-module.exports = { retryGitHub, PART_SIZE, testApi, packPartName, testRelease, testReleases, testReleaseDownload, testGameAssets, fetchTestPackRange };
+module.exports = { retryGitHub, PART_SIZE, testApi, packPartName, testReleaseNews, testRelease, testReleases, testReleaseDownload, testGameAssets, fetchTestPackRange };

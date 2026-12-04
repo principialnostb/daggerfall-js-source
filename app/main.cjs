@@ -583,7 +583,7 @@ const RELEASES_LIST_API = 'https://api.github.com/repos/principialnostb/daggerfa
 const RELEASES_TAG_API = 'https://api.github.com/repos/Lattymoy/daggerfall-js-source/releases/tags/';   // + the hosting pin's tag (main's release, not the fork's)
 const RELEASES_PAGE = TEST_RELEASES?.page ?? 'https://github.com/principialnostb/daggerfall-js-source/releases/latest';
 const { isNewerRelease } = require('./lib/updateCheck.cjs');
-const { testRelease, testReleases, testReleaseDownload, testGameAssets, fetchTestPackRange, retryGitHub } = require('./lib/testBuildUpdates.cjs');
+const { testRelease, testReleaseNews, testReleaseDownload, testGameAssets, fetchTestPackRange, retryGitHub } = require('./lib/testBuildUpdates.cjs');
 const { updateTransport } = require('./lib/autoUpdate.cjs');
 const { UNLOAD_ASK, leaves, restartAsk, reinstallAsk, installFailedAsk, goesAhead } = require('./lib/shellDialogs.cjs');
 const { goneAsk, restarts, hangAsk, restartsHung, createStopCount, goneLine, logWith } = require('./lib/rendererGone.cjs');   // FIELD BUGS 2026-10-21b RENDERER-GONE
@@ -794,7 +794,7 @@ function saveNews(items) {
 }
 
 function publishReleaseNews(releases) {
-  const items = newsFrom(TEST_UPDATE_BUILD ? testReleases(releases) : releases);
+  const items = newsFrom(TEST_UPDATE_BUILD ? testReleaseNews(releases) : releases);
   saveNews(items);
   launcherDispatch({ type: 'news', items });
 }

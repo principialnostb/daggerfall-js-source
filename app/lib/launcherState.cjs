@@ -521,7 +521,8 @@ function newsView(s) {
     .filter((x) => x.v)
     .map(({ n, v }) => ({ version: v.join('.'), date: dateLabel(n.date), text: String(n.text ?? ''), badge: badge(v), ...(UPDATE_NUMBER_RE.test(n.update) ? { update: n.update } : {}) }));
   const said = items.filter((n) => n.badge || (n.text && !isPlaceholder(n.text)));
-  const list = (said.length ? said : items.slice(0, 1)).slice(0, NEWS_MAX);
+  const all = said.length ? said : items.slice(0, 1);
+  const list = items.some(n => /^13\.12\./.test(n.version)) ? items : all.slice(0, NEWS_MAX);
   return { items: list, note: list.length ? '' : NEWS_NOTE[s.news.status] ?? '' };
 }
 
