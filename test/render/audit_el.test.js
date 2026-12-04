@@ -89,7 +89,7 @@ test('AUDIT-EL F2 (EL6): a foreign rect takes no AO because no world shader take
   const mix = calls.find((c) => c[0] === 'uniform1f' && c[1] === 'uAOMix');
   assert.ok(mix && mix[2] > 0, 'the resolve applies the AO over the world rect');
   const ao = read('src/render/airPass.js');
-  assert.match(ao, /if \(wuv\.x >= 0\.0 && wuv\.x <= 1\.0 && wuv\.y >= 0\.0 && wuv\.y <= 1\.0\) \{\n    c \*= mix\(1\.0, texture\(uAO, wuv\)\.r, uAOMix\);/, 'inside the world rect alone');
+  assert.match(ao, /if \(wuv\.x >= 0\.0 && wuv\.x <= 1\.0 && wuv\.y >= 0\.0 && wuv\.y <= 1\.0\) \{\n[^\n]*\n    if \(!uHasGrassDepth [^\n]+\) \{\n      c \*= mix\(1\.0, texture\(uAO, wuv\)\.r, uAOMix\);/, 'inside the world rect alone');
 });
 
 test('AUDIT-EL F3: the water surface takes sixteen of the lane\'s forty-eight, raw', () => {

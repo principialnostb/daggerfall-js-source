@@ -7,7 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { join, dirname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   LPT_ORIENTATIONS, orientedSize, orientedSource, orientedStep, synthTop, tileCrop, fitRecord, fillCells, fillPicture, LPT_FILL_CELL,
@@ -20,7 +20,8 @@ import { packErase } from '../../tools/lowPolyTreesExtract.mjs';
 import {
   createLowPolyTrees, LPT_REGATHER_M, LPT_IDLE_S, LPT_PIC_IDLE_S, LPT_ATLAS_BAND, nearestRgba, topDownOf, lptAlphaOf,
 } from '../../src/systems/lowPolyTreesAssets.js';
-import { LowPolyTreesGpu } from '../../src/render/lowPolyTreesRender.js';
+import { LowPolyTreesGpu, TreeLibraryGpu } from '../../src/render/lowPolyTreesRender.js';
+import { REGIONAL_GROUND_ATLAS } from '../../src/world/woodlandReplacements.js';
 import { LPT_FS_HEAD, LPT_FS_KEEP, LPT_FS_TEXEL } from '../../src/render/lowPolyTreesGlsl.js';
 import { Renderer, WORLD_FRAME, bbVertexShader, bbCornerX, LPT_SUN_FULL } from '../../src/render/renderer.js';
 import { EL_LANE, EL_BB_FS } from '../../src/render/enhancedLighting.js';
@@ -72,7 +73,7 @@ test('LPT1 the vendored data: 253 prototypes over the twelve nature archives, 11
     const s = LPT.atlases[name];
     assert.deepEqual([s.blits.length, s.fills?.length ?? 0, s.blits[0].slice(0, 6)], [1, 0, [a, r, 0, 0, 0, 0]], name);
   }
-  const files = readdirSync(join(ROOT, 'vendor/low-poly-trees'), { recursive: true }).map(String).filter((f) => /\.\w+$/.test(f)).sort();
+  const files = readdirSync(join(ROOT, 'vendor/low-poly-trees'), { recursive: true }).map((f) => String(f).split(sep).join('/')).filter((f) => /\.\w+$/.test(f)).sort();
   assert.deepEqual(files, ['README.md', 'Trees/atlases.bin', 'Trees/trees.bin', 'Trees/trees.json', 'lowpolytrees.dfmod.json'].sort());
   // the geometry's length is what the index says - vertices, then every submesh's u16 indices (padded to four)
   const idx = JSON_.meshes.reduce((n, m) => n + m.subs.reduce((k, s) => k + s[1], 0), 0);
@@ -525,7 +526,7 @@ test('LPT1 the fragment: the far picture and its tree are complementary screen-d
 });
 
 /** A recording fake GL (arena5_banners's shape). */
-function recordingGl() {
+function recordingGl(onBufferData = null) {
   const calls = [];
   let ids = 0;
   const consts = { TEXTURE0: 33984, TEXTURE1: 33985, TEXTURE_2D: 3553, TEXTURE_2D_ARRAY: 35866 };
@@ -538,7 +539,10 @@ function recordingGl() {
       if (typeof k === 'string' && k.startsWith('create')) return () => ({ id: ++ids });
       if (k === 'getParameter') return () => new Float32Array(4);
       if (typeof k === 'string' && k.toUpperCase() === k) return k;
-      return (...args) => { calls.push([k, ...args.map((a) => (ArrayBuffer.isView(a) ? Array.from(a) : a))]); };
+      return (...args) => {
+        if (k === 'bufferData') onBufferData?.(...args);
+        calls.push([k, ...args.map((a) => (ArrayBuffer.isView(a) ? Array.from(a) : a))]);
+      };
     },
   });
   return { gl, calls, canvas: { getContext: () => gl, clientWidth: 320, clientHeight: 200, width: 320, height: 200 } };
@@ -678,6 +682,38 @@ test('LPT1 the atlas texture (AUDIT LPT A4/A5): its chain allocated, sampled as 
   assert.ok(!r.lptAtlases.has(tex));
 });
 
+test('LowPolyTreesGpu uploads precisely the supplied byte view and rebases aligned and unaligned indices', () => {
+  const vertexBytes = 260 * 32;
+  const index = { vertexBytes, meshes: [
+    { vertex: 0, vertices: 258, index: 0, subs: [[0, 3]] },
+    { vertex: 258, vertices: 2, index: 3, subs: [[0, 3]] },
+  ] };
+  for (const offset of [0, 1, 2, 3, 4]) {
+    const backing = new Uint8Array(offset + vertexBytes + 12 + 9).fill(0xaa);
+    const bin = backing.subarray(offset, offset + vertexBytes + 12);
+    for (let i = 0; i < vertexBytes; i++) bin[i] = i;
+    const local = [257, 256, 0, 0, 1, 1];
+    const data = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
+    local.forEach((v, i) => data.setUint16(vertexBytes + 2 * i, v, true));
+    const uploaded = [];
+    const { gl, calls } = recordingGl((_target, data) => uploaded.push(data));
+    const gpu = new LowPolyTreesGpu(gl, index, bin);
+    const [vertices, indices] = uploaded;
+    assert.equal(vertices.buffer, bin.buffer);
+    assert.equal(vertices.byteOffset, bin.byteOffset);
+    assert.equal(vertices.byteLength, vertexBytes);
+    assert.deepEqual([...vertices], [...bin.subarray(0, vertexBytes)]);
+    assert.ok(indices instanceof Uint32Array);
+    assert.deepEqual([...indices], [257, 256, 0, 258, 259, 259]);
+    assert.deepEqual(gpu.subs, [[[0, 3]], [[12, 3]]]);
+    gpu.destroy();
+    const before = calls.length;
+    assert.throws(() => new LowPolyTreesGpu(gl, index, bin.subarray(0, -1)), RangeError);
+    assert.throws(() => new LowPolyTreesGpu(gl, index, bin.subarray(0, 2)), RangeError);
+    assert.equal(calls.length, before, 'truncated views fail before allocating GPU resources');
+  }
+});
+
 test('LPT1 LowPolyTreesGpu: one vertex buffer as the billboard program reads it (vertex 0, uv 1, normal 2), the indices made whole-buffer u32 with each mesh\'s first vertex added, the instance at 3 ([x, y, z, turn]) and 4 (its scale) a divisor each; setInstances grows by doubling', () => {
   const { gl, calls } = recordingGl();
   const g = new LowPolyTreesGpu(gl, JSON_, bytes(`${V}/trees.bin`));
@@ -712,21 +748,21 @@ const fakeTexture = (archive, records = 40) => ({
   archive, recordCount: records, palette: { getRed: (i) => i, getGreen: (i) => i * 2 % 256, getBlue: () => 9 },
   getDFBitmap: (record) => ({ width: 32, height: 48, data: new Uint8Array(32 * 48).fill(1 + record) }),
 });
-function door({ seasonal = null, records = 40, onAtlas = null } = {}) {
+function door({ seasonal = null, records = 40, onAtlas = null, onUpload = null, villageTrees = false } = {}) {
   const { gl, calls } = recordingGl();
   const uploads = [], released = [], frames = [], atlases = [], rows = [], freed = [];
   const clock = { t: 0 };
   let ids = 0, gets = 0;
   const renderer = {
-    gl, uploadTexture: (a, r, c) => uploads.push([a, r, c.width, c.height]), releaseTexture: (a, r) => released.push([a, r]), setLowPolyTrees: (f) => frames.push(f),
+    gl, uploadTexture: (a, r, c) => { uploads.push([a, r, c.width, c.height]); onUpload?.(a, r, c); }, releaseTexture: (a, r) => released.push([a, r]), setLowPolyTrees: (f) => frames.push(f),
     createAtlasTexture: (w, h, levels) => { const tex = { atlas: ++ids, w, h, levels }; atlases.push(tex); onAtlas?.(); return tex; },
     uploadAtlasRows: (tex, level, y, width, data) => rows.push({ tex, level, y, n: data.length / (width * 4), head: Array.from(data.subarray(0, width * 4)) }),
     releaseAtlasTexture: (tex) => freed.push(tex),
   };
   let breaths = 0;
   const lpt = createLowPolyTrees({
-    renderer, getTexture: async (a) => { gets++; return fakeTexture(a, records); }, seasonal,
-    fetchBytes: async (url) => bytes(`${V}/${url.split('/').pop()}`), breathe: async () => { breaths++; }, warn: () => {}, now: () => clock.t,
+    renderer, getTexture: async (a) => { gets++; return fakeTexture(a, records); }, seasonal, villageTrees,
+    fetchBytes: async (url) => url.includes('/assets/trees/helbenar/') ? new Uint8Array(readFileSync(new URL(url))) : bytes(`${V}/${url.split('/').pop()}`), breathe: async () => { breaths++; }, warn: () => {}, now: () => clock.t,
   });
   return { lpt, gl, calls, uploads, released, frames, atlases, rows, freed, clock, breaths: () => breaths, gets: () => gets };
 }
@@ -748,6 +784,133 @@ test('LPT1 the door: the data read once; a prototype\'s HANDLE - its atlases pai
   assert.equal(await d.lpt.farPicture(p), h, 'once');
   assert.ok(d.breaths() > 50, 'painted a step at a time');
   assert.equal(d.lpt.sourceOf(p), '');
+});
+
+test('the flowering shrub keeps its footprint, draws at close range and keeps its impostor beyond the fade', async () => {
+  let source = '';
+  const d = door({seasonal:{key:a=>a===504 ? source : '',picture:()=>null}});
+  try {
+    await d.lpt.load();
+    const proto = d.lpt.proto(504,1);
+    assert.deepEqual(proto.size,LPT.protos.get('504_1').size);
+    assert.deepEqual(proto.cutRange,{radius:24,band:8});
+    const handle = await d.lpt.farPicture(proto);
+    assert.deepEqual(d.uploads.map(u=>u.slice(0,2)),[[504,'1#lpt']]);
+    const pic = renderImpostor(d.lpt._lpt,proto,key=>d.lpt._atlases.get(key+'|').pic);
+    assert.ok(pic.data.some((value,i)=>i%4===3 && value===255));
+    const set = {ox:0,oy:0,oz:0,handles:[handle],trees:new Float32Array([
+      0,12,0,0,1,0, 0,31,0,0,1,0, 0,32,0,0,1,0, 0,80,0,0,1,0,
+    ])};
+    d.lpt.frame([set],0,0,0);
+    assert.equal(d.frames.at(-1).runs[0].drawCount,2);
+    assert.ok(d.frames.at(-1).cut.has(handle));
+    d.lpt.frame([set],1,0,0);
+    assert.equal(d.frames.at(-1).runs[0].drawCount,3);
+    source = 's3.1';
+    assert.equal(d.lpt.proto(504,1).mesh,LPT.protos.get('504_1').mesh);
+  } finally {
+    d.lpt.destroy();
+  }
+});
+
+test('the snowy shrub keeps its footprint and paints a matching far picture', async () => {
+  const d = door({seasonal:{key:a=>a===505 ? 's3.1' : '',picture:()=>null}});
+  try {
+    await d.lpt.load();
+    const proto = d.lpt.proto(505,1), legacy = LPT.protos.get('505_1');
+    assert.deepEqual(proto.size,legacy.size);
+    assert.notEqual(proto.mesh,legacy.mesh);
+    assert.deepEqual(proto.cutRange,{radius:24,band:8});
+    const {mesh,bin,vertexBytes} = d.lpt._lpt.meshSources[proto.mesh];
+    const vertices = new Float32Array(bin.buffer,bin.byteOffset,vertexBytes/4);
+    assert.ok(vertices.every(Number.isFinite));
+    assert.equal(mesh.min[1],0);
+    assert.equal(mesh.max[1],legacy.size.h);
+    const handle = await d.lpt.farPicture(proto);
+    assert.equal(handle.proto,proto);
+    assert.deepEqual(d.uploads.map(u=>u.slice(0,2)),[[505,'1#lpts3.1']]);
+    const atlas = d.lpt._atlases.get(proto.subs[0].atlas+'|s3.1').pic;
+    assert.deepEqual([atlas.width,atlas.height],[1152,256]);
+    const pic = renderImpostor(d.lpt._lpt,proto,()=>atlas);
+    assert.ok(pic.data.some((value,i)=>i%4===3 && value===255 && pic.data[i-1]>130));
+    assert.ok(pic.data.some((value,i)=>i%4===3 && value===255 && pic.data[i-2]>pic.data[i-1]+15));
+  } finally {
+    d.lpt.destroy();
+  }
+});
+
+test('paired shrubs keep their standing bounds and build far pictures for both seasons', async () => {
+  const d = door();
+  try {
+    await d.lpt.load();
+    const records = [27,28];
+    for (const archive of [504,505]) {
+      for (const record of records) {
+        const proto = d.lpt.proto(archive,record);
+        const legacy = LPT.protos.get(`${archive}_${record}`);
+        assert.notEqual(proto.mesh,legacy.mesh);
+        assert.deepEqual(proto.size,legacy.size);
+        const { mesh, bin, vertexBytes } = d.lpt._lpt.meshSources[proto.mesh];
+        assert.equal(mesh.min[1],0);
+        assert.equal(mesh.max[1],legacy.size.h);
+        assert.ok(near(Math.max(...[0,2].flatMap(axis=>[Math.abs(mesh.min[axis]),Math.abs(mesh.max[axis])]))*2,legacy.size.w));
+        const vertices = new Float32Array(bin.buffer,bin.byteOffset,vertexBytes/4);
+        assert.ok(vertices.every((value,i)=>Number.isFinite(value) && (i%8<6 || (value>0 && value<1))));
+        const handle = await d.lpt.farPicture(proto);
+        assert.equal(handle.proto,proto);
+        const pic = renderImpostor(d.lpt._lpt,proto,key=>d.lpt._atlases.get(key+'|').pic);
+        assert.ok(pic.data.some((value,i)=>i%4===3 && value===255));
+      }
+    }
+    assert.deepEqual(d.uploads.map(u=>u.slice(0,2)),[[504,'27#lpt'],[504,'28#lpt'],[505,'27#lpt'],[505,'28#lpt']]);
+    assert.equal(d.atlases.length,2);
+  } finally {
+    d.lpt.destroy();
+  }
+});
+
+test('approved woodland props use their own pictures and share geometry between archive aliases', async () => {
+  const keys = [
+    '506_9','507_9','511_23','506_27','508_27','508_28',
+    '504_10','501_20','506_10','507_10','508_10','509_10','510_10','511_10',
+    '501_19','502_19','504_20','506_20','508_20','510_20',
+    '500_28','502_22','500_29','502_2','503_3','504_23','508_23',
+  ];
+  const d = door();
+  try {
+    await d.lpt.load();
+    const handles = new Map(), sources = new Set();
+    for (const key of keys) {
+      const [archive,record] = key.split('_').map(Number);
+      const proto = d.lpt.proto(archive,record), legacy = LPT.protos.get(key);
+      assert.notEqual(proto.mesh,legacy.mesh,key);
+      assert.deepEqual(proto.size,legacy.size,key);
+      assert.deepEqual(proto.cutRange,{radius:24,band:8},key);
+      const { mesh, bin, vertexBytes } = d.lpt._lpt.meshSources[proto.mesh];
+      assert.equal(mesh.min[1],0,key);
+      assert.equal(mesh.max[1],legacy.size.h,key);
+      assert.ok(mesh.vertices<=65536,key);
+      if (!sources.has(proto.mesh)) {
+        const vertices = new Float32Array(bin.buffer,bin.byteOffset,vertexBytes/4);
+        assert.ok(vertices.every((value,i)=>Number.isFinite(value) && (i%8<6 || (value>0 && value<1))),key);
+      }
+      sources.add(proto.mesh);
+      const handle = await d.lpt.farPicture(proto);
+      assert.equal(handle.proto,proto,key);
+      handles.set(key,handle);
+    }
+    assert.equal(sources.size,13);
+    assert.equal(d.atlases.length,3);
+    assert.deepEqual(d.uploads.map(u=>u.slice(0,2)),keys.map(key=>{
+      const [archive,record] = key.split('_').map(Number);
+      return [archive,`${record}#lpt`];
+    }));
+    assert.equal(handles.get('500_28').geometry,handles.get('502_22').geometry);
+    assert.equal(handles.get('507_10').geometry,handles.get('511_10').geometry);
+    assert.notEqual(handles.get('504_10').geometry,handles.get('507_10').geometry);
+  } finally {
+    d.lpt.destroy();
+  }
 });
 
 test('LPT1 the atlases\' upload (AUDIT LPT B7): the chain into one texture a band of LPT_ATLAS_BAND rows at a time - each level bottom-up (a mesh\'s uv v=0 is its picture\'s bottom) - a breath between bands', async () => {
@@ -779,7 +942,7 @@ test('LPT1 the frame: the near set gathered and handed on, again only when the e
   // the run as the renderer reads it (AUDIT LPT D5): the prototype's root scale, its standing size, its sway, and each
   // submesh's buffer range, atlas texture, alpha, colour and faces
   const p = h.proto, at = d.lpt._lpt.meshes[p.mesh].subs;
-  assert.deepEqual({ ...f.runs[0], run: null, subs: null }, { run: null, scale: p.scale, size: [p.size.w, p.size.h], sway: 0.4, windfall: 0, subs: null, drawStart: 0, drawCount: 2 });   // WINDFALL1: its share under Windfall's law (no windfallOf handed: none)
+  assert.deepEqual({ ...f.runs[0], run: null, subs: null }, { run: null, vao: h.geometry.vao, scale: p.scale, size: [p.size.w, p.size.h], sway: 0.4, windfall: 0, subs: null, drawStart: 0, drawCount: 2 });   // WINDFALL1: its share under Windfall's law (no windfallOf handed: none)
   assert.deepEqual(f.runs[0].subs.map((s) => [s.count, s.alpha, s.color, s.cull]), p.subs.map((s, i) => [at[i][1], lptAlphaOf(s), s.color, s.cull]));
   assert.deepEqual(f.runs[0].subs.map((s) => s.tex), p.subs.map((s) => d.lpt._atlases.get(`${s.atlas}|`).tex));
   assert.equal(LPT_REGATHER_M, 3);
@@ -967,7 +1130,7 @@ test('LPT1 the hosts: world.js and exterior.js stand the trees behind the mod\'s
   // PIN MOVED (ECOTONE1, 2026-10-07): by the archive the flat is drawn in - a border's flat is a neighbour climate's
   // PIN MOVED (AUDIT PRECIP HOST-7): logged wild, and marked by the log's grouping (scenes/pixelBuild.js groupFlats) - the build's and a re-skin's
   assert.match(w, /addFlat\(archive, f\.record, f\.x, f\.y, f\.z, \{ wild: base, tree \}\);/, 'the terrain layout\'s flats logged wild');
-  assert.match(w, /if \(log\[j\]\.wild != null\) wild\.add\(`\$\{k\}#\$\{g\.length\}`\);/, '...and marked');
+  assert.match(w, /if \(f\.wild != null\) wild\.add\(`\$\{key\}#\$\{i\}`\);/, '...and marked');
   assert.match(w, /wild\[i\] = g\.wild\.has\(`\$\{k\}#\$\{i\}`\) \? 1 : 0;\n\s+const v = lptVariety\(g\.px, g\.py, c\[0\], c\[2\], !wild\[i\]\)\.scale;\n[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*if \(fit && !wild\[i\]\) fit\[i\] = Math\.min\(fit\[i\], lptTrunkCap\([^\n]*\n\s+scales\[i\] = \(fit \? Math\.min\(v, fit\[i\]\) : v\) \/ LPT_SCALE_MAX;/);   // PIN MOVED (LPT-FIT): the variety read into `v`, the far picture the lesser of it and the tree's fit; PIN MOVED (FB1020c TRUNK-FIT): that fit the lesser of the crown's and, for a location's tree, the trunk's
   assert.match(x, /buildTreeSet\(0, 0, lptGroups\)/, 'the location host: one set, none of it wild');
   assert.match(x, /lptGroups\.push\(\{ h: lptHandles\.length - 1, centers, wild: null \}\);/);
@@ -977,7 +1140,8 @@ test('LPT1 the hosts: world.js and exterior.js stand the trees behind the mod\'s
   assert.match(w, /made\.lptHandles = lptHandles;/, 'BUILD-FAIL1\'s ledger carries them...');
   assert.match(th, /for \(const h of m\.lptHandles \?\? \[\]\) lowPolyTrees\?\.release\(h\);/, '...and a build that throws lets them go');
   assert.match(w, /trees\.releasedBuild\(m\);/, '...asked by releaseFailedBuild');
-  assert.match(w, /farFlatVisibleAt\(ring, b\.farH \?\? b\.size\?\.h \?\? 0, b\.frame != null\)/);
+  assert.match(w, /pixelFlatsAtRing\(p\.batches, ring\)/);
+  assert.match(read('src/world/flatDistance.js'), /farFlatVisibleAt\(FAR_FLAT_RING, b\.farH \?\? b\.size\?\.h \?\? 0, b\.frame != null\)/);
   assert.match(th, /skip: \(set, i\) => FELLED\.has\(set\.centers\[i\]\)/, 'a felled tree stands no 3D tree');
   const fr = th.slice(th.indexOf('    frame(pixels, eye, planes) {'), th.indexOf('lowPolyTrees?.frame(lptSets'));
   assert.match(fr, /if \(p\._dist2 > 2\) \{ if \(p\._dist2 > 8\) \{ drop\(a\); drop\(b\); \} continue; \}/, 'the eye\'s pixel and its eight; a set past the 5x5 let go (AUDIT LPT B10)');
@@ -1008,4 +1172,118 @@ test('LPT1 the mod\'s row: Low Poly Trees, SquidKamer, on by default - a switch 
 
 test('LPT1 runSteps: a step generator\'s answer, whole', () => {
   assert.equal(runSteps((function* () { yield; yield; return 7; })()), 7);
+});
+
+test('Tamriel Lands uses authored near and far trees by archive and season without a town flag', async () => {
+  const { lpt, frames } = door({ villageTrees: true });
+  await lpt.load();
+  assert.equal(lpt.proto(501, 30)?.key, '501_30_helbenar');
+  assert.equal(lpt.proto(506, 11)?.key, '506_11_helbenar');
+  assert.notEqual(lpt.proto(506, 15)?.mesh, lpt.proto(507, 15)?.mesh);
+  for (const archive of [504, 505, 510, 511]) {
+    const proto = lpt.proto(archive, 12 + Number(archive < 506));
+    assert.ok(proto?.key.endsWith('_helbenar'));
+    assert.equal(proto.subs[0].atlas.endsWith('-winter'), archive % 2 === 1);
+    const far = await lpt.farPicture(proto);
+    assert.ok(far?.record.includes('#lpthelbenar-'));
+    const set = { ox: 0, oy: 0, oz: 0, handles: [far], trees: Float32Array.from([0, 5, 0, 5, 1, 0]) };
+    lpt.frame([set], 0, 0, 0, { stamp: 1 });
+    assert.equal(frames.at(-1).runs[0].run.handle, far);
+    assert.equal(frames.at(-1).runs[0].drawCount, 1);
+  }
+});
+
+test('regional trees, shrubs and ground plants prepare their near geometry and visibly render their far pictures', async () => {
+  const opaque = new Set();
+  const { lpt, frames } = door({
+    villageTrees: true,
+    onUpload(archive, record, picture) {
+      if (picture.colors.some((value, i) => i % 4 === 3 && value === 255))
+        opaque.add(archive + ':' + record);
+    },
+  });
+  try {
+    const library = await lpt.load();
+    const replacements = [...library.protos.values()].filter((p) => p.fitNormals);
+    const ground = replacements.filter(p => p.subs[0].atlas === REGIONAL_GROUND_ATLAS);
+    assert.equal(ground.length, 85);
+    assert.equal(replacements.length - ground.length, 94);
+    assert.ok(ground.every(p => p.cutRange?.radius === 24 && p.cutRange.band === 8));
+    const rock = lpt.proto(505, 5), mushroom = lpt.proto(501, 22);
+    assert.equal(rock.subs[0].atlas, REGIONAL_GROUND_ATLAS);
+    assert.equal(mushroom.subs[0].atlas, REGIONAL_GROUND_ATLAS);
+    assert.notEqual(rock.mesh, mushroom.mesh);
+    assert.equal(lpt.proto(500, 7).mesh, lpt.proto(502, 7).mesh);
+    for (const p of replacements) {
+      assert.equal(lpt.proto(p.archive, p.record), p, p.key);
+      const { mesh, bin, vertexBytes } = library.meshSources[p.mesh];
+      assert.equal(mesh.min[1], 0, p.key);
+      assert.ok(near(mesh.max[1] * p.scale[1], p.size.h), p.key);
+      const vertices = new Float32Array(bin.buffer, bin.byteOffset, vertexBytes / 4);
+      assert.ok(vertices.every(Number.isFinite), p.key);
+      const h = await lpt.farPicture(p);
+      assert.ok(h?.geometry && opaque.has(p.archive + ':' + h.record), p.key);
+    }
+    const cactus = lpt.proto(503, 1), dryShrub = lpt.proto(503, 6), snowyShrub = lpt.proto(507, 30);
+    assert.notEqual(cactus.mesh, LPT.protos.get('503_1').mesh);
+    assert.notEqual(cactus.mesh, dryShrub.mesh);
+    assert.deepEqual(snowyShrub.size, { w: 3.025, h: 2.8 });
+    assert.equal(lpt.proto(504, 24).subs[0].atlas, lpt.proto(504, 25).subs[0].atlas);
+    assert.notEqual(lpt.proto(504, 11).mesh, lpt.proto(504, 14).mesh);
+    assert.equal(lpt.proto(504, 26).mesh, lpt.proto(506, 29).mesh);
+    const handle = await lpt.farPicture(dryShrub);
+    lpt.frame([{ ox: 0, oy: 0, oz: 0, handles: [handle], trees: Float32Array.of(0, 5, 0, 0, 1, 0) }], 0, 0, 0);
+    assert.equal(frames.at(-1).runs[0].run.handle, handle);
+  } finally {
+    lpt.destroy();
+  }
+});
+
+test('Library geometry is ready at publication and shared across records without another upload on return', async () => {
+  const d = door();
+  const statics = () => d.calls.filter(c => c[0] === 'bufferData' && c[3] === 'STATIC_DRAW');
+  await d.lpt.load();
+  assert.equal(statics().length, 0);
+  const p = d.lpt.proto(504, 12);
+  const first = await d.lpt.farPicture(p);
+  assert.equal(statics().length, 2);
+  assert.equal(first.geometry.subs[0][0], 0);
+  const m = d.lpt._lpt.meshes[p.mesh];
+  assert.equal(statics()[0][2].length, m.vertices * 32);
+  assert.equal(statics()[1][2].length, 2 * Math.max(...m.subs.map(([at, n]) => at + n)));
+  // A second installed record can share a model and paint a different far picture.
+  const equivalent = { ...p, key: p.key + '_variant', record: 22 };
+  const other = await d.lpt.farPicture(equivalent);
+  assert.equal(other.geometry, first.geometry);
+  assert.equal(await d.lpt.farPicture(p), first);
+  assert.equal(statics().length, 2);
+  d.lpt.destroy();
+  assert.equal(await d.lpt.load(), null);
+  assert.equal(await d.lpt.farPicture(p), null);
+  assert.equal(d.calls.filter(c => c[0] === 'deleteBuffer').length, 3);
+});
+
+test('Streamed trees use the prepared local indices and share a VAO between consecutive draws of one form', () => {
+  const { r, calls, frame, gl } = treeFrame(null);
+  frame.gpu.indexType = gl.UNSIGNED_SHORT;
+  const first = { id: 'first form' }, second = { id: 'second form' };
+  const run = frame.runs[0];
+  frame.runs = [first, first, second, first].map((vao) => ({ ...run, vao }));
+  calls.length = 0;
+  r._drawLowPolyTrees(frame);
+  assert.deepEqual(calls.filter(c => c[0] === 'bindVertexArray').map(c => c[1]), [first, second, first, null]);
+  const draws = calls.filter(c => c[0] === 'drawElementsInstanced');
+  assert.ok(draws.length >= 4);
+  assert.ok(draws.every(call => call[3] === gl.UNSIGNED_SHORT));
+});
+
+test('Destroying a streamed tree library releases its CPU packs even when a previously drawn frame still holds the GPU owner', () => {
+  const { gl } = recordingGl();
+  const bytes = new Uint8Array(3 * 32 + 6), mesh = { vertex: 0, vertices: 3, index: 0, subs: [[0,3]] };
+  const sources = [{ mesh, bin: bytes, vertexBytes: 96 }];
+  const gpu = new TreeLibraryGpu(gl, { meshes: [mesh], vertexBytes: 96 }, null, sources);
+  gpu.prepare(0);
+  gpu.destroy();
+  assert.equal(gpu.resident.size, 0);
+  assert.deepEqual([gpu.sources, gpu.bin, gpu.index, gpu.instanceBuffer], [null, null, null, null]);
 });

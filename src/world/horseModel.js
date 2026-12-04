@@ -409,8 +409,8 @@ export function startTexelMap(bake, width, height) {
   }
   /** One ring of the gutter: a texel outside every island takes its nearest inside neighbour's place. */
   function ring() {
-    const was = own.slice(),
-      wasB = bary.slice();
+    // Only the previous ring may supply a neighbour. Its existing barycentric weights are never written.
+    const was = own.slice();
     for (let i = 0; i < n; i++) {
       if (was[i] >= 0) continue;
       const x = i % width,
@@ -422,9 +422,9 @@ export function startTexelMap(bake, width, height) {
         const j = ny * width + nx;
         if (was[j] < 0) continue;
         own[i] = was[j];
-        bary[i * 3] = wasB[j * 3];
-        bary[i * 3 + 1] = wasB[j * 3 + 1];
-        bary[i * 3 + 2] = wasB[j * 3 + 2];
+        bary[i * 3] = bary[j * 3];
+        bary[i * 3 + 1] = bary[j * 3 + 1];
+        bary[i * 3 + 2] = bary[j * 3 + 2];
         break;
       }
     }

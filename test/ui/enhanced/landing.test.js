@@ -20,14 +20,14 @@
 //     page cannot swing a sword.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync, existsSync, statSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync, statSync, mkdtempSync, mkdirSync, renameSync, writeFileSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { Writable } from 'node:stream';
 import { execFileSync } from 'node:child_process';
 import { ENHANCED_TOKENS, ENHANCED_FONTS_URL, ENHANCED_CSS, FONT_DATA, FONT_DISPLAY, FONT_PIXEL_BRAND, FONT_PIXEL_DATA, fontsUrl } from '../../../src/ui/enhanced/enhancedStyle.js';
-import { transformLanding, LANDING_PATH, LANDING_FONTS_URL, countTests, countSrcLines, figure } from '../../../scripts/landingHtml.mjs';
+import { transformLanding, LANDING_PATH, LANDING_FONTS_URL, countTests, countSrcLines, devLandingLedger, figure } from '../../../scripts/landingHtml.mjs';
 import { SUPPORT_ASKS, SUPPORT_MARKS_CSS, MARK_PX } from '../../../src/ui/supportAsks.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -232,6 +232,56 @@ test('U60: the build stamp fills every stamp on the page as text, and stays empt
   assert.equal(figure(122323), '122,323');
   assert.match(landing, /\.stat\[data-stat="tests"\]::after \{ content: ' tests'; \}/);
   assert.match(landing, /\.stat\[data-stat="lines"\]::after \{ content: ' lines of code'; \}/);   // BR1: the last JS the page said out loud
+});
+
+test('dev ledger reuses file counts across restarts and follows edits, renames, removals and Git membership', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'dfo-landing-ledger-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, 'src'));
+  mkdirSync(join(dir, 'test'));
+  const write = (name, text) => writeFileSync(join(dir, name), text);
+  write('test/a.test.js', 'test(one)\rtest(two)\u2028test(three)\u2029test(four)');
+  write('src/a.js', 'a\nb');
+  let reads = 0;
+  const create = () => devLandingLedger(dir, '.cache', () => { reads++; });
+  let ledger = create();
+  assert.deepEqual(ledger(), { tests: 4, lines: 1 }); // Extracted source tree without Git.
+  assert.equal(reads, 2);
+  ledger = create();
+  assert.deepEqual(ledger(), { tests: 4, lines: 1 });
+  assert.equal(reads, 2);
+  renameSync(join(dir, 'test/a.test.js'), join(dir, 'test/b.test.js'));
+  write('src/a.js', '\n\nb'); // Equal byte length.
+  assert.deepEqual(ledger(), { tests: 4, lines: 2 });
+  assert.equal(reads, 4);
+  const git = (...args) => execFileSync('git', args, { cwd: dir, stdio: 'ignore' });
+  git('init', '-q');
+  assert.deepEqual(ledger(), { tests: 4, lines: 0 });
+  git('add', 'src/a.js');
+  assert.deepEqual(ledger(), { tests: 4, lines: 2 });
+  write('src/added.js', 'new\n');
+  write('test/added.test.js', 'test(new)');
+  assert.deepEqual(ledger(), { tests: 5, lines: 2 });
+  git('add', 'src/added.js');
+  rmSync(join(dir, 'src/a.js')); // Listed in the index until its deletion is staged.
+  rmSync(join(dir, 'test/b.test.js'));
+  assert.deepEqual(ledger(), { tests: 1, lines: 1 });
+  git('mv', 'src/added.js', 'src/renamed.js');
+  assert.deepEqual(create()(), { tests: 1, lines: 1 });
+});
+
+test('the source line count skips a file that is missing from the working tree', () => {
+  const total = countSrcLines(() => '\n');
+  assert.ok(total > 1);
+  let first = true;
+  const lines = countSrcLines(() => {
+    if (first) {
+      first = false;
+      throw Object.assign(new Error('Missing source file'), { code: 'ENOENT' });
+    }
+    return '\n';
+  });
+  assert.equal(lines, total - 1);
 });
 
 test('U60: the plugin is wired, touches only the root document, and stamps only a build', async () => {

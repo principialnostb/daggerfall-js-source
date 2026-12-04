@@ -7,7 +7,9 @@
 // the rest pins the tool's own rules on fixtures.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -18,6 +20,24 @@ import {
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const readFile = (f) => readFileSync(join(root, f), 'utf8');
+
+test('a working-tree deletion removes the document and a live citation to its missing target still fails', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'cite-deletion-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  execFileSync('git', ['init', '--quiet'], { cwd: dir });
+  mkdirSync(join(dir, 'src'));
+  mkdirSync(join(dir, 'bible'));
+  writeFileSync(join(dir, 'src', 'retired.js'), 'export const uniqueDeletedTarget = 42;');
+  const doc = 'retired.js:"uniqueDeletedTarget"';
+  writeFileSync(join(dir, 'bible', 'example.md'), doc);
+  execFileSync('git', ['add', '--', 'src', 'bible'], { cwd: dir });
+  rmSync(join(dir, 'src', 'retired.js'));
+  const { docs, code } = trackedSets(dir);
+  assert.deepEqual(docs, ['bible/example.md']);
+  const [citation] = checkDoc({ docText: doc, resolve: makeResolver(code), read: () => assert.fail('missing target read') });
+  assert.equal(citation.text, doc);
+  assert.equal(citation.error, 'foreign');
+});
 
 test('CA1: every anchor in the docs names one line - its quote stands once in the file, outside the anchors (a quote that stops being true goes red in the change that made it so, at the doc and the quote)', () => {
   const { docs, code } = trackedSets(root);

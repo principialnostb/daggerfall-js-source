@@ -11,7 +11,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { PNG } from 'pngjs';
 import { judgeRun, analysePhase, bootFigures, frameFigures } from '../../tools/realGpu/realGpuProbe.mjs';
 import { compileWaits } from '../../tools/realGpu/compileWaits.mjs';
@@ -121,5 +120,5 @@ test('REAL-GPU: no workflow and no npm script runs the probe - it is a machine\'
   assert.deepEqual(runners, [], 'a workflow runs tools/realGpu/');
   const scripts = JSON.parse(readFileSync(new URL('package.json', root), 'utf8')).scripts;
   assert.deepEqual(Object.entries(scripts).filter(([, s]) => /realGpu/.test(s)).map(([k]) => k), [], 'an npm script runs tools/realGpu/');
-  assert.ok(readdirSync(join(new URL('tools/realGpu/', root).pathname.replace(/^\/([A-Za-z]:)/, '$1'))).includes('realGpuProbe.mjs'), 'the sweep looked for the probe that stands');
+  assert.ok(readdirSync(new URL('tools/realGpu/', root)).includes('realGpuProbe.mjs'), 'the sweep looked for the probe that stands');
 });

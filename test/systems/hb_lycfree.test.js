@@ -173,12 +173,12 @@ test('HB-LYCFREE: a rev-1 shelf that turned the quick slots Off stays Off; one t
 test('HB-LYCFREE: the kept Off is written as a choice at the next save, and a rev-2 shelf is trusted whole - the Hotbar chosen after it is never taken back (mutant: the migration read on a rev-2 shelf)', () => {
   withShelf({ quickslots: false, _rev: 1 }, (shelf) => {
     setPref('showFps', true);   // any save
-    assert.deepEqual([shelf()._rev, shelf().quickbarStyle, shelf().quickslots], [2, 'quickbar', false], 'stamped rev 2 with the Off spelt out');
+    assert.deepEqual([shelf()._rev, shelf().quickbarStyle, shelf().quickslots], [3, 'quickbar', false], 'the current shelf keeps Off');
   });
   withShelf({ quickslots: false, _rev: 2 }, () => assert.equal(quickSlotsRead(), 'hotbar', 'rev 2: `quickslots: false` under the default style is the hotbar'));
   withShelf({ quickslots: false, _rev: 1 }, (shelf) => {
     quickSlotsWrite('hotbar');
-    assert.equal(shelf()._rev, 2);
+    assert.equal(shelf()._rev, 3);
     _resetForTests(); loadPrefs();
     assert.equal(quickSlotsRead(), 'hotbar', 'the reload keeps the Hotbar the player just chose');
   });

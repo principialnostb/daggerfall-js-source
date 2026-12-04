@@ -130,6 +130,47 @@ test('STUCK-ARROWS: the pool keeps STUCK_ARROWS_MAX, the oldest going; a taken s
   assert.equal(loot._piles.includes(q), false, 'an emptied pile goes too');
 });
 
+test('stuck shaft queries skip ordinary loot and keep their ordered subset accurate through pickup, unload and restore', (t) => {
+  const loot = pool(), icon = { archive: 504, record: 1 };
+  let touched = 0;
+  for (let i = 0; i < 2048; i++) {
+    const p = loot.seedPile([{}], [i, 0, 0], icon, null, 'town', { drawn: false });
+    Object.defineProperty(p, 'owner', { get() { touched++; return null; } });
+  }
+  const legacy = { _piles: loot._piles, removePile: p => loot.removePile(p) };
+  const sample = (source) => {
+    const flight = new ArrowFlight({ collider: null, loot: source });
+    const held = new Map(), draws = [];
+    const start = touched;
+    flight.update(0);
+    flight.draw({});
+    const street = touched - start;
+    syncStuckArrowDraws(source, draws, held, () => { throw Error('empty scene requested arrow mesh'); });
+    return [street, touched - start - street];
+  };
+  assert.deepEqual(sample(legacy), [4096,4096]);
+  assert.deepEqual(sample(loot), [0,0]);
+  const add = key => stickArrow(loot, [0,1,0], [0,0,1], { pixelKey: key });
+  const a = add('a'), b = add('a'), c = add('b');
+  assert.deepEqual(liveStuckArrows(loot), [a,b,c]);
+  a.items.length = 0;
+  b.inactive = true;
+  pruneStuckArrows(loot);
+  assert.deepEqual(liveStuckArrows(loot),[c]);
+  loot.collectPixel('b');
+  assert.deepEqual(liveStuckArrows(loot),[]);
+  const d = add('d');
+  loot.takePixel('d', item => item === d);
+  assert.deepEqual(liveStuckArrows(loot),[]);
+  add('scene');
+  loot.restorePiles([]);
+  assert.deepEqual(liveStuckArrows(loot),[]);
+  add('world');
+  loot.restoreWorld([], (x,z) => [x,z]);
+  assert.deepEqual(liveStuckArrows(loot),[]);
+  t.diagnostic('2,048 ordinary piles: reads per idle exterior update + draw 4,096 → 0; per dungeon sync 4,096 → 0');
+});
+
 test('STUCK-ARROWS: the flight draws each standing shaft with the 99800 mesh, set back from the point so STUCK_ARROW_EMBED of it is in (mutants: not drawn; the set-back ignored; the tip the sphere\'s back)', async () => {
   const loot = pool();
   const gpu = { bounds: new Float32Array([0, 0, 0.1, 0.4]) };

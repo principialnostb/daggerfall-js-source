@@ -20,7 +20,10 @@
 import { CAPITAL_PAINT } from '../capitalModels.js';
 import { CAPITAL_ARCHIVE, CAPITAL_ART } from '../capitalShapes.js';
 import { addVendorTextures } from '../../systems/textureReplacement.js';
-import { URBAN_ARCHIVE, URBAN_KINDS, URBAN_ART, URBAN_STYLES, URBAN_STYLE_KEYS } from './urbanRecords.js';
+import { URBAN_ARCHIVE, URBAN_KINDS, URBAN_ART, URBAN_WOODPILE, URBAN_STYLES, URBAN_STYLE_KEYS } from './urbanRecords.js';
+import { TreasurePaintBank } from '../treasureModel.js';
+import { WOODPILE_PAINT } from '../townYardProps.js';
+import { toColor32Order } from '../../formats/color32Order.js';
 
 export { URBAN_ARCHIVE, URBAN_KINDS, URBAN_ART, URBAN_STYLES, URBAN_STYLE_KEYS };
 /** The painting laws (world/capitalModels.js's). The capitals' landmarks name these pictures through
@@ -264,10 +267,19 @@ export function installUrbanArt({ addTextures = addVendorTextures } = {}) {
   if (_installed) return false;
   _installed = true;
   let made = null;
-  const pictureOf = (record) => (made ??= urbanPictures()).get(record) ?? null;
+  const woodpileSlots = new Map(Object.entries(URBAN_WOODPILE).map(([name, record]) => [record, WOODPILE_PAINT[name]]));
+  let paintBank;
+  const pictureOf = (record) => {
+    const slot = woodpileSlots.get(record);
+    if (slot == null) return (made ??= urbanPictures()).get(record) ?? null;
+    const { width, height, colors } = (paintBank ??= new TreasurePaintBank()).get(slot);
+    // The vendor entry reads top-down rasters. The donor paints are ready for GL.
+    return toColor32Order({ width, height, data: colors });
+  };
   const records = [
     ...URBAN_STYLE_KEYS.flatMap((_, k) => Object.values(URBAN_KINDS).map((o) => k * 8 + o)),
     ...Object.values(URBAN_ART),
+    ...Object.values(URBAN_WOODPILE),
   ];
   addTextures(
     records.map((record) => ({

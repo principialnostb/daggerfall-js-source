@@ -177,7 +177,7 @@ test('PERF-SUN: the tree sway is CLEARED as a suspect - the lean is baked at bui
     assert.match(src, name === 'world' ? /batch\.sway = floraSwayOf\(archive, g\.natureSet, size\.h\);/ : /batch\.sway = floraSwayOf\(archive, natureArchive, size\.h\);/, `${name}: set at BUILD`);
     assert.equal((src.match(/renderer\.setFlatWind\(/g) ?? []).length, 1, `${name}: one wind upload a frame, for every flat there is`);
   }
-  assert.doesNotMatch(w, /floraSwayOf\([^)]*\)[^\n]*\n[^\n]*for \(const b of p\.batches\)/, 'nothing recomputes a lean inside the draw walk');
+  assert.doesNotMatch(w, /floraSwayOf\([^)]*\)[^\n]*\n[^\n]*for \(const b of pixelFlatsAtRing\(p\.batches, ring\)\)/, 'nothing recomputes a lean inside the draw walk');
   // ...but the DOOR beside it was parsing the query string once a frame
   // AUDIT PERF-URL A4: read through the page's one parse (systems/pageQuery.js) - held BY COUNT in
   // test/systems/perfurl_doors.test.js, where a hundred reads of one search mint one URLSearchParams across nine doors

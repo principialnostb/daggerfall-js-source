@@ -159,6 +159,7 @@ import { YARD_RANGE_TIERS, yardRangeOf } from '../../net/yardRange.js';   // YAR
 import { replacementCount } from '../../systems/musicReplacement.js';   // M-EXT: the packs card reports what the pick covers
 import { midiOutSupported, midiOutDenied, midiOutName, midiOutputs, setMidiOut, nextMidiOut, MIDI_OUT_PREF } from '../../systems/midiOut.js';   // MIDI-OUT1: the Audio tab's device row
 import { brandMark } from '../brandMark.js';   // INTRO2: Mac's supplied logo, shared with the final splash
+import { moonlitHarbor } from './moonlitHarbor.js';
 import { titleHeld } from '../intro/titleHeld.js';   // TITLE-DOOR: the film's held title, the boot home's ground
 import { soundReplacementCount } from '../../systems/soundReplacer.js';   // SNDREP1: the sound pack's count
 import { textureReplacementCount, bundleTextureCount } from '../../systems/textureReplacement.js';   // M-TEX: and the texture half; DFMOD1: and the bundles'
@@ -4874,11 +4875,13 @@ function renderHome() {
   // Escape is a billboard), a scrim instead of the opaque night.
   const paused = mode === 'pause';
   // TITLE-DOOR (2026-10-27, the owner: "we use the intro title screen as the landing pad itself"): the boot door's face
-  // over the film's held title - no sky (the map is the ground), no wordmark (the film's mark is the masthead); the doors
-  // stand in a row under the mark (uiCalmStyle.js TITLE_DOOR_CSS)
+  // keeps the doors in a row under the title mark after the film lands (uiCalmStyle.js TITLE_DOOR_CSS).
   const title = onTitle();
+  const harbor = twoQuestionDoor();
   const home = el('div', `px-home${paused ? ' px-over' : ''}${title ? ' px-title' : ''}`);
-  if (!paused && !title) {
+  // The enhanced door uses the harbor illustration in place of DaggerfallStartWindow's native start image.
+  if (harbor) home.append(moonlitHarbor(home.ownerDocument));
+  else if (!paused && !title) {
     const ground = document.createElement('canvas');
     ground.className = 'px-ground';
     const vw = () => globalThis.innerWidth ?? 1280;
@@ -4897,7 +4900,7 @@ function renderHome() {
     }
     home.append(ground);
   }
-  if (!title) home.append(el('div', 'px-vignette'));   // TITLE-DOOR: the film draws its own
+  if (!title && !harbor) home.append(el('div', 'px-vignette'));
 
   // PX3: PAUSE IS A WINDOW, NOT A SECOND MAIN MENU (Mac's reference:
   // Skyrim's journal - a framed panel with tabs over the paused game).
@@ -5004,10 +5007,12 @@ function renderHome() {
   }
 
   const stage = el('div', 'px-stage');
-  if (!title) {   // TITLE-DOOR: on the title the film's mark is the masthead
-    const mark = el('h1', 'px-wordmark');
+  if (!title || harbor) {
+    const mark = el('h1', title ? 'px-harbor-title' : 'px-wordmark');
     mark.append(brandMark());
     stage.append(mark);
+  }
+  if (!title) {
     const rule = el('div', 'px-rule');
     rule.append(el('span', 'px-gem'));
     stage.append(rule);
@@ -5064,7 +5069,7 @@ function renderHome() {
 
 /** UI-CALM: the two-question door stands on the enhanced front door alone (the classic skin's door keeps its list). */
 const twoQuestionDoor = () => mode === 'boot' && sections === SECTIONS_BOOT;
-/** TITLE-DOOR: the boot door's home, standing on the film's held title (ui/intro/introScreen.js land) - either skin's. */
+/** TITLE-DOOR: the boot door's home in the layout used once the film lands (ui/intro/introScreen.js land). */
 const onTitle = () => mode === 'boot' && section === 'home' && titleHeld();
 
 /**

@@ -41,7 +41,7 @@ import { ALL_KEYS } from './settings/settings.js';
 import { MOD_SETTINGS } from './modSettings.js';
 import { declareOnlinePrefs } from './online/onlineLane.js';   // RF4: the lane learns its answers from the rows
 import { t, localizedText } from './textManager.js';
-import {WORLD_PIXEL_DEFAULTS,WORLD_PIXEL_KEYS} from './worldPixelConfig.js';
+import {LANDSCAPE_PIXEL_TIERS,WORLD_PIXEL_DEFAULTS,WORLD_PIXEL_KEYS} from './worldPixelConfig.js';
 import { CHAR_PIXEL_INITIAL, CHAR_PIXEL_TIERS } from './charPixel.js';   // CHAR-PIX1   // L10N4: the screen's words in the player's language, read as they are read
 
 /** The three kinds, in label order. `label` is what the row wears and
@@ -351,13 +351,14 @@ export const modDials = (vendor) =>
  *  lane a condensed row takes its tiers/default/read/write from. */
 export const FEATURES = Object.freeze([
   ...[['objects','world-pixel-objects','Pixelated objects and decor','Separate 3D props, including the entire campfire (stones, wood and flame) and classic furniture.'],
+    ['landscape','world-pixel-landscape','Landscape pixelation','Grass and meadow shrubs use Light. Ponds and shoreline details use Medium.'],
   ].map(([kind,id,title,note])=>Object.freeze({
     id,group:'world',
     get title(){return t(`features.${WORLD_PIXEL_KEYS[kind]}.title`,title);},
     get note(){return t(`features.${WORLD_PIXEL_KEYS[kind]}.note`,note);},
     get effect(){return t('features.effect.atOnce','Takes effect at once.');},
     kinds:Object.freeze(['enhanced']),
-    control:Object.freeze({store:'prefs',key:WORLD_PIXEL_KEYS[kind],initial:WORLD_PIXEL_DEFAULTS[kind],online:'player',tiers:CHAR_PIXEL_TIERS}),
+    control:Object.freeze({store:'prefs',key:WORLD_PIXEL_KEYS[kind],initial:WORLD_PIXEL_DEFAULTS[kind],online:'player',tiers:kind==='landscape'?LANDSCAPE_PIXEL_TIERS:CHAR_PIXEL_TIERS}),
   })),
   // FT1 (2026-09-14): SMALLER DUNGEONS - DFU's Experimental/SmallerDungeons,
   // ported 1:1 at AUDIT 28 W4 (world/smallerDungeons.js). Mac's first
@@ -689,7 +690,7 @@ export const FEATURES = Object.freeze([
     group: 'sight',
     get title() { return t('features.grass.title', 'Grass'); },
     get note() { return t('features.grass.note', 'How much grass grows in the enhanced outdoors. Grass is the heaviest thing outdoors, so try Half '
-      + 'first if the game runs slow. Meadow is hand-drawn tufts, flowers and bushes; Pixel is finer, older '
+      + 'first if the game runs slow. Meadow has solid tufts nearby, flowers and bushes; Pixel is finer, older '
       + 'tufts; Smooth is soft, shaded blades.'); },
     get effect() { return t('features.grass.effect', 'The amount takes effect when the world next loads; the style at once.'); },
     kinds: Object.freeze(['enhanced']),
@@ -1462,13 +1463,27 @@ export const FEATURES = Object.freeze([
   // lane (npcBodiesOn and its tier), so it lands at once. AUDIT MW-NPC II P6: the note said "foes first" and "the closest
   // dozen" - MWNPC11's budget ranks every lane alike and stands up to 24.
   Object.freeze({
+    id: 'enhancedEnemies', group: 'world',
+    get title() { return t('features.enhancedEnemies.title', 'Enhanced enemies'); },
+    get note() { return t('features.enhancedEnemies.note', 'Use custom enemy models and outfits. Available Morrowind bodies stay active when disabled.'); },
+    effect: 'Takes effect at once.', kinds: Object.freeze(['enhanced']),
+    control: Object.freeze({ store: 'prefs', key: 'enhancedEnemies', initial: true, online: 'player' }),
+  }),
+  Object.freeze({
+    id: 'enhancedNpcs', group: 'world',
+    get title() { return t('features.enhancedNpcs.title', 'Enhanced NPCs'); },
+    get note() { return t('features.enhancedNpcs.note', 'Use custom appearances for townspeople and guards. Available Morrowind bodies stay active when disabled.'); },
+    effect: 'Takes effect at once.', kinds: Object.freeze(['enhanced']),
+    control: Object.freeze({ store: 'prefs', key: 'enhancedNpcs', initial: true, online: 'player' }),
+  }),
+  Object.freeze({
     id: 'mw-npc-bodies',
     group: 'world',
     title: 'Morrowind People',
     note: 'With the Morrowind body, the people around you get Morrowind bodies too, nearest first. Near shows up to 24; All shows up to 48 but costs more.',
     effect: 'Takes effect at once.',
     kinds: Object.freeze(['enhanced']),
-    control: Object.freeze({ store: 'prefs', key: 'mwNpcBodies', initial: 'near', online: 'player', tiers: Object.freeze([['off', 'Off'], ['near', 'Near'], ['all', 'All']]) }),
+    control: Object.freeze({ store: 'prefs', key: 'mwNpcBodies', initial: 'all', online: 'player', tiers: Object.freeze([['off', 'Off'], ['near', 'Near'], ['all', 'All']]) }),
   }),
   // NPC-MARKS (2026-10-21, the owner: "vendors and quests npcs are hard to find due to everyone looking the same. Could we
   // make a bobbing icon above their character for morrowind specifically?"): a bobbing mark over a Morrowind body whose

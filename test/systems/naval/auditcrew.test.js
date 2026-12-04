@@ -383,7 +383,9 @@ test('AUDIT CC-D5: one round of grog a port day, and a prize\'s hold lifts spiri
 
 test('AUDIT CC-D6: the hands stand on her deck as they were named - their class and sex off her saved crew, not a seed that moves with the session', () => {
   assert.match(hostText('src/scenes/world.js'), /rosterOf: \(\) => navalMyRoster\(boat, seed, crew\)/);
-  assert.match(hostText('src/scenes/world.js'), /return crewRoster\(\{ hull: boat\.hull, seed, crew \}\)\.map\(\(r, i\) => \(hands\[i\] \? \{ mobile: hands\[i\]\.mobile, gender: hands\[i\]\.gender === 'female' \? 'female' : 'male' \} : r\)\);/, 'each place the hand named there');
+  const world = hostText('src/scenes/world.js');
+  assert.match(world, /mobile: hand\.mobile, gender: hand\.gender === 'female' \? 'female' : 'male'/);
+  assert.match(world, /person: companionPerson\(\{ boat: boat\.uid, name: hand\.name \}\)/);
 });
 
 test('AUDIT CC-D7: a knock after a load still costs her crew - the event lands on the saved record of a boat not yet stood', async () => {

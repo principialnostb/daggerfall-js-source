@@ -10,6 +10,7 @@
 // (sphereInPlanes). A bundle without bounds is always drawn - the cull is
 // an optimisation, never a gate.
 
+import { multiply } from '../world/mat4.js';
 import { frustumPlanes } from './frustum.js'; // EV3's plane extraction - one home
 
 /** A batch with no origin sits at the world's: createBillboardBatch mints
@@ -32,6 +33,43 @@ export function spherePlanes(m, out = new Float32Array(24)) {
     out[k * 4 + 3] /= l;
   }
   return out;
+}
+
+/** Side planes in a static town batch's local coordinates. The town places baked
+ *  vertices by translation. Other transforms retain their ordinary draw path.
+ *  The near/far planes are intentionally unused: subtracting nearly equal
+ *  matrix rows at the far plane is poorly conditioned for distant world cells. */
+export function townMaterialPlanes(proj, view, model, bounds, pv, planes) {
+  if (!proj || !view || !bounds || model[0] !== 1 || model[5] !== 1 || model[10] !== 1 || model[15] !== 1 ||
+      model[1] !== 0 || model[2] !== 0 || model[3] !== 0 || model[4] !== 0 ||
+      model[6] !== 0 || model[7] !== 0 || model[8] !== 0 || model[9] !== 0 || model[11] !== 0) return null;
+
+  // Bound rounding in the shader's float32 model/view/projection products.
+  // Absolute row sums include camera translation and off-centre (cropped)
+  // projections. Moving the plane out by this error keeps boundary pixels.
+  const x = Math.abs(model[12]) + Math.abs(bounds[0]) + bounds[3];
+  const y = Math.abs(model[13]) + Math.abs(bounds[1]) + bounds[3];
+  const z = Math.abs(model[14]) + Math.abs(bounds[2]) + bounds[3];
+  let viewMagnitude = 1, projectionNorm = 1;
+  for (let i = 0; i < 4; i++) {
+    viewMagnitude = Math.max(viewMagnitude, x * Math.abs(view[i]) + y * Math.abs(view[4 + i]) +
+      z * Math.abs(view[8 + i]) + Math.abs(view[12 + i]));
+    projectionNorm = Math.max(projectionNorm, Math.abs(proj[i]) + Math.abs(proj[4 + i]) +
+      Math.abs(proj[8 + i]) + Math.abs(proj[12 + i]));
+  }
+  const clipPadding = 64 * 2 ** -23 * viewMagnitude * projectionNorm;
+  frustumPlanes(multiply(proj, view, pv), planes);
+  for (let i = 0; i < 16; i += 4) {
+    const a = planes[i], b = planes[i + 1], c = planes[i + 2];
+    const norm = Math.hypot(a, b, c);
+    if (!norm) { planes.fill(0, i, i + 4); continue; }
+    planes[i] = a / norm;
+    planes[i + 1] = b / norm;
+    planes[i + 2] = c / norm;
+    planes[i + 3] = (planes[i + 3] + a * model[12] + b * model[13] + c * model[14] + clipPadding) / norm;
+  }
+  planes.fill(0, 16);
+  return planes;
 }
 
 /** EL5: is a sphere at least touching the volume the planes bound? */

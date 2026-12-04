@@ -12,6 +12,7 @@
 //      being boarded the repel's (CREW_BLURBS.repel) - the host says which (`way`), the grapple by its kind.
 // The real naval host over Come Sail Away's real pool (test/navalSea.mjs), the real crew host (scenes/naval/navalCrew.js) and
 // scenes/world.js's navalCrewFrame lifted from its own text, as test/systems/naval/auditnav2_crew.test.js stands them.
+import { companionPerson } from '../../../src/scenes/crewAshore.js';
 import '../../modsOff.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -43,11 +44,11 @@ function liftCrewFrame(s) {
   const at = WORLD.indexOf('\n  function navalCrewFrame(dt) {', from);
   assert.ok(from > 0 && at > from, 'the crews\' frame in the world');
   const end = WORLD.indexOf('\n  }\n', at) + 5;
-  const names = ['csa', 'modes', 'naval', 'navalCrew', 'cam', 'walkMode', 'playerSpawned', 'player', 'hullBuild', 'crewCount', 'crewRoster', 'intoDeck', 'CREW_KEEP', 'CREW_RANGE', 'navalOn', 'online', 'csaRuntime', 'asleepHour', 'hourOf', 'minuteNow'];
+  const names = ['companionPerson', 'csa', 'modes', 'naval', 'navalCrew', 'cam', 'walkMode', 'playerSpawned', 'player', 'hullBuild', 'crewCount', 'crewRoster', 'intoDeck', 'CREW_KEEP', 'CREW_RANGE', 'navalOn', 'online', 'csaRuntime', 'asleepHour', 'hourOf', 'minuteNow'];
   // eslint-disable-next-line no-new-func
   return new Function('s', `const { ${names.join(', ')} } = s;\n${WORLD.slice(from, end)}\nreturn { navalCrewFrame };`)({
     modes: null, walkMode: false, playerSpawned: false, player: null, cam: { pos: [0, 5, 0] }, online: null, csaRuntime: null, navalOn: () => true,
-    hullBuild, crewCount, crewRoster, intoDeck, CREW_KEEP, CREW_RANGE, asleepHour, hourOf, minuteNow: () => 12 * 60, ...s,
+    companionPerson, hullBuild, crewCount, crewRoster, intoDeck, CREW_KEEP, CREW_RANGE, asleepHour, hourOf, minuteNow: () => 12 * 60, ...s,
   });
 }
 /** My crewed boat on a sea, its crews stood by the world's own frame - and each crew's muster as the frame hands it

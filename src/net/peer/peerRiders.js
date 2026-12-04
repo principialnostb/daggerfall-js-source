@@ -89,7 +89,7 @@ export function spriteLookOf(s) {
  *  decodeLayered's URL doors for a worn-armour sprite, for a test with no build's strips; the art store passes none.
  *  @param {string} url @param {Parameters<typeof decodeLayered>[2] | null} [strips] */
 export async function decodeUrl(url, strips = null) {
-  if (isLayeredKey(url)) return worldOrderLayered(await decodeLayered(url, decodePng, { ...strips, picture: decodeServedPng }));   // a worn-armour sprite, composed from its strip
+  if (isLayeredKey(url)) return worldOrderLayered(await decodeLayered(url, decodePng, { ...strips, picture: decodeServedPng, basePicture: decodeServedPng }));   // a worn-armour sprite, composed from its strip
   return worldOrderColors(await decodeServedPng(url), { owned: true });   // PERF-PEERS5: the decode is this door's alone - turned in its own bytes
 }
 

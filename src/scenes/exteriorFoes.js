@@ -1,3 +1,4 @@
+import { markFlyingCreature } from '../render/giantBat.js';
 // EXTERIOR ENCOUNTER FOES (X-slice). The mount S32's above-ground
 // spawn arms needed: a host-owned pool of REAL foes above ground -
 // the same shared pieces the dungeon and the city watch already run
@@ -732,6 +733,7 @@ export function createExteriorFoes({ renderer, collider, fetchBytes, getTexture,
     // takes its body with it - the marker landed in corpseBatches owned by nothing
     if (_corpseGen !== epoch || f._gone || f.corpseDestroyed) { renderer.destroyBillboardBatch(c.batch); return; }   // DEX5b: ...or a body a prefab took while its art loaded (a copy told so at once)
     f.corpseMarker = c;   // the loot seam reads the GROUND position from here
+    markFlyingCreature(c.batch, f, eliteSize(f.entity) * wildGiantSize(f.entity));
     // TrackLooseObject's stamp: the streamer's pixel at the death,
     // not the corpse's own position.
     c.pixelKey = f.corpsePixelKey = _corpsePixel;
@@ -1797,6 +1799,10 @@ export function createExteriorFoes({ renderer, collider, fetchBytes, getTexture,
       // ROAD-U: DoRangedAttack's spell branch and DoTouchSpell both sit
       // BELOW TakeAction's pause return (EnemyMotor.cs:466), so a
       // transforming Seducer casts nothing either.
+      if (f.caster?.windup && (!_tgt || _fParalyzed || _fPaused || !f.ai.isHostile)) {
+        f.caster.windup = null;
+        f.caster.selectedSpell = null;
+      }
       if (_tgt && f.caster && !_fParalyzed && !_fPaused && f.ai.isHostile) {
         // WORLD6b-iii: the cast at a PEER - the decision runs as at me (AUDIT WORLD6b-ii A1: never gated off, or the pick
         // latches and the stand-off band roots the foe), the missile leaves toward the peer, and the cast rides the
@@ -2169,6 +2175,7 @@ export function createExteriorFoes({ renderer, collider, fetchBytes, getTexture,
       // AUDIT MW-NPC B1: the body's id is the pool's own (idOf, one an entry) - a puppet carries its owner's number (`seq`),
       // so my foe 1 and a peer's foe 1 were one body and both billboards cast-only: one foe drawn nowhere
       if (npcLane && _sg === 1 && isBodyFoe(f)) { npcLane.stand('foe', foeActor(f, idOf(f), { scale: szG }), f.batch.conceal ?? null, f.batch.hitFlash || 0, foeFx(f)); _npcStood.push(f); }   // AUDIT MW-NPC D3: the size its sprite is
+      markFlyingCreature(f.batch, f, szG);
       out.push(f.batch);
     }
     // MWNPC5c: the dead from the kill until the corpse is collected, the corpse flat casting alone under the body

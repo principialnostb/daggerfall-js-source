@@ -89,7 +89,7 @@ Do not describe “groups off” as full restoration of the supplied original. A
 - changed: `src/characters/headPortraits.js`
 - changed: `src/characters/mobile/mobileUnit.js`
 - added: `src/characters/ownModels/battleaxeFit.js`
-- added: `src/characters/ownModels/localWeaponModels.js`
+- added in the audited build, since RETIRED: `src/characters/ownModels/localWeaponModels.js`
 - changed: `src/characters/ownModels/ownArmorModels.js`
 - changed: `src/characters/ownModels/ownClothingModels.js`
 - changed: `src/characters/ownModels/ownWeaponModels.js`

@@ -200,3 +200,15 @@ test('ARM-ANATOMY: real walk/run/stop transitions keep the skinned joints open a
     assert.ok(worst > 0.35, `${hz} Hz: a held gait transition collapsed the local skin volume to ${worst}`);
   }
 });
+
+test('trial elbow rotations reuse their destination while retained turns stay independent', () => {
+  const axis = [0, .6, .8];
+  const keep = rotAxisAngle(axis, .75);
+  const expected = keep.slice();
+  const trial = new Float32Array(9);
+  assert.strictEqual(rotAxisAngle(axis, .75, trial), trial);
+  assert.deepEqual(trial, keep);
+  rotAxisAngle(axis, -.75, trial);
+  assert.notDeepEqual(trial, expected);
+  assert.deepEqual(keep, expected);
+});

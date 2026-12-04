@@ -65,7 +65,7 @@ test('EL1: the switch - the enhanced skin, the pref, and ?lighting=classic as th
     setPref('enhancedLighting', false);
     assert.equal(enhancedLightingOn(''), false, 'the pref is the switch');
     setPref('enhancedLighting', true); setUiSkin('classic');
-    assert.equal(enhancedLightingOn(''), false, 'the classic skin lights as DFU does whatever the pref says');
+    assert.equal(enhancedLightingOn(''), true, 'the landscape setting applies on the Classic interface');
   } finally { setUiSkin(skin); setPref('enhancedLighting', pref); }
   assert.equal(exposureFor(''), EL_EXPOSURE);
   assert.equal(exposureFor('?exposure=1.2'), 1.2);
@@ -408,4 +408,12 @@ test('EL1: syncLightingLane is the host\'s one call, the flame colour rides the 
   assert.match(hostText('src/scenes/world.js'), /exposure: renderer\.exposure/, 'and the same exposure');
   assert.match(read('src/scenes/worldModes.js'), /lanternColor\(!!renderer\.lightingLane, new Float32Array\(DUNGEON_LIGHT_COLOR\)\)/);
   assert.ok(!/lanternColor/.test(read('src/scenes/interior.js')), 'the interior\'s lights carry their own colours (interiorLightProperties) - no flame over them');
+});
+
+test('tree light facing is available at every enhanced shader call site', () => {
+  assert.ok(EL_BB_FS.indexOf('float treeLightFacing(vec3') >= 0);
+  assert.ok(EL_BB_FS.indexOf('float treeLightFacing(vec3') < EL_BB_FS.indexOf('* treeLightFacing('));
+  for (const shader of [EL_MESH_FS, EL_CHAR_FS, EL_TERRAIN_FS, EL_DECAL_FS, EL_FAR_RING_FS]) {
+    assert.doesNotMatch(shader, /\btreeLightFacing\(/);
+  }
 });

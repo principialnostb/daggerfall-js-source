@@ -355,11 +355,21 @@ export function decodeBmp(bytes) {
   return { width, height, mips: [{ width, height, rgba }] };
 }
 
+let syncDecodes = 0;
+let syncDecodePaths = null;
+export function textureDecodeActivity(trackPaths = false) {
+  if (trackPaths && !syncDecodePaths) syncDecodePaths = new Map();
+  return { sync: syncDecodes, paths: syncDecodePaths ? Object.fromEntries(syncDecodePaths) : null };
+}
+export function endTextureDecodeTrace() { syncDecodePaths = null; }
+
 /** ImageManager's routing (imagemanager.cpp:104-118): the path's own
  *  extension picks the decoder, "targa" aliases to "tga", and a format
  *  with no reader is an error the caller turns into the warning image. */
 export function decodeTextureImage(path, bytes, { levels = Infinity } = {}) {
   const p = String(path || '');
+  syncDecodes++;
+  if (syncDecodePaths) syncDecodePaths.set(p, (syncDecodePaths.get(p) ?? 0) + 1);
   const dot = p.lastIndexOf('.');
   let ext = dot >= 0 ? p.slice(dot + 1).toLowerCase() : '';
   if (ext === 'targa') ext = 'tga'; // "Non-standard, but Morrowind supports this"

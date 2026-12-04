@@ -254,8 +254,10 @@ test('EV7: the worker shell imports only pure modules and spells the Worker URL 
   // and the held map's copy of the waters the kernel carves (world/tamriel/watersInk.js - pure: the waters' own law)
   // PIN MOVED (FAR-FLORA, bible/06-Systems/Travel-View.md FAR-FLORA): and the near law's woods at the middle ring's samples
   // (world/terrain/floraCover.js - pure: the nature's layout and the tiles' classes, both already in terrainGen.js's closure)
-  assert.deepEqual(imports, ['../../formats/woodsFile.js', '../arenaRoads.js', '../ethericSea.js', '../landforms.js', '../roadsCache.js', '../roadsProducer.js', '../tamriel/tamrielFrame.js', '../tamriel/tamrielGround.js', '../tamriel/tamrielLand.js', '../tamriel/watersInk.js', './farClimate.js', './floraCover.js', './midRingGrid.js', './natureWire.js', './terrainGen.js'],
+  assert.deepEqual(imports, ['../../formats/woodsFile.js', '../arenaRoads.js', '../ethericSea.js', '../landforms.js', '../roadsCache.js', '../roadsProducer.js', '../tamriel/tamrielFrame.js', '../tamriel/tamrielGround.js', '../tamriel/tamrielLand.js', '../tamriel/watersInk.js', './farClimate.js', './floraCover.js', './midRingGrid.js', './natureWire.js', './roadByteGrid.js', './terrainGen.js'],
     'the import graph is exactly the reader, the road cache, the producer, the kernel, the continent\'s ground (TAMRIEL2 - pure: the authored geography and the frame), the Eltheric Ocean\'s and the nature\'s wire');
+  const roadGrid = readFileSync(new URL('../../../src/world/terrain/roadByteGrid.js', import.meta.url), 'utf8');
+  assert.deepEqual([...roadGrid.matchAll(/^import\s+.+?\s+from\s+['"](.*?)['"]/gm)].map(m => m[1]), ['../arenaRoads.js']);
   const code = shell.replace(/\/\/[^\n]*/g, '').replace(/\/\*[^]*?\*\//g, '');
   assert.ok(!/\bdocument\b/.test(code) && !/new Worker/.test(code), 'no DOM, no nested workers');
   assert.ok(shell.includes('globalThis.onmessage = (ev) =>'), 'the message loop is the module');
@@ -289,7 +291,7 @@ test('EV7: the world host rides the client and the pinned build contracts stand'
   assert.ok(seam > 0, 'the build is constructed between its door and the restride');
   const bp = door.slice(0, seam) + hostText('src/scenes/pixelBuild.js') + door.slice(seam);
   assert.ok(bp.lastIndexOf('swap.publish(px, py, key, made,') > bp.lastIndexOf('collider.addMesh'), 'publish follows the collider');   // PIN MOVED (IC-SWAP-BEHIND): published through the swap
-  assert.ok(bp.includes('renderer.createTerrainSurface(carved?.positions ?? positions, carved?.normals ?? normals'), 'GL consumes the reply on this thread');   // PIN MOVED (WATER-NEXT 2): the reply's grid, carved under the water for the eye - AUDIT WATER-NEXT P1: carved by the kernel, on the worker
+  assert.ok(bp.includes('pondTerrain(renderer, px, py, tilemapBytes, bed, carved?.positions ?? positions, carved?.normals ?? normals'), 'GL consumes the reply on this thread');   // PIN MOVED (WATER-NEXT 2): the reply's grid, carved under the water for the eye - AUDIT WATER-NEXT P1: carved by the kernel, on the worker
   // AUDIT EV F-SIM1: one build per pixel, ever in flight - the cache
   // answers a finished pixel, the in-flight map answers a flying one
   // with the SAME promise, so a teleport overlapping a pump build (or

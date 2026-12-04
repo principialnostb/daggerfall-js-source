@@ -106,6 +106,7 @@ import '../systems/gate/gateSpoils.js'; import '../systems/portalStone.js'; impo
 import '../systems/sigil/sigilBroker.js';   // SET7: the Broker's record (what this character bought today) registers its save slot in every host, so a save made anywhere carries it
 import { installImmersiveTravel } from '../systems/immersiveTravel.js';   // IT1: Immersive Travel's Init - the drivers' and sailors' factions, their Fast Travel services
 import { registerStreetFountain } from '../world/streetFountain.js';
+import { registerGabledHeadstones } from '../world/gabledHeadstones.js';
 import { installPortStandIns } from '../world/townStandIns.js';   // AUDIT SHIP-REFIT: DET's pieces and archive 1210/1230's items, at every boot
 import { installRoleplayRealism } from '../systems/roleplayRealism/rrInstall.js';   // RR1: Roleplay & Realism's InitMod - after Items', as DFU loads them (Items is the one it looks up)   // RRI1: the templates, the patches, the art - the same seam, the same reason   // DW3: its icons, on the replacement door - here and not at worldTick's module scope, where the mod's law sits in an import cycle (a TDZ)
 import { installEnemyExpansion } from '../systems/enemyExpansion/dexInstall.js';   // DEX1: Daggerfall Enemy Expansion's fifty enemies, their careers and the classic edits, once at boot
@@ -233,7 +234,7 @@ export function createSkyController(gl, params) {
   // port's own procedural dome - sun, moons on DFU's phases, stars,
   // clouds, weather - and the classic panorama pass is never built for.
   // `?sky=classic` keeps the painted sky under the enhanced skin (a
-  // probe's pin); the classic skin never takes the enhanced sky. RA1
+  // probe's pin); the URL can still choose the classic sky. RA1
   // made the player's own door real: the Enhanced pane's Procedural
   // sky switch (uiPrefs, default on), read here at mount like the
   // roads pref is at the world host - the sky pass is built once per
@@ -242,7 +243,7 @@ export function createSkyController(gl, params) {
   // fogMix and fogColor on it without knowing which pass it is.
   // EE1: one switch for the whole outdoors. ?sky=classic stays the URL
   // door and still forces the panorama, so every probe riding it works.
-  const enhancedLane = isEnhanced() && params.get('sky') !== 'classic' && getPref('enhancedEnvironments');
+  const enhancedLane = params.get('sky') !== 'classic' && getPref('enhancedEnvironments');
   // DS1: DYNAMIC SKIES (BadLuckBurt and carademono, vendored 1:1 with
   // permission - Mac, 2026-09-04) is the enhanced lane's sky while the
   // mod's own `Enabled` switch is on (Mods pane; on by default until
@@ -940,9 +941,8 @@ export function parkourSwitchOn(search) {
   return (isOnlinePage(search) || isEnhanced(search)) && !!row;
 }
 
-/** FOREST1: THE REAL FORESTS' SWITCH - the Features row (`realForests`) on
- *  the enhanced skin, and on for everyone online whatever their skin: the
- *  woods are the ground Logging's trees stand on, and the room agrees on
+/** FOREST1: THE REAL FORESTS' SWITCH - the Features row (`realForests`) in
+ *  either interface, and on for everyone online: the woods are the ground Logging's trees stand on, and the room agrees on
  *  its ground (parkourSwitchOn's shape). `?forests=off` the kill door, offline. The
  *  world host reads it once, at its mount (a flip reaches the next world). */
 export function realForestsOn(search) {
@@ -950,42 +950,38 @@ export function realForestsOn(search) {
   // them would stand Logging's trees where nobody else sees a tree
   if (pageParam('forests', search) === 'off' && !isOnlinePage(search)) return false;
   const row = onlineForcedPref('realForests', search) ?? getPref('realForests');
-  return !!row && (isOnlinePage(search) || isEnhanced(search));
+  return !!row;
 }
-/** BANTHA1 (bible/03-World/Bantha-Jungle.md): THE JUNGLE'S SWITCH - the Features row (`banthaJungle`) on the enhanced
- *  skin, and on for everyone online whatever their skin: the jungle's trees are where Logging's trees stand in Bantha (the
+/** BANTHA1 (bible/03-World/Bantha-Jungle.md): THE JUNGLE'S SWITCH - the Features row (`banthaJungle`) in either interface, and on for everyone online whatever their skin: the jungle's trees are where Logging's trees stand in Bantha (the
  *  owner's area, BANTHA2 - world/jungle/banthaArea.js), and the room agrees on its ground (realForestsOn's shape).
- *  `?jungle=off` the kill door, offline. The world host reads it once, at its mount (a flip reaches the next world). Off -
- *  and on the classic skin - the shore wears DFU's own rainforest. */
+ *  `?jungle=off` the kill door, offline. The world host reads it once, at its mount (a flip reaches the next world). Off, the shore wears DFU's own rainforest. */
 export function jungleOn(search) {
   if (pageParam('jungle', search) === 'off' && !isOnlinePage(search)) return false;
   const row = onlineForcedPref('banthaJungle', search) ?? getPref('banthaJungle');
-  return !!row && (isOnlinePage(search) || isEnhanced(search));
+  return !!row;
 }
 /** BANTHA1: THE JUNGLE'S HAZE'S KILL DOOR - `?junglehaze=off` stands the jungle under clear air (a probe's door, and a
  *  day the haze reads a scene wrong). No row: the haze is the jungle's own air. */
 export function jungleHazeOn(search) {
   return pageParam('junglehaze', search) !== 'off';
 }
-/** LANDFORM1-3: THE LANDFORMS' SWITCH - the Features row (`landforms`) on the enhanced skin, and on for everyone online
+/** LANDFORM1-3: THE LANDFORMS' SWITCH - the Features row (`landforms`) in either interface, and on for everyone online
  *  whatever their skin: it is the ground itself, and a room agrees on its ground (realForestsOn's shape). `?landforms=off`
- *  the kill door, offline. The world host reads it once, at its mount (a flip reaches the next world). Off - and on the
- *  classic skin - the kernel is DFU's to the bit. */
+ *  the kill door, offline. The world host reads it once, at its mount (a flip reaches the next world). Off, the kernel is DFU's to the bit. */
 export function landformsOn(search) {
   if (pageParam('landforms', search) === 'off' && !isOnlinePage(search)) return false;
   const row = onlineForcedPref('landforms', search) ?? getPref('landforms');
-  return !!row && (isOnlinePage(search) || isEnhanced(search));
+  return !!row;
 }
 
-/** TAMRIEL2: THE LAND BEYOND THE BAY'S SWITCH - the Features row (`tamrielLand`) on the enhanced skin, and online as
+/** TAMRIEL2: THE LAND BEYOND THE BAY'S SWITCH - the Features row (`tamrielLand`) in either interface, and online as
  *  the player's own (TV-BEYOND: the relay carries a pose past the map - net/wire.js WORLD_PIXEL_BOUND - and a player
  *  there is seen by whoever stands near, the ground under each the player's own, as every other enhanced ground is):
  *  the streamed world goes on past the Bay's edge over the authored continent (world/tamriel/tamrielGround.js). `?tamrielland=off`
- *  the kill door. The world host reads it once, at its mount (a flip reaches the next world). Off - and on the classic
- *  skin - the edge of the world is DFU's: empty. */
+ *  the kill door. The world host reads it once, at its mount (a flip reaches the next world). Off, the edge of the world is DFU's: empty. */
 export function tamrielLandOn(search) {
   if (pageParam('tamrielland', search) === 'off') return false;
-  return !!getPref('tamrielLand') && (isOnlinePage(search) || isEnhanced(search));
+  return !!getPref('tamrielLand');
 }
 
 /** TESA-LANDS (bible/03-World/Tamriel-Lands.md): THE LANDS PAST THE BAY'S SWITCH - its home systems/landsSwitch.js (the
@@ -1038,22 +1034,22 @@ export function capitalsOn(search) {
   return pageParam('capitals', search) !== 'off' || isOnlinePage(search);
 }
 
-/** VERGE1: THE CLEAR ROADSIDES' SWITCH - the Features row (`roadVerges`) on the enhanced skin, and on for everyone
+/** VERGE1: THE CLEAR ROADSIDES' SWITCH - the Features row (`roadVerges`) in either interface, and on for everyone
  *  online whatever their skin: where the wild's flats stand is the room's ground (realForestsOn's shape). `?verges=off`
  *  the kill door, offline. The world host reads it once, at its mount. */
 export function roadVergesOn(search) {
   if (pageParam('verges', search) === 'off' && !isOnlinePage(search)) return false;
   const row = onlineForcedPref('roadVerges', search) ?? getPref('roadVerges');
-  return !!row && (isOnlinePage(search) || isEnhanced(search));
+  return !!row;
 }
 
-/** ECOTONE1: THE BLENDED CLIMATES' SWITCH - the Features row (`climateBlend`) on the enhanced skin, and on for everyone
+/** ECOTONE1: THE BLENDED CLIMATES' SWITCH - the Features row (`climateBlend`) in either interface, and on for everyone
  *  online: the border moves the wild's flats, the room's ground (realForestsOn's shape). `?ecotone=off` the kill door,
  *  offline. The world host reads it once, at its mount. */
 export function climateBlendOn(search) {
   if (pageParam('ecotone', search) === 'off' && !isOnlinePage(search)) return false;
   const row = onlineForcedPref('climateBlend', search) ?? getPref('climateBlend');
-  return !!row && (isOnlinePage(search) || isEnhanced(search));
+  return !!row;
 }
 /** FOREST1: the LocationTypes (DFRegion.cs:66-86) the woods close round - DungeonLabyrinth 4, DungeonKeep 7,
  *  ReligionCult 9, DungeonRuin 10, Graveyard 12, Coven 13. Every other place stands in cleared fields. */
@@ -1511,6 +1507,7 @@ export function ensureAudio(fetch = fetchBytes) {
   installDwarvenDragon();   // DWARVEN-DRAGON: the staff's clockwork dragon - its row, name and pictures before the archives load
   installImmersiveTravel();   // IT1: Carriage Drivers (8642) and Sailors (8643), and their Fast Travel - before the faction dictionary is built at the load
   registerStreetFountain();
+  registerGabledHeadstones();
   installPortStandIns();   // AUDIT SHIP-REFIT: a placed decoration's DET piece or item picture stands whatever is switched on (world/townStandIns.js)
   installForaging();   // FORAGE1: the ForagingQuests list (before any quest bridge is built), the six tools' and five foods' UseItem, the seven pictures, Foraging_Tools
   installWarmAshesShips();   // WA1: the WA_Ships quest list (before any quest bridge is built - LoadQuestLists reads it) and the mod's save record

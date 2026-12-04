@@ -70,22 +70,23 @@ test('ARENA1 model: 864102 registers climate-free, naming the pieces it reads; t
   const pipe = read('src/scenes/dataPipeline.js');
   // AUDIT PRE-MERGE 1003 W6: through the door that lets a build breathe (customModelBuilt - customModelFor's, or the sliced one)
   assert.match(pipe, /for \(const id of customModelNeeds\(modelIdNum\)\) \{[\s\S]{0,200}await getTexture\(sm\.textureArchive\);[\s\S]{0,40}\}\s*const custom = await customModelBuilt\(modelIdNum, \{ classicModel: classicModelOf \}, breathe\);/);
-  assert.match(pipe, /return i === -1 \? null : dfMeshToModel\(arch\.getMesh\(i\), getTextureSize\);/, 'the record as ARCH3D holds it - no seam patched');
+  assert.match(pipe, /return i === -1 \? null : weatheredTownFence\(id, dfMeshToModel\(arch\.getMesh\(i\), getTextureSize\)\);/, 'the classic reader passes the original ARCH3D planes and texture sizes to the fence material override');
 });
 
 test('ARENA1 model: the hosts draw a climate-free model by its own table and give it the collider every placed model gets', () => {
   const w = hostText('src/scenes/world.js');
-  assert.match(w, /const climateFree = isClimateFreeModel\(placed\.modelIdNum\);[^\n]*\n\s*if \(!climateFree\) await remapSubMeshes\(gpu\.subMeshes, texRemap, townClimateArchive, pipeline, townClimateBase\);/);
+  assert.match(w, /const climateFree = isClimateFreeModel\(visualId\);[^\n]*\n\s*if \(!climateFree\) await remapSubMeshes\(visual\.subMeshes, texRemap, townClimateArchive, pipeline, townClimateBase\);/);
   assert.match(w, /if \(climateFree\) entry\.texRemap = NO_CLIMATE_REMAP;/);
-  assert.match(w, /addStatic\(cpu, local, climateFree\)/);   // PIN MOVED (AUDIT PRECIP HOST-7): the merge's models logged - a climate-free one by its own table
+  assert.match(w, /addStatic\(visual, local, climateFree\)/);
   assert.match(w, /staticBuilder\.add\(cpu, local, own \? ownTexKey : resolveTexKey, nm\)/);
   assert.match(w, /const ownTexKey = keyResolver\(NO_CLIMATE_REMAP\);/);
-  assert.match(w, /late\.add\(gateKey, cpu\.positions, cpu\.indices, local,/, 'the world host: the mesh collider of every placed model (the colosseum\'s tiers, floor and walls)');   // PIN MOVED (ROCK-CLEAR): the pixel's solids through the world collider's gate (player/lateSolid.js; test/scenes/fb1019f_rockclear.test.js)
+  assert.ok(w.includes('const solid = visual.baseCollision ?? cpu.collision ?? cpu;'));
+  assert.match(w, /late\.add\(gateKey, solid\.positions, solid\.indices, local,/, 'the world collider receives the authored replacement or the native tiers, floor and walls');
   const e = read('src/scenes/exterior.js');
   assert.match(e, /if \(isClimateFreeModel\(id\)\) continue;[^\n]*\n\s*await remapSubMeshes\(gpu\.subMeshes, texRemap, climateArchive, pipeline\);/);
   assert.match(e, /if \(isClimateFreeModel\(placed\.modelIdNum\)\) entry\.texRemap = NO_CLIMATE_REMAP;/);
   assert.match(e, /renderer\.drawMesh\(d\.mesh, d\.matrix, d\.texRemap \?\? texRemap\);/);
-  assert.match(e, /collider\.addMesh\(bucketKey, cpu\.positions, cpu\.indices, matrix, null, null, false, sightMarksOf\(placed\.modelIdNum, cpu\)\);/, 'the city host: the same');   // PIN MOVED (FIELD BUGS 2026-10-25i SIGN-PASS): every triangle, a sign's hung ones a ray's alone (world/signSolid.js sightMarksOf)
+  assert.ok(e.includes('collider.addMesh(bucketKey, (cpu.collision ?? cpu).positions, (cpu.collision ?? cpu).indices, matrix, null, null, false, sightMarksOf(placed.modelIdNum, cpu.collision ?? cpu));'), 'the city collider and sight marks use the same authored or native solid');
 });
 
 test('ARENA1 model (ARENA2): rebuilt from the player\'s ARCH3D - 5,138 triangles, the bundle\'s bounds, every piece\'s triangles in its model', { skip: !HAS_ARENA2 && 'ARENA2_PATH not set' }, () => {

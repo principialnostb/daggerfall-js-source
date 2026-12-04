@@ -5,8 +5,9 @@
 
 // Deliberately visible secondary motion in Morrowind's authored world units.
 // The old 1.6-unit envelope and 0.28-unit step made the hem look nearly rigid.
-import { meetCloakBody } from './mwCloakColliders.js';   // CLOAK-CONTACT, CLOAK-BODY
+import { bodyBackAt, clearCloakFaces, constrainCloakContact, meetCloakBody } from './mwCloakColliders.js';   // CLOAK-CONTACT, CLOAK-BODY
 import { SHIELD_PRESS } from './mwCloakFit.js';
+import { foldPieceBounds } from './mwFirstPerson.js';
 
 const MAX_OFFSET = 5.0;
 const MAX_STEP = 0.72;
@@ -22,13 +23,19 @@ const MEMORY = Object.freeze([0.1, 0.015]);
 // cloth slightly off the fitted body so a static cloak layer can sit there.
 const STOWED_SHIELD_CLOAK_CLEARANCE = 0.38;
 // SHIELD-SEAT: the most a seated shield presses the cloth under it toward the body, in units (the seat holds to it)
-const SHIELD_PRESS_LIMIT = SHIELD_PRESS;
 
 const distance3 = (p, a, b) => Math.hypot(
   p[a * 3] - p[b * 3],
   p[a * 3 + 1] - p[b * 3 + 1],
   p[a * 3 + 2] - p[b * 3 + 2],
 );
+
+/** Refresh the CPU stream after solving the current frame's bind vertices. */
+export function poseSolvedCloth(arm, piece) {
+  if (arm.cpuSkinned !== true || !arm.mats) return;
+  arm.fns.skinBatch(piece.batch, arm.skeleton, arm.pose, arm.mats, piece.positions, piece.normals ?? null);
+  foldPieceBounds([piece]);
+}
 
 /** Make a bounded cloth state from one skinned mesh, after its body-fit has been applied. */
 export function createCloakPhysics(piece) {
@@ -198,7 +205,7 @@ export function resolveCloakShieldContact(piece, posedCloth, shieldPositions, sh
     // Morrowind's back direction is -Y, so the cloth must remain on the
     // +Y/body side of the shield surface. Convert the posed-space penetration
     // into a bind-space offset, while preserving a minimum body/cloth gap.
-    const posedClearance = Math.min(SHIELD_PRESS_LIMIT, Math.max(
+    const posedClearance = Math.min(SHIELD_PRESS, Math.max(
       STOWED_SHIELD_CLOAK_CLEARANCE,
       shieldSurfaceY - from[o + 1] + STOWED_SHIELD_CLOAK_CLEARANCE,
     ));
@@ -248,7 +255,8 @@ export function rebuildNormals(positions, indices, out, fallback, winding = 1) {
     out[c] += nx; out[c + 1] += ny; out[c + 2] += nz;
   }
   for (let i = 0; i < out.length; i += 3) {
-    const length = Math.hypot(out[i], out[i + 1], out[i + 2]);
+    const x = out[i], y = out[i + 1], z = out[i + 2];
+    const length = Math.sqrt(x * x + y * y + z * z);
     if (length > 1e-8) {
       out[i] *= winding / length; out[i + 1] *= winding / length; out[i + 2] *= winding / length;
     } else if (fallback?.length === out.length) {
@@ -280,10 +288,12 @@ export function stepCloakPhysics(piece, dt, motion = 0) {
   // Let only this mesh yield more per solve; Simply Animated keeps its tuning.
   const maxStep = vanillaFallback ? MAX_STEP + 0.1 : MAX_STEP;
   const stiffness = vanillaFallback ? STIFFNESS - 0.18 : STIFFNESS;
-  const motionGain = 1;
+  const contact = typeof motion === 'object' && motion !== null ? motion : null;
+  const liveContact = contact?.liveContact === true;
   const gait = typeof motion === 'object' && motion !== null ? motion.gait : motion;
   const move = Math.max(0, Math.min(1, Number(gait) || 0));
   // Briefly absorb more inertia as the gait fades, then resume the idle tuning.
+  const run = Math.max(0, Math.min(1, (move - 0.65) / 0.35));
   const gaitDrop = Math.max(0, (state.previousGait ?? move) - move);
   state.previousGait = move;
   state.stopDamping = Math.min(1, (state.stopDamping ?? 0) * Math.exp(-step / 0.16) + gaitDrop);
@@ -305,6 +315,7 @@ export function stepCloakPhysics(piece, dt, motion = 0) {
   const attackPulse = attack * Math.sin(Math.PI * attackProgress);
   const attackGroup = typeof motion === 'object' && motion !== null ? String(motion.attackGroup ?? '').toLowerCase() : '';
   const overhead = /overhead|chop|two.?hand|2.?hand|greatsword|weapon.*(2|two)/.test(attackGroup) ? 1 : 0.65;
+  const strikeSide = contact?.attackSide ?? 0;
   const dt2 = step * step;
 
   for (let v = 0; v < pinned.length; v++) {
@@ -327,21 +338,66 @@ export function stepCloakPhysics(piece, dt, motion = 0) {
       // Calm, slowly decaying-looking idle sway; walking and running are
       // phase-locked to the stride and alternate left/right instead of jittering.
       + (idleWave * idleWeight * 18 + walkWave * move * (42 + 36 * Math.max(0, (move - 0.65) / 0.35))
-        + turn * (16 + 38 * hemWeight)) * dt2;
+        + turn * (16 + 38 * hemWeight) + strikeSide * attackPulse * 90 * hemWeight) * dt2;
     // Running has a stronger sustained backward drag and a larger hem wave.
     let dy = (y - prev[o + 1]) * damping
       + (Math.cos(state.time * 1.8 + vertexPhase) * idleWeight * 8
-        + Math.cos(stride + vertexPhase) * move * (move > 0.8 ? 28 : 14)) * dt2
-      - move * move * (move > 0.8 ? 52 : 18) * dt2
+        + Math.cos(stride + vertexPhase) * move * (14 + 14 * run)) * dt2
+      - move * move * (18 + 34 * run) * dt2
       - attackPulse * overhead * (70 + 105 * hemWeight) * dt2;
     let dz = (z - prev[o + 2]) * damping - GRAVITY * dt2
-      - move * (move > 0.8 ? 10 : 3) * dt2
+      - move * (3 + 7 * run) * dt2
       - attackPulse * overhead * (18 + 28 * hemWeight) * dt2;
     const length = Math.hypot(dx, dy, dz);
     if (length > maxStep) { const scale = maxStep / length; dx *= scale; dy *= scale; dz *= scale; }
     prev[o] = x; prev[o + 1] = y; prev[o + 2] = z;
     const home = Math.min(1, (MEMORY[0] + (MEMORY[1] - MEMORY[0]) * hemWeight) * step * 60);
-    pos[o] = x + dx + (base[o] - x) * home; pos[o + 1] = y + dy + (base[o + 1] - y) * home; pos[o + 2] = z + dz + (base[o + 2] - z) * home;
+    const field = liveContact ? contact.colliders?.field : null;
+    const back = field && hemWeight < 0.6 ? bodyBackAt(field, base[o], base[o + 2]) : Infinity;
+    const drape = Number.isFinite(back)
+      ? Math.min(4.5, Math.max(0, back - base[o + 1] - 1.5)) * Math.min(1, hemWeight * 7, (0.6 - hemWeight) * 7)
+      : 0;
+    pos[o] = x + dx + (base[o] - x) * home;
+    pos[o + 1] = y + dy + (base[o + 1] + drape - y) * home;
+    pos[o + 2] = z + dz + (base[o + 2] - z) * home;
+  }
+
+  // Apply gait and strike targets before the cloth constraints.
+  for (let v = 0; v < pinned.length; v++) {
+    if (fixed(v)) continue;
+    const o = v * 3;
+    const hem = Math.max(0, Math.min(1, (state.maxZ - base[o + 2]) / Math.max(1e-4, state.maxZ - state.minZ)));
+    const hemCurve = hem * hem;
+    // Recompute per-vertex phase here: the integration-loop locals are out of scope.
+    const vertexPhase = base[o] * 0.11 + hem * 0.75;
+    const idleWave = Math.sin(state.time * 1.35 + vertexPhase);
+    const walkWave = Math.sin(stride + vertexPhase);
+    const strideX = walkWave * move * (0.9 + 0.18 * run);
+    const strideY = move * move * (0.18 + 0.67 * run);
+    const lateral = (idleWave * idleWeight * 0.12 + strideX
+      + turn * (0.35 + 0.95 * hem) + strikeSide * attackPulse * 0.75);
+    const backward = (strideY
+      + attackPulse * overhead * (0.45 + 1.15 * hem));
+    const hemLift = Math.sin(stride * 2 + vertexPhase) * move * (0.16 + 0.39 * run);
+    // Gait offsets are authored displacements. Carry only the inertial solve
+    // into the next step so a stride does not accelerate the hem twice.
+    prev[o] += strideX * hemCurve;
+    prev[o + 1] -= strideY * hemCurve;
+    prev[o + 2] += hemLift * hemCurve;
+    pos[o] += lateral * hemCurve;
+    pos[o + 1] -= backward * hemCurve;
+    pos[o + 2] += hemLift * hemCurve;
+    // Morrowind is Z-up and the cape hangs behind the actor on -Y. Keep it
+    // from moving materially forward through the fitted back surface.
+    pos[o + 1] = Math.min(pos[o + 1], base[o + 1] + (liveContact ? maxOffset : 0.22));
+    let dx = pos[o] - base[o], dy = pos[o + 1] - base[o + 1], dz = pos[o + 2] - base[o + 2];
+    const length = Math.hypot(dx, dy, dz);
+    if (length > maxOffset) {
+      const scale = maxOffset / length;
+      pos[o] = base[o] + dx * scale;
+      pos[o + 1] = base[o + 1] + dy * scale;
+      pos[o + 2] = base[o + 2] + dz * scale;
+    }
   }
 
   for (let iteration = 0; iteration < ITERATIONS; iteration++) {
@@ -354,50 +410,10 @@ export function stepCloakPhysics(piece, dt, motion = 0) {
       if (!fixed(edge.a)) { pos[a] += dx; pos[a + 1] += dy; pos[a + 2] += dz; }
       if (!fixed(edge.b)) { pos[b] -= dx; pos[b + 1] -= dy; pos[b + 2] -= dz; }
     }
-    for (let v = 0; v < pinned.length; v++) if (pinned[v]) {
-      const o = v * 3; pos[o] = base[o]; pos[o + 1] = base[o + 1]; pos[o + 2] = base[o + 2];
-    }
+    if (liveContact) constrainCloakContact(state, contact.colliders, contact.gear, fixed, iteration === ITERATIONS - 1);
   }
-
-  // Apply a small, phase-locked pose target AFTER the structural solve. The
-  // Verlet forces above supply inertia, but by themselves can be almost
-  // invisible on a stiff, GPU-skinned NIF: constraints immediately absorb
-  // much of the per-frame acceleration. This envelope makes the four states
-  // visually distinct while remaining tied to the same live gait/attack
-  // inputs. It is always computed from the rest mesh, never accumulated.
-  for (let v = 0; v < pinned.length; v++) {
-    if (fixed(v)) continue;
-    const o = v * 3;
-    const hem = Math.max(0, Math.min(1, (state.maxZ - base[o + 2]) / Math.max(1e-4, state.maxZ - state.minZ)));
-    const hemCurve = hem * hem;
-    // Recompute per-vertex phase here: the integration-loop locals are out of scope.
-    const vertexPhase = base[o] * 0.11 + hem * 0.75;
-    const idleWave = Math.sin(state.time * 1.35 + vertexPhase);
-    const walkWave = Math.sin(stride + vertexPhase);
-    const lateral = (idleWave * idleWeight * 0.12
-      + walkWave * move * (move > 0.8 ? 0.75 : 0.38)
-      + turn * (0.35 + 0.95 * hem)) * motionGain;
-    const backward = (move * move * (move > 0.8 ? 0.85 : 0.18)
-      + attackPulse * overhead * (0.45 + 1.15 * hem)) * motionGain;
-    const hemLift = Math.sin(stride * 2 + vertexPhase) * move * (move > 0.8 ? 0.55 : 0.16) * motionGain;
-    pos[o] += lateral * hemCurve;
-    pos[o + 1] -= backward * hemCurve;
-    pos[o + 2] += hemLift * hemCurve;
-    // Morrowind is Z-up and the cape hangs behind the actor on -Y. Keep it
-    // from moving materially forward through the fitted back surface.
-    pos[o + 1] = Math.min(pos[o + 1], base[o + 1] + 0.22);
-    let dx = pos[o] - base[o], dy = pos[o + 1] - base[o + 1], dz = pos[o + 2] - base[o + 2];
-    const length = Math.hypot(dx, dy, dz);
-    if (length > maxOffset) {
-      const scale = maxOffset / length;
-      pos[o] = base[o] + dx * scale;
-      pos[o + 1] = base[o + 1] + dy * scale;
-      pos[o + 2] = base[o + 2] + dz * scale;
-    }
-  }
-
-  // CLOAK-BODY: last, past the envelope's clamp - a leg stepping back takes the hem as far as it goes
-  if (typeof motion === 'object' && motion !== null) meetCloakBody(state, motion.colliders, fixed);
+  if (liveContact) clearCloakFaces(state, contact.colliders, indices);
+  else if (contact) meetCloakBody(state, contact.colliders, fixed);
 
   positions.set(pos);
   if (state.normals && piece.batch.normals === state.normals) rebuildNormals(positions, indices, state.normals, state.baseNormals);

@@ -18,6 +18,7 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import { decodeTextureImage } from './mwTexture.js';
+import { compactOpaqueMipLevels } from './mwTextureStorage.js';
 
 /** One message in, one message out through `post(msg, transfer)`. */
 export function handleDecode(m, post) {
@@ -25,10 +26,11 @@ export function handleDecode(m, post) {
     if (m.t !== 'decode') throw new Error(`mw texture worker: unknown message ${JSON.stringify(m.t)}`);
     const bytes = m.bytes instanceof Uint8Array ? m.bytes : new Uint8Array(m.bytes);
     const image = decodeTextureImage(m.path, bytes, m.levels == null ? undefined : { levels: m.levels });
-    // every level's pixels cross by transfer: the decoder mints a fresh buffer per level
+    if (m.compactOpaque) compactOpaqueMipLevels(image, true);
+    // Transfer one pixel buffer per level, including packed RGB.
     post(
       { t: 'image', id: m.id, image },
-      image.mips.map((l) => l.rgba.buffer),
+      image.mips.map((level) => (level.rgb ?? level.rgba).buffer),
     );
   } catch (e) {
     post({ t: 'error', id: m.id, message: e?.message ?? String(e) });

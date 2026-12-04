@@ -305,8 +305,8 @@
   {
     "name": "P7-reach-the-bays",
     "file": "src/scenes/naval/worldLanes.js",
-    "old": "      beyondList = longLanes(\n        loneLanes(laneNetwork(ports.list(), worldOpen, BEYOND_LANE_MAX_PX, true, BEYOND_LANE_PATH_PX)),\n      );",
-    "new": "      beyondList = longLanes(loneLanes(laneNetwork(ports.list(), worldOpen, undefined, true, BEYOND_LANE_PATH_PX)));",
+    "old": "loneLanes(laneNetwork(ports.list(), worldOpen, BEYOND_LANE_MAX_PX, true, BEYOND_LANE_PATH_PX))",
+    "new": "loneLanes(laneNetwork(ports.list(), worldOpen, undefined, true, BEYOND_LANE_PATH_PX))",
     "tests": [
       "test/scenes/audittesa2p_hosts.test.js"
     ]
@@ -343,8 +343,8 @@
   {
     "name": "P7-leg-unasked",
     "file": "src/scenes/naval/worldLanes.js",
-    "old": "    if (j === i + 1 || holdsNative(a, b)) pts.push(b);",
-    "new": "    if (true) pts.push(b);",
+    "old": "holdsLaneSegment(plan.points[start], plan.points[end], openNative, kernel) ? 1 : -1",
+    "new": "1",
     "tests": [
       "test/scenes/audittesa2p_hosts.test.js"
     ]
@@ -372,8 +372,8 @@
   {
     "name": "P7-no-picture-no-way",
     "file": "src/scenes/naval/worldLanes.js",
-    "old": "      way = tamrielTrace()\n        ? beyondLaneWay(lane, worldOpenNative, kernel)\n        : laneWay(lane, worldOpen, worldOpenNative, kernel);",
-    "new": "      way = beyondLaneWay(lane, worldOpenNative, kernel);",
+    "old": "trace ? beyondLaneWay(lane, worldOpenNative, kernel) : laneWay(lane, worldOpen, worldOpenNative, kernel)",
+    "new": "beyondLaneWay(lane, worldOpenNative, kernel)",
     "tests": [
       "test/world/worldWide/ww3_sea.test.js"
     ]

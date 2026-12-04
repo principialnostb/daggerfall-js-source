@@ -37,6 +37,7 @@ import { badgeCss } from '../playerBadge.js';   // ACC3c: one rule per title and
 import { STONE_WORD, PLUS_CSS, PLUS_STYLE_ID, applyPlusTheme } from './enhancedPlusStyle.js';   // PLUS1: the Enhanced Plus sheet, laid over this one
 import { installPlusCursor } from '../plus/plusCursor.js';   // PLUS7: the gauntlet cursor
 import { injectUiCalmStyle } from '../uiCalmStyle.js';   // UI-CALM: the quiet pass, laid after the Plus sheet
+import { MOONLIT_HARBOR_CSS } from './moonlitHarbor.js';
 import { installWindowMotion } from '../windowMotion.js';   // PLUS1/WM1: windows unfold and fold - Enhanced Plus only
 import { isEnhancedPlus } from '../../systems/uiSkin.js';   // PLUS1: the Plus sheet is laid only under Plus
 import { pageHas } from '../../systems/pageQuery.js';   // PERF-URL: the page's query, parsed once a search
@@ -130,6 +131,7 @@ export const ENHANCED_FONTS_URL = fontsUrl([FONT_DISPLAY, FONT_DATA, FONT_PIXEL_
    are not. Ledger A row "THE HUD LINE AS A TOAST". */
 
 export const ENHANCED_CSS = `
+${MOONLIT_HARBOR_CSS}
 .pixelation-intro {position:relative}
 .pixelation-intro .emc-language {justify-content:flex-end; flex-wrap:wrap; margin-bottom:12px}
 .pixelation-card .ft-seg {width:100%; box-sizing:border-box}
@@ -5189,6 +5191,49 @@ ${paceControlsCss('tview')}
    right panel: the details are a TOOLTIP, absolutely placed beside
    its anchor inside the frame, in the plaque's own dress; the phone
    keeps the .packdetail bottom sheet's physics untouched. */
+.pack-shell .pack-id:has(.inventory-sets-toggle) { gap: 5px; flex-wrap: wrap; }
+.pack-shell .pack-id:has(.inventory-sets-toggle) > div:first-child { flex: 1 1 auto; }
+.pack-shell .pack-id:has(.inventory-sets-toggle) h2::before { display: none; }
+.pack-shell .pack-id:has(.inventory-sets-toggle) .act { flex: 0 0 auto; width: auto; min-width: 0; padding-inline: clamp(7px,1.2vw,16px); }
+.pack-shell .inventory-sets-toggle[aria-expanded=true] { color: #ffe5aa; box-shadow: inset 0 -3px #b89453; }
+.pack-shell .inventory-appearance-sets { display:grid; grid-template-columns:minmax(104px, .8fr) minmax(126px,1.6fr);
+  flex:1 1 auto; min-height:178px; overflow:auto; color:#d5c7a9; border:1px solid #5f5748;
+  background:linear-gradient(110deg,#211f1c,#171718 66%); box-shadow:inset 0 0 0 2px #121213; }
+.pack-shell .inventory-set-list { padding:clamp(7px,1vw,16px); display:flex; flex-direction:column; gap:4px; }
+.pack-shell .inventory-sets-heading { margin:0 0 7px; padding:3px 0 8px; border-bottom:1px solid #554c3d;
+  font:inherit; text-transform:uppercase; letter-spacing:.12em; color:#c6af85; }
+.pack-shell .inventory-set-card { display:flex; align-items:center; gap:8px; min-height:36px; padding:7px 8px; font:inherit;
+  text-align:left; color:#c4b9a2; border:1px solid transparent; border-bottom-color:#39352e; background:transparent; cursor:pointer; }
+.pack-shell .inventory-set-card::before { content:''; flex:0 0 5px; height:5px; transform:rotate(45deg); border:1px solid #756a53; }
+.pack-shell .inventory-set-card[aria-pressed=true] { color:#f1d398; border-color:#766343;
+  background:linear-gradient(90deg,#403528,#292520); box-shadow:inset 2px 0 #bd9960; }
+.pack-shell .inventory-set-card[aria-pressed=true]::before { background:#c8a971; border-color:#d7ba85; }
+.pack-shell .inventory-set-card:hover,.pack-shell .inventory-set-close:hover { color:#ffdfa1; background-color:#332e26; }
+.pack-shell .inventory-appearance-sets :focus-visible { outline:2px solid #d6b77c; outline-offset:-2px; }
+.pack-shell .inventory-set-hero { margin:0; display:grid; grid-template-rows:auto minmax(100px,1fr) auto;
+  min-width:0; min-height:0; border-left:1px solid #655943; background:#191919; }
+.pack-shell .inventory-set-caption,.pack-shell .inventory-set-pixels { display:flex; align-items:center; gap:5px;
+  padding:4px clamp(6px,.8vw,12px); background:linear-gradient(#292723,#211f1d); }
+.pack-shell .inventory-set-caption { color:#e6cfa4; border-bottom:1px solid #504738; }
+.pack-shell .inventory-set-title { flex:1; min-width:0; }
+.pack-shell button.inventory-set-close { position:relative; box-sizing:border-box; flex:0 0 30px;
+  width:30px; height:30px; min-width:0; min-height:0; margin:0; padding:0; color:#dfc99d;
+  background:#24211d; border:1px solid #74634a; cursor:pointer; }
+.pack-shell .inventory-set-close::before,.pack-shell .inventory-set-close::after { content:''; position:absolute;
+  top:50%; left:50%; width:13px; height:2px; background:currentColor; transform:translate(-50%,-50%) rotate(45deg); }
+.pack-shell .inventory-set-close::after { transform:translate(-50%,-50%) rotate(-45deg); }
+.pack-shell .inventory-set-stage { min-width:0; min-height:0; overflow:hidden; position:relative;
+  background:radial-gradient(ellipse at 50% 97%,#12110f 0%,transparent 24%),
+    radial-gradient(ellipse at 50% 39%,#50483b 0%,#302d28 48%,#1e1d1c 84%); }
+.pack-shell .inventory-set-stage { cursor: grab; touch-action:none; }
+.pack-shell .inventory-set-stage:active { cursor:grabbing; }
+.pack-shell .inventory-set-palette { display:flex; gap:7px; padding:6px 8px; }
+.pack-shell .inventory-set-swatch { width:25px; height:25px; cursor:pointer; background:var(--swatch); border:3px solid #211e1b; outline:1px solid #655b49; }
+.pack-shell .inventory-set-swatch[aria-pressed=true] { outline:2px solid #dabe8a; }
+.pack-shell .inventory-set-preview { display:block; width:100%; height:100%; min-height:0; object-fit:contain; }
+.pack-shell .inventory-set-pixels { justify-content:space-between; flex-wrap:wrap; border-top:1px solid #504738; color:#c5b89f; }
+.pack-shell .inventory-set-pixels select.act { width:auto; max-width:100%; min-width:0; min-height:25px; padding:2px 6px; color-scheme:dark; }
+.pack-shell .inventory-appearance-sets.no-set { grid-template-columns:1fr; }
 .pack-shell .charcol { overflow: hidden; padding: 12px 22px 16px; display: flex;
   flex-direction: column; justify-content: stretch; min-height: 0; }
 /* PX22: the map is a flex ITEM under the transport strip, at its own

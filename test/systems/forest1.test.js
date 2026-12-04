@@ -325,7 +325,7 @@ test('FOREST1: the switch - the row, the enhanced skin, ?forests=off; online the
     assert.equal(realForestsOn(''), false, 'the row is the switch');
     assert.equal(realForestsOn('?online=1'), true, 'online the woods are the room\'s - Logging\'s trees stand in them');
     setPref('realForests', true); setUiSkin('classic');
-    assert.equal(realForestsOn(''), false, 'offline, the classic skin keeps DFU\'s scatter');
+    assert.equal(realForestsOn(''), true, 'the landscape setting applies on the Classic interface');
     assert.equal(realForestsOn('?online=1&forests=off'), true, 'AUDIT FOREST1 F6: the kill door is offline\'s - online the woods are the room\'s ground');
   } finally { setUiSkin(skin); setPref('realForests', pref); }
   assert.equal(onlineForcedPref('realForests', '?online=1'), true);

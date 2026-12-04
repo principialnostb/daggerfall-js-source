@@ -82,6 +82,15 @@ export const containerDropPos = (at, feet) => (at ? [at[0], feet[1], at[2]] : fe
  *  PI1: `physical` the Physical Items layer's own deps (the pins'). */
 export function createDroppedLoot({ renderer, getTexture, uploadRecordFrame, pick, physical: physicalDeps = {} }) {
   const piles = [];
+  const ownedPiles = new Map();
+  function forgetPileAt(i) {
+    const pile = piles[i], group = ownedPiles.get(pile.owner);
+    if (group) {
+      group.delete(pile);
+      if (!group.size) ownedPiles.delete(pile.owner);
+    }
+    piles.splice(i, 1);
+  }
   // PI1 (Physical Items, scenes/physicalItemsLayer.js): THE ONE CONSTRUCTION SEAM - the pool every host builds stands the
   // layer for it, and its draw, its ray, its plaque, its lines and its recentre ride this pool's own doors below. The
   // host attaches its half (`physical.attach` - its collider, its bodies, the take's hooks); a shift-dropped item is a
@@ -223,6 +232,11 @@ export function createDroppedLoot({ renderer, getTexture, uploadRecordFrame, pic
       container: true, containerKey: key, unsaved, drawn, owner,
     };
     piles.push(pile);
+    if (owner != null) {
+      let group = ownedPiles.get(owner);
+      if (!group) ownedPiles.set(owner, group = new Set());
+      group.add(pile);
+    }
     if (drawn) mount(pile);
     return pile;
   }
@@ -234,7 +248,7 @@ export function createDroppedLoot({ renderer, getTexture, uploadRecordFrame, pic
     pile.dead = true;   // AUDIT 24: an in-flight mount must not publish onto this
     freeBatch(pile);
     pile.batch = null;
-    piles.splice(i, 1);
+    forgetPileAt(i);
   }
 
   /** P2-slice (items-2) - CollectLooseObjects (StreamingWorld.cs
@@ -248,7 +262,7 @@ export function createDroppedLoot({ renderer, getTexture, uploadRecordFrame, pic
       if (p.pixelKey !== pixelKey) continue;
       p.dead = true;   // AUDIT 24: an in-flight mount must not publish onto this
       freeBatch(p);   // FA1: the clock goes with the batch
-      piles.splice(i, 1);
+      forgetPileAt(i);
     }
   }
 
@@ -262,7 +276,7 @@ export function createDroppedLoot({ renderer, getTexture, uploadRecordFrame, pic
       if (p.pixelKey !== pixelKey || !keep(p)) continue;
       p.dead = true;   // AUDIT 24: an in-flight mount must not publish onto this
       freeBatch(p);
-      piles.splice(i, 1);
+      forgetPileAt(i);
       out.unshift({ items: p.items, pos: [...p.pos], archive: p.archive, record: p.record, ...(p.physical ? { physical: true } : {}) });   // PI1
     }
     return out;
@@ -286,6 +300,7 @@ export function createDroppedLoot({ renderer, getTexture, uploadRecordFrame, pic
   function restoreWorld(saved, fromNative, yOffset = 0) {
     for (const p of piles) { p.dead = true; freeBatch(p); }   // AUDIT 24: mark first - an in-flight mount reads it
     piles.length = 0;
+    ownedPiles.clear();
     physical.clear();   // PI1: a load is a new world - its bodies' items are laid down again, not thrown
     for (const s of saved ?? []) {
       if (!s.items?.length) continue;
@@ -329,6 +344,7 @@ export function createDroppedLoot({ renderer, getTexture, uploadRecordFrame, pic
   function restorePiles(saved) {
     for (const p of piles) { p.dead = true; freeBatch(p); }   // AUDIT 24: mark first - an in-flight mount reads it
     piles.length = 0;
+    ownedPiles.clear();
     physical.clear();   // PI1: the scene went (or came back from its cache) - its items stand again with it
     for (const s of saved ?? []) {
       // AUDIT 63 F22 (review round): the EMPTY guard is a player-pile
@@ -443,7 +459,7 @@ export function createDroppedLoot({ renderer, getTexture, uploadRecordFrame, pic
       if (p.container) { deactivate(p); continue; }
       p.dead = true;   // AUDIT 24: an in-flight mount must not publish onto this
       freeBatch(p);
-      piles.splice(i, 1);
+      forgetPileAt(i);
     }
   }
 
@@ -486,5 +502,5 @@ export function createDroppedLoot({ renderer, getTexture, uploadRecordFrame, pic
   /** LOOT11 (the Loot arc): the piles a line of light may stand over - a dropped pile, a house's or a camp's treasure - each
    *  its crown and its list, read live (scenes/lootLines.js picks the Rare-or-better). */
   const lootFinds = () => [...piles.filter((p) => alive(p) && p.items?.length && !presented(p)).map((p) => (p.wild?.mine ? { root: lootCrown(p.pos, p.size), items: p.items, mark: WILD_MINE_MARK } : p.mark ? { root: lootCrown(p.pos, p.size), items: p.items, mark: p.mark } : { root: lootCrown(p.pos, p.size), items: p.items })), ...physical.finds()];   // PI1: and each standing item's own; WILD1: my remains, their own line; FB1013d: a pile that carries its own (the house's fallen - scenes/legacyRemainsStand.js)
-  return { contents, labelFor, dropPile, dropPhysical, physical, seedPile, removePile, restorePiles, collectPixel, takePixel, snapshotWorld, restoreWorld, batches, tickFlats, lootTargets, pileFor, activePiles, undrawnPiles, containerSeeded, snapshotScene, releaseEmptied, offsetAll, groundMoved, lootFinds, _piles: piles };
+  return { contents, labelFor, dropPile, dropPhysical, physical, seedPile, removePile, restorePiles, collectPixel, takePixel, snapshotWorld, restoreWorld, batches, tickFlats, lootTargets, pileFor, activePiles, undrawnPiles, containerSeeded, snapshotScene, releaseEmptied, offsetAll, groundMoved, lootFinds, _piles: piles, _pilesForOwner: (owner) => ownedPiles.get(owner) };
 }

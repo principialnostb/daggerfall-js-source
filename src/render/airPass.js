@@ -730,6 +730,9 @@ uniform vec2 uCanvas;
 uniform vec4 uGrade;     // bloom gain, shaft gain, vignette, contrast
 uniform sampler2D uAO;   // EL6: the occlusion off the frame's own depth
 uniform float uAOMix;
+uniform bool uHasGrassDepth;
+uniform highp sampler2D uVisibleDepth;
+uniform highp sampler2D uOccluderDepth;
 uniform sampler2D uVol;  // VOL1: the lanterns' glow, tonemapped, through their shadows
 ${CODEC_GLSL}
 ${BAYER_GLSL}
@@ -738,7 +741,10 @@ void main() {
   vec3 c = airDecode(texture(uFrame, vUV).rgb);
   vec2 wuv = (vUV * uCanvas - uRect.xy) / uRect.zw;
   if (wuv.x >= 0.0 && wuv.x <= 1.0 && wuv.y >= 0.0 && wuv.y <= 1.0) {
-    c *= mix(1.0, texture(uAO, wuv).r, uAOMix);   // EL6: the crevice loses its light here, once, whole
+    // The AO image describes the surfaces present before foliage. Both D24 depths use full-frame coordinates.
+    if (!uHasGrassDepth || texture(uVisibleDepth, vUV).r >= texture(uOccluderDepth, vUV).r) {
+      c *= mix(1.0, texture(uAO, wuv).r, uAOMix);
+    }
     c += texture(uBloom, wuv).rgb * uGrade.x${shafts ? ' + texture(uShaft, wuv).rgb * uGrade.y' : ''};
 ${glow ? '    c += airDecode(texture(uVol, wuv).rgb);   // VOL1: what elFinish added per fragment, once per pixel and shadowed\n' : ''}    float r = length((wuv - 0.5) * 2.0);
     c *= 1.0 - uGrade.z * smoothstep(0.55, 1.35, r);
@@ -1457,6 +1463,9 @@ export class AirPass {
             'uGrade',
             'uAO',
             'uAOMix',
+            'uHasGrassDepth',
+            'uVisibleDepth',
+            'uOccluderDepth',
             'uVol',
           ]),
         ),
@@ -1941,6 +1950,7 @@ export class AirPass {
     const f = this._ensureFrame(W, H, slot);
     const gl = this.gl;
     // EL8: this frame writes the other depth; the one just written is the previous
+    f.aoTaken = false;
     f.depthIndex ^= 1;
     f.depth = f.depths[f.depthIndex];
     f.prevDepth = f.depths[f.depthIndex ^ 1];
@@ -2502,6 +2512,7 @@ export class AirPass {
     // AUDIT 68 S16-air-stale-ao-unprepared: and the AO's mix with them - `this.f` outlives the world frame it was set
     // for, and an unprepared frame multiplied in the last world frame's crevices
     const prepared = !!this.f && this.fresh;
+    const grassDepth = prepared && F.aoTaken && F.aoDepth;
     if (prepared) this._images();
     else {
       this._blank(quad);
@@ -2618,6 +2629,15 @@ export class AirPass {
     gl.activeTexture(gl.TEXTURE4);
     gl.bindTexture(gl.TEXTURE_2D, T.volOut.tex);
     gl.uniform1i(PR.uVol, 4); // VOL1: the blurred, tonemapped glow
+    gl.uniform1i(PR.uHasGrassDepth, grassDepth ? 1 : 0);
+    if (grassDepth) {
+      gl.activeTexture(gl.TEXTURE5);
+      gl.bindTexture(gl.TEXTURE_2D, F.depth);
+      gl.activeTexture(gl.TEXTURE6);
+      gl.bindTexture(gl.TEXTURE_2D, grassDepth);
+    }
+    gl.uniform1i(PR.uVisibleDepth, grassDepth ? 5 : 0);
+    gl.uniform1i(PR.uOccluderDepth, grassDepth ? 6 : 0);
     gl.uniform1f(PR.uAOMix, prepared ? AIR_AO_RESOLVE : 0);
     gl.activeTexture(gl.TEXTURE0);
     gl.uniform4fv(PR.uRect, rect);

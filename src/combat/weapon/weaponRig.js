@@ -32,6 +32,7 @@ import { noteModelLookPlayer } from '../../systems/modelLooks.js';   // MODEL-LO
 import { drawnEquipTable } from '../../systems/capeShown.js';   // CAPE-TOGGLE: the worn read as the body is drawn
 import { swapPace } from './swapPace.js';   // SWAP-PACE: the swap pause's drain, halved outside the open PvP zone
 import { setItemFields } from '../../systems/item/itemTemplates.js';   // MW-EARLY: a save's items as the restore reads them
+import { appearanceSetFor } from '../../characters/ownModels/barbarianSet.js';
 import { dfWornEquipment } from '../../formats/morrowind/mwItemMap.js';   // MW-D32
 import { ownWerewolfSkin } from '../../systems/ownGlyphs.js';   // SHADOW-FANG: the skin my own werewolf wears
 import { ARMOR_ENUM } from '../enemyEquipment.js';   // MW-D32
@@ -79,6 +80,8 @@ import { equipSoundFor } from '../../characters/weapons.js';   // F023: GetEquip
 import { setMidScreenText } from '../../ui/midScreenText.js'; import { weaponOffsetHeight } from '../../ui/hud/hudLarge.js';   // AUDIT 64 F34: FPSWeapon.cs:365's mid-screen line; CLIMB4: OnGUI's own offset, the climb's drop under it
 import { createWeaponWidget } from './weaponWidget.js';
 import { createTwoHands } from '../twoHands/twoHands.js';   // TWO-HANDS: the sprite lane's second hand, its guard and the running hands
+import { backgroundWeaponAtlas } from '../diverseWeapons/diverseWeaponsAssets.js';
+import { weaponFrameImage } from '../../systems/replacements/weaponFrames.js';
 import { atlasFileName } from '../diverseWeapons/diverseWeapons.js';   // DW1: the art cache's third key
 // SW1: SHIELD WIDGET. The sibling, beside the weapon's clone and driven
 // on the same frame - the shield the game never drew, in the hand the
@@ -179,7 +182,7 @@ export function armBuildOptsOf(entity) {
     race: mwRaceId(entity.race),
     female: entity.gender === 'female',
     faceIndex: entity.faceIndex | 0,
-    armor: dfWornEquipment(drawnEquipTable(entity), EQUIP_SLOTS, ARMOR_ENUM),   // CAPE-TOGGLE: built as the frame tick dresses it
+    armor: dfWornEquipment(drawnEquipTable(entity), EQUIP_SLOTS, ARMOR_ENUM, appearanceSetFor(entity)),   // CAPE-TOGGLE: built as the frame tick dresses it
     weapon: worn,
     hasAmmo: hasAmmoFor(entity.items, worn),
     ammoCount: ammoCountFor(entity.items, worn),   // WS1: the quiver
@@ -655,7 +658,7 @@ export function createWeaponRig({ renderer, canvas, fetchBytes, palette, audio, 
   function cloneFrame(item, hand, f) {
     const c = f.c;
     return {
-      renderer, canvas: c, entity, art: c ? artFor(item) : null, weapon: drawnPiece(item),   // APPEARANCES: the clone's atlas is the look's (one copy a look - the clone compares its weapon by identity)
+      renderer, canvas: c, entity, art: c ? artFor(item, false) : null, weapon: drawnPiece(item),   // APPEARANCES: the clone's atlas is the look's (one copy a look - the clone compares its weapon by identity)
       weaponType: heldType(item), material: drawnPiece(item)?.material ?? -1, glow: item ? glowOf(item) : handGlowOf(hand),   // WEAPON-GLOW1: the set the art is - the plain one while an element shows - and its outline: each hand's own item's (HAND-WRAPS: a bare fist its wraps')
       equipCountdown: entity?.equipCountdown ?? 0, castPlaying: fpsSpellCasting.isPlayingAnim, spellArmed: spellArmed(),
       thirdPerson: fpArm.thirdActive() || eotbHidesWeapon(), reach: WEAPON_REACH,   // AUDIT-EOTB2: the widget's third-person gate asked the Morrowind arm alone
@@ -918,7 +921,7 @@ export function createWeaponRig({ renderer, canvas, fetchBytes, palette, audio, 
     hasAmmo: hasAmmoFor(entity?.items, playerWeapon.handItem(playerWeapon.leadHand)),   // QUIVER: arrows in the quiver on the sprite's back (WS1's)
     layeredTool: layeredTool(),   // AUDIT: a gathering act's tool, for the layered body's hands
   });
-  const bindBody = () => eotbBody.attach(renderer, eotbState);
+  const bindBody = () => eotbBody.attach(renderer, eotbState, fpArm.canThirdPerson());
   bindBody();
   // AUDIT 68 S09-rig-globals-last-built: the pose probe, PCAAO's hook and
   // the popup sink are module singletons too - re-claimed each frame
@@ -1005,7 +1008,9 @@ export function createWeaponRig({ renderer, canvas, fetchBytes, palette, audio, 
   let _dx = 0, _dy = 0, _held = false;
   let wolfForm = false, wolfSkin = null;   // WEREWOLF1 / SHADOW-FANG (AUDIT D5): the form handed to the rig last, and the skin read at its change
 
-  function artFor(held) {
+  const backgroundArt = new Map();
+  const canDisplaySprite = () => !fpArm.thirdActive() && !eotbHidesWeapon();
+  function artFor(held, drawing = true) {
     const plain = !!glowOf(held);   // WEAPON-GLOW1: an element shown swings the plain sheet
     const type = heldType(held);
     if (type === WEAPON_TYPES.None) return null;
@@ -1035,13 +1040,20 @@ export function createWeaponRig({ renderer, canvas, fetchBytes, palette, audio, 
     const key = `${type}:${item?.material ?? 0}:${thunderlock ? (gilded ? 'gilded' : '') : atlasFileName(item, WEAPON_FILE[type] ?? '', undefined, plain ? false : undefined)}:${playerPicturesGeneration()}`;
     if (!cache.has(key)) {
       cache.set(key, null);
+      const batch = !thunderlock && (!drawing || !canDisplaySprite()) ? backgroundWeaponAtlas() : null;
+      if (batch) backgroundArt.set(key, batch);
+      const customImage = batch ? (name) => weaponFrameImage(name, batch) : undefined;
       (isPistoletType(type)
         ? loadPistoletArt(renderer, { magic: type === WEAPON_TYPES.Pistolet_Magic, gilded })   // PISTOLET: its own strip
         : thunderlock
         ? loadThunderlockArt(renderer, { magic: type === WEAPON_TYPES.Thunderlock_Magic, gilded })
-        : loadFpsWeaponArt(fetchBytes, palette, renderer, type, item?.material ?? 0, item, { plain }))
+        : loadFpsWeaponArt(fetchBytes, palette, renderer, type, item?.material ?? 0, item, { plain, customImage }))
         .then((art) => cache.set(key, art))
-        .catch((e) => console.warn('[weaponRig] art load failed', key, e));
+        .catch((e) => console.warn('[weaponRig] art load failed', key, e))
+        .finally(() => { if (batch) backgroundArt.delete(key); });
+    } else if (drawing && backgroundArt.has(key) && canDisplaySprite()) {
+      backgroundArt.get(key).promote();
+      backgroundArt.delete(key);
     }
     return cache.get(key);
   }
@@ -2139,7 +2151,7 @@ export function createWeaponRig({ renderer, canvas, fetchBytes, palette, audio, 
         // those clothes. D29-D31 dressed the BUILD; this dresses the
         // GAME.
         // WEREWOLF1: the form was handed over above, ahead of the gate; the wolf keeps this table for the way back.
-        if (entity) fpArm.setWorn(dfWornEquipment(drawnEquipTable(entity), EQUIP_SLOTS, ARMOR_ENUM));   // CAPE-TOGGLE: the table as the body is drawn
+        if (entity) fpArm.setWorn(dfWornEquipment(drawnEquipTable(entity), EQUIP_SLOTS, ARMOR_ENUM, appearanceSetFor(entity)));   // CAPE-TOGGLE: the table as the body is drawn
         // The held draw comes up when the machine leaves StrikeUp - the
         // arrow is loosed, so the arm's wind-up must stop holding at max
         // attack and run to its release key.

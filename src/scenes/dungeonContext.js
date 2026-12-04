@@ -1,3 +1,4 @@
+import { markFlyingCreature } from '../render/giantBat.js';
 // Shared dungeon build for scene transitions (P5): lay a location's
 // dungeon out against a HOST scene's caches and return everything the
 // host needs to render and crawl it. Semantics match the standalone
@@ -250,7 +251,7 @@ import {
 import { peerHanded, notCarried } from '../systems/peerWord.js';   // SS3: a bound piece in the room's containers, or on a body, never lands; HACKED-GOLD: nor a letter of credit (systems/peerWord.js)
 import { corpseFloorLanding, floorLanding, closestDoorTo, dungeonVoidRescue } from '../player/enterExit.js';   // DE1: TransitionDungeonInterior orients away from the door it came through; VOID-DUNGEON: the failsafe's record
 import { trs, multiply, identity, UP_Y } from '../world/mat4.js';
-import { StaticBatchBuilder, keyResolver, SHADOW_CELL_SIZE } from '../render/staticBatch.js';   // PERF5: the level's static models as one mesh; LA-AUDIT A1: with its shadow cells
+import { individualStaticDraws, StaticBatchBuilder, keyResolver, SHADOW_CELL_SIZE } from '../render/staticBatch.js';   // PERF5: the level's static models as one mesh; LA-AUDIT A1: with its shadow cells
 import { mountTorchBatch } from '../world/torchMount.js'; import { markDungeonProp, markTreasurePile } from '../render/treasurePiles.js';
 import { selectTreasureAppearance } from '../world/treasureModel.js';
 import { Collider } from '../player/collider.js';
@@ -1885,7 +1886,7 @@ export async function buildDungeonContext(deps, dfLocation, blocks, climateBaseT
     beginTearAway(f, () => escapeDungeonFoe(f, { unbroken: true }));
     audio.play3d(SOUND.Burning, [f.ai.feet[0], f.ai.feet[1], f.ai.feet[2]], 0.8, { maxDistance: 16 });
   }
-  // ── RVN7d (bible/12-Enhanced-AI/Feud-Arc.md 18.4): A REVENANT IN ITS LAIR, and its band ───────────────────────────
+  // в”Ђв”Ђ RVN7d (bible/12-Enhanced-AI/Feud-Arc.md 18.4): A REVENANT IN ITS LAIR, and its band в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
   /** AUDIT FEUD: may this level be a lair - never the Burning Court nor the Arena's floor ("dungeon 0", the map's corner),
    *  nor a spawned dungeon (it comes and goes with its clock - no home to come back to): profIdentity's own guard. AUDIT
    *  FEUD 2: nor the Ocean Holes abyss - it borrows its template's map table (its pixel another dungeon's), its id the
@@ -1986,7 +1987,7 @@ export async function buildDungeonContext(deps, dfLocation, blocks, climateBaseT
     if (live.length) return live.length;
     return standDungeonBand(f, bandMembers(revenantById(id), effectiveLevel(playerEntity), RALLY_KIN), { portal: true }).length;
   }
-  // ── REVENANT-FATE underground: the open world's law (scenes/exteriorFoes.js), for a foe of the player's alone ─────
+  // в”Ђв”Ђ REVENANT-FATE underground: the open world's law (scenes/exteriorFoes.js), for a foe of the player's alone в”Ђв”Ђв”Ђв”Ђв”Ђ
   const portals = createPortalSet({ renderer, audio });   // COMPANION-PORTAL: this place's own, drawn with its foes
   // SD4b (bible/11-Multiplayer/Super-Dungeons.md section 6): A SUPER DUNGEON'S END - the Rift (to the Shattered Hour,
   // where its word admits) and the Return (to the way in, until the boss falls), stood the first frame I stand here at
@@ -2428,7 +2429,7 @@ export async function buildDungeonContext(deps, dfLocation, blocks, climateBaseT
     cancelRest: () => { if (activeOverlay?.isRestWindow) activeOverlay.dispose?.(); },
   });
 
-  // ── U26: THE NATIVE INVENTORY IN THE DUNGEON ─────────────────────
+  // в”Ђв”Ђ U26: THE NATIVE INVENTORY IN THE DUNGEON в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
   // This host kept ui/deathScreen.js's keyed window while the exterior
   // hosts moved to the classic one at U8d, so a dungeon had no tabs,
   // no paperdoll, no real info panel and - after U25 - no Use mode
@@ -3603,7 +3604,7 @@ export async function buildDungeonContext(deps, dfLocation, blocks, climateBaseT
     // standalone ?dungeon probe passes none and keeps the honest
     // refusal, which is the AUDIT 24 seam shape done deliberately.
     //
-    // hudText.add, not `say?.()`. There is no `say` in this scope — the
+    // hudText.add, not `say?.()`. There is no `say` in this scope вЂ” the
     // optional-call syntax made an undefined identifier look like a
     // guarded one, so it read as safe and was a ReferenceError waiting
     // for the first Recall cast in a standalone dungeon. Every other
@@ -4381,7 +4382,7 @@ export async function buildDungeonContext(deps, dfLocation, blocks, climateBaseT
     // billboard and lets the data decide, and so does this.
     armFlatAnim(batch, t, ct.archive, ct.record, flatAnims, uploadRecordFrame);
     if (isEliteCorpse(f.entity)) markEliteCorpseBatch(batch, Math.random(), !!f.entity.staffBoss);   // ELITE FOES: the blue outline stays, the embers stop
-    f.corpseBatch = batch;   // SL2: the rewind frees a corpse BY ITS FOE
+    f.corpseBatch = markFlyingCreature(batch, f, eliteSize(f.entity));   // SL2: the rewind frees a corpse BY ITS FOE
     batch.castOnly = !!_npcLane?.has('foe', foeId(f));   // AUDIT MW-NPC II H3: the body stands from the kill - the flat minted under it casts alone from its first frame (the level's pass draws it before drawFoes marks it)
     billboardBatches.push(batch);   // hosts draw + destroy() frees
   }
@@ -4395,7 +4396,7 @@ export async function buildDungeonContext(deps, dfLocation, blocks, climateBaseT
     if (magic.interceptAttack(held, cast ? CAST_PRESS : undefined) || cast) return;   // the armed click casts, no swing (SPELL-HAND: and a cast's own press never swings)
     weaponRig.attackInput(dx, dy, held);   // AUDIT 68 S09-sheathed-swing: the rig refuses the swing itself; a host-side sheath gate here ate the RELEASE
   }
-  // ═══ WB4b: THE BURNING COURT'S BOSS, MET ═══════════════════════════════════════════════════════════════════════
+  // в•ђв•ђв•ђ WB4b: THE BURNING COURT'S BOSS, MET в•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђ
   // (2026-09-25, Mac: "a large boss arena with an oversized enemy"). The outer host's word of him (`opts.gateBoss` -
   // scenes/gate/gateCourt.js target(): where he stands, his height and radius, his ward, his stand-in entity for the
   // formulas) as a foe-shaped record, made each time it is asked; null outside the court. He is NEVER in `foes`: nothing
@@ -4412,7 +4413,7 @@ export async function buildDungeonContext(deps, dfLocation, blocks, climateBaseT
       ai: { feet: b.feet, yaw: b.yaw ?? 0, height: b.height, radius: b.radius, centreOffset: b.height / 2, isHostile: true },
     };
   }
-  // ═══ WB9c: THE CRYSTALS OF OBLIVION, MET ════════════════════════════════════════════════════════════════════════
+  // в•ђв•ђв•ђ WB9c: THE CRYSTALS OF OBLIVION, MET в•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђ
   // (2026-09-30, Mac: "a detailed wipe mechanic on the final phase that should require players to destroy oblivion
   // crystaline formations"). The outer host's word of them (`opts.gateCrystals` - scenes/gate/gateCourt.js crystalTargets():
   // each standing crystal's number, where it stands, its body and its stand-in) as foe-shaped records, made each time
@@ -4436,7 +4437,7 @@ export async function buildDungeonContext(deps, dfLocation, blocks, climateBaseT
     if (damage > 0) landOnCrystal(cr, damage, HIT_KINDS.Melee);
     playerWeaponHitEntity(playerEntity, cr.entity, { mobileType: null });
   }
-  // ═══ WB11c: HIS HOST, MET ═════════════════════════════════════════════════════════════════════════════════════════
+  // в•ђв•ђв•ђ WB11c: HIS HOST, MET в•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђ
   // (2026-10-01, Mac: "1. All three ... 4. Trial rotation" - the Legion-Lord's Harriers, Sappers and Ward-Bearers). The
   // outer host's word of them (`opts.gateHost` - scenes/gate/gateCourt.js hostTargets(): each one standing, its number, where
   // it stands, its body, its stand-in and its mobile) as foe-shaped records, made each time asked; none but under the
@@ -4475,7 +4476,7 @@ export async function buildDungeonContext(deps, dfLocation, blocks, climateBaseT
     }
     playerWeaponHitEntity(playerEntity, hb.entity, { mobileType: hb.mobileType });
   }
-  // ═══ ARENA4: MY OPPONENT ON A RELAY'S SAND, MET ═══════════════════════════════════════════════════════════════
+  // в•ђв•ђв•ђ ARENA4: MY OPPONENT ON A RELAY'S SAND, MET в•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђв•ђ
   // (2026-10-02, Mac: "choose to matchmake for a real opponent to take on in real time"). The outer host's word of the
   // other player in a refereed bout (`opts.arenaRival` - scenes/world.js: their fighter id, where their body stands, its
   // height and radius, a stand-in for the formulas) as a foe-shaped record, made each time asked; none outside such a
@@ -6179,7 +6180,7 @@ export async function buildDungeonContext(deps, dfLocation, blocks, climateBaseT
       renderer.destroyBillboardBatch(p.batch);
       p.batch = null;
     } else if (p.items.length && !p.batch && p.half) {
-      p.batch = markTreasurePile(renderer.createBillboardBatch(RANDOM_TREASURE_ARCHIVE, p.record, { w: p.half[0] * 2, h: p.half[1] * 2 }, [p.pos]), p.pos, p.decorYaw);
+      p.batch = markTreasurePile(renderer.createBillboardBatch(RANDOM_TREASURE_ARCHIVE, p.record, { w: p.half[0] * 2, h: p.half[1] * 2 }, [p.pos]), p.pos, p.decorYaw, p.isFixed);
       billboardBatches.push(p.batch);
     }
   }
@@ -7947,6 +7948,10 @@ export async function buildDungeonContext(deps, dfLocation, blocks, climateBaseT
       // spell branch and DoTouchSpell both sit BELOW TakeAction's
       // return at EnemyMotor.cs:466, so a transforming Seducer - which
       // carries a spell table - casts nothing.
+      if (f.caster?.windup && (!_tgt || _fParalyzed || _fPaused || !f.ai.isHostile)) {
+        f.caster.windup = null;
+        f.caster.selectedSpell = null;
+      }
       if (_tgt && f.caster && !_fParalyzed && !_fPaused && f.ai.isHostile) {
         // MT-iv: the decision aims at the SELECTED target and reads
         // that target's own entity, so a foe duelling another foe
@@ -8113,6 +8118,7 @@ export async function buildDungeonContext(deps, dfLocation, blocks, climateBaseT
         } else f.batch.origin = f.ai.feet;
         // MWNPC5b: a class foe is offered to its body, dressed as its billboard is - concealed, flashing, its tells; the
         // billboard draws until the lane says the body stands (below), and casts its shadow either way
+        markFlyingCreature(f.batch, f, szE);
         f.batch.castOnly = false;
         if (npcLane && isBodyFoe(f)) { npcLane.stand('foe', foeActor(f, foeId(f), { scale: szE }), f.batch.conceal ?? null, f.batch.hitFlash || 0, foeFx(f)); _npcStood.push(f); }   // AUDIT MW-NPC D3: the size its sprite is
         _mobileBatches.push(f.batch);
@@ -8409,7 +8415,7 @@ export async function buildDungeonContext(deps, dfLocation, blocks, climateBaseT
   // U26: activating one now OPENS THE INVENTORY with the pile as the
   // remote target, which is what PlayerActivate does - the old
   // takeLoot vacuumed everything in one keypress.
-  // ── SEARCH1 (systems/searchables.js): a coffin, a shelf, a headstone, a chest, a crate ──────────────────────────
+  // в”Ђв”Ђ SEARCH1 (systems/searchables.js): a coffin, a shelf, a headstone, a chest, a crate в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
   /** This dungeon's name in the search ledger: DFU's map id where it has one, else its name (a spawned dungeon's). */
   function searchLocationKey() {
     const id = dfLocation?.mapTableData?.mapId;
@@ -8918,6 +8924,7 @@ export async function buildDungeonContext(deps, dfLocation, blocks, climateBaseT
       (dfLocation?.dungeon?.recordElement?.header?.unknown2 ?? 0) & 0xffff,
       dfLocation?.regionIndex ?? 0),
     drawList,
+    individualDraws: individualStaticDraws(drawList),
     get staticBatch() {   // PERF5: merged and uploaded once, on the first frame that asks
       if (!staticBuilt) { staticBuilt = true; const m = staticBuilder.finish(); staticBatch = m ? renderer.createMesh(m, LEVEL_MESH) : null; }
       return staticBatch;
@@ -8953,7 +8960,7 @@ export async function buildDungeonContext(deps, dfLocation, blocks, climateBaseT
     billboardBatches,
     flatAnims,   // FA1: the host ticks the flats it draws
     hitEffects,  // AUDIT 24 (wave 39): and the blood splashes it draws
-    bloodMarks,  // BLOOD1a: the marks under them, for the world host’s own pass
+    bloodMarks,  // BLOOD1a: the marks under them, for the world hostвЂ™s own pass
     droppedTorches, torchBatches: () => droppedTorches.batches(), torchLights: () => droppedTorches.lights(),   // HT1: the dropped torches, for the hosts' draw pass and light channel
     delve: () => delve,   // DELVE II: the encounters' host, for the probes (tools/delveProbe.mjs) and the bench
     camps, campBatches: () => camps.batches(), campLights: () => camps.lights(),   // SURV3: the campfires, on the same two passes; the pool itself for the hosts' env (byFire) and the probes

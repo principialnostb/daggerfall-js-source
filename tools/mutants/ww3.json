@@ -146,8 +146,8 @@
   {
     "name": "WW3-the-lane-water-any-climate",
     "file": "src/scenes/naval/worldLanes.js",
-    "old": "  const sea = (/** @type {number} */ px, /** @type {number} */ py) =>\n    (water(px, py) && climateAt(px, py) === CLIMATES.Ocean) || rumareSeaPixel(px, py);",
-    "new": "  const sea = (/** @type {number} */ px, /** @type {number} */ py) => water(px, py) || rumareSeaPixel(px, py);",
+    "old": "(water(px, py) && climateAt(px, py) === CLIMATES.Ocean) || rumareSeaPixel(px, py)",
+    "new": "water(px, py) || rumareSeaPixel(px, py)",
     "tests": [
       "test/world/worldWide/ww3_sea.test.js"
     ]

@@ -8,13 +8,14 @@
 // break the parity pin (settings.test.js asserts ALL_KEYS.length ===
 // 171) and would put a port-invented preference into a file whose
 // whole point is that it is DFU's. Separate shelf, separate key.
+import {WORLD_PIXEL_DEFAULTS} from './worldPixelConfig.js';
 const STORAGE_KEY = 'dagger.ui.v1';
 /** PREF1: the shelf's own revision, so a shelf written before the fix
  *  can be told from one written after it. Bumping it does NOT re-run
  *  the adoption below - that reads the stamp's ABSENCE. */
 const SHELF_STAMP = '_rev';
-/** HB-LYCFREE: rev 2 is the shelf written since the hotbar became the default - see loadPrefs. */
-const SHELF_REV = 2;
+/** Rev 3 profiles store style choices made with the world meadow available. */
+const SHELF_REV = 3;
 /** PREF1: the keys whose default the port changed after shelves had
  *  already materialised the old one, adopted once on an unstamped
  *  shelf. A key joins this list only when the old stored value cannot
@@ -44,6 +45,7 @@ export const PREF_DEFAULTS = Object.freeze({
   mwItemDyes: null,
   mwRecordDyes: null,
   mwCloakLooks: null,
+  mwAppearanceSet: null,
   mwWeaponLooks: null,
   // PX30c: the enhanced HUD's scale. It lives HERE and not in DFU's
   // settings, and two pins said so before I listened: the settings
@@ -210,6 +212,7 @@ export const PREF_DEFAULTS = Object.freeze({
   // MW-TP-ONLY: keep Morrowind's NIF body in third person while the first-person view uses the classic arm/sprite path.
   morrowindThirdPersonOnly: false,
   enhancedCampfire: true,
+  enhancedPonds: true,
   enhancedTreasurePiles: true,
   enhancedGroundLoot: true,
   enhancedDungeonProps: true,
@@ -319,6 +322,7 @@ export function loadPrefs() {
       const p = JSON.parse(raw);
       if (p && typeof p === 'object') {
         _prefs = { ...PREF_DEFAULTS, ...p, open: { ...(p.open ?? {}) } };
+        if (p.worldPixelLandscape == null && p.worldPixelObjects != null) _prefs.worldPixelLandscape = p.worldPixelObjects;
         // PREF1: A SHELF WRITTEN BEFORE THE FIX carries the defaults of
         // its own day as if they were answers, and nothing in it says
         // which were which - the information was destroyed at save
@@ -369,6 +373,8 @@ export function loadPrefs() {
         // moves back. The shelf writes no default, so a stored Off, Half or Quarter was pressed while Full was the
         // default, and stands; an Off pressed (or re-saved) while Off was the default was the default then, so the shelf
         // dropped it, and that player is on Full with everyone else.
+        if ((p[SHELF_STAMP] ?? 0) < 3 && (p.grassStyle === 'pixel' || p.grassStyle === 'smooth'))
+          _prefs.grassStyle = PREF_DEFAULTS.grassStyle;
         // EE1: a shelf written before Enhanced Environments existed
         // carries only the old sky answer. It becomes the new key's,
         // ONCE - only when the new key is absent - so a player who has
@@ -461,10 +467,13 @@ export function getPref(k) {
   const forced = onlineForcedPref(k); // OL1: online is the enhanced lane, whole - a forced switch reads forced and the shelf is not written
   if (forced !== undefined) return forced;
   if (_prefs === null) loadPrefs();
-  return _prefs[k] ?? PREF_DEFAULTS[k];
+  const value = _prefs[k] ?? PREF_DEFAULTS[k];
+  if (k === 'worldPixelLandscape') return Number(value ?? WORLD_PIXEL_DEFAULTS.landscape) === 0 ? 0 : WORLD_PIXEL_DEFAULTS.landscape;
+  return value;
 }
 export function setPref(k, v) {
   if (_prefs === null) loadPrefs();
+  if (k === 'worldPixelObjects') _prefs.worldPixelLandscape ??= _prefs.worldPixelObjects ?? WORLD_PIXEL_DEFAULTS.landscape;
   _prefs[k] = v;
   return savePrefs();
 } // SKIN-CARRY: the store's word comes back - a refused write is the caller's to carry another way

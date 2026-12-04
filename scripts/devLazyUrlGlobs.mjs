@@ -1,11 +1,5 @@
-// LOAD-STALL 3 (bible/07-Rendering/Load-Stalls.md section 5): THE DEV SERVER'S URL GLOBS, LAZY.
-//
-// Every `import.meta.glob(<patterns>, { eager: true, query: '?url', import: 'default' })` in src/ becomes, on the dev
-// server alone, `devGlobUrls(import.meta.glob(<patterns>, { query: '?url', import: 'default' }), '<module path>')`:
-// the same table of URLs, made from the lazy glob's keys (src/systems/devGlobUrls.js), with no module request per
-// file. Vite hoists an eager glob into top-level imports whatever branch it stands in, so the rewrite is the source's,
-// before Vite's own glob transform (enforce 'pre'). The build is untouched (apply 'serve'). The helper's import is
-// appended, not prepended, so every line keeps its number.
+// During development Vite can emit glob keys without loading one URL module per asset.
+// This plugin rewrites eager URL globs before Vite expands them. Appending the helper import keeps source line numbers.
 
 const EAGER_URL_GLOB = /import\.meta\.glob\(\s*(\[[^\]]*\]|'[^']*'|"[^"]*")\s*,\s*\{\s*eager:\s*true,\s*query:\s*'\?url',\s*import:\s*'default',?\s*\}\s*\)/g;
 
@@ -16,8 +10,8 @@ export function rewriteEagerUrlGlobs(code, modulePath) {
   const lines = (s) => s.split('\n').length - 1;
   const out = code.replace(EAGER_URL_GLOB, (match, patterns) => {
     n++;
-    const lazy = `__devGlobUrls(import.meta.glob(${patterns}, { query: '?url', import: 'default' }), ${JSON.stringify(modulePath)})`;
-    return lazy + '\n'.repeat(Math.max(0, lines(match) - lines(lazy)));   // the lines the options held, kept
+    const keys = `__devGlobUrls(Object.keys(import.meta.glob(${patterns})), ${JSON.stringify(modulePath)})`;
+    return keys + '\n'.repeat(Math.max(0, lines(match) - lines(keys)));   // the lines the options held, kept
   });
   if (!n) return null;
   return `${out}\nimport { devGlobUrls as __devGlobUrls } from '/src/systems/devGlobUrls.js';\n`;

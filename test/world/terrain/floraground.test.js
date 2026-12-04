@@ -95,8 +95,8 @@ test('FLORA-GROUND the ground\'s one law is the drawn ground: walkGroundAt is th
   assert.ok(apart > n / 20, `the field tells the two apart: the bilinear patch over the drawn ground by 5 cm at ${apart} of ${n} points`);
   assert.equal(walkGroundAt(hm, 3 * CELL, 7 * CELL), surfaceHeightAt(hm, 3 * CELL, 7 * CELL, 1));
   const W = hostText('src/scenes/world.js');
-  assert.match(W, /return walkGroundAt\(p\.samples, lx, lz\) \+ t\[1\];/, 'the walk floor');
-  assert.match(W, /const h = walkGroundAt\(p\.samples, lx, lz\);/, 'the grass');
+  assert.match(W, /return \(p\._bed\?\.pondFloor\?\.\(lx, lz\) \?\? walkGroundAt\(p\.samples, lx, lz\)\) \+ t\[1\];/, 'the walk floor');
+  assert.match(W, /const h = p\._bed\?\.pondFloor\?\.\(lx, lz\) \?\? walkGroundAt\(p\.samples, lx, lz\);/, 'the grass');
   assert.doesNotMatch(W, /at\(ix, iz\) \* \(1 - sx\) \* \(1 - sz\)/, 'the bilinear walk floor gone, not merely unused');
 });
 
@@ -277,4 +277,31 @@ test('FLORA-GROUND the middle ring under the band is laid again when the ground 
   mid.groundEpoch++;
   ring.punchHole(200, 150, 5, null);
   assert.equal(asks.length, 2, 'the ground moved: asked again');
+});
+
+test('A disjoint tree stream drops its unfinished GPU upload and preserves the drawn band', () => {
+  const { gl } = fakeGl(), freed = [], asks = [];
+  gl.deleteBuffer = (buffer) => freed.push(buffer);
+  const source = { floraBand(job, live) { asks.push(live); return new Promise(() => {}); } };
+  const band = new FarTreesBand(gl, { source, read: () => null });
+  band.drawn = { baseX: 10, baseY: 12, count: 1, buffer: gl.createBuffer(), vao: gl.createVertexArray() };
+  const drawn = band.drawn, work = [];
+  band.layers.set('504,12', 0);
+  band._want = [[10, 12]];
+  band.kept.set('10,12', { px: 10, py: 12, archive: 504, trees: new Float32Array([1, 2, 3, 12]), arts: ['504,12'] });
+  band._lay(work, 10, 12);
+  work[0].it.next();
+  work[0].it.next();
+  const pending = band._laying.buffer;
+  assert.ok(pending);
+  const frame = (x) => band.frame({ curX: x, curY: 12, radius: 1, built: null, climateOf: () => 231, forests: true, landform: false, work });
+  frame(11);
+  assert.ok(work[0].live() && asks[0](), 'a nearby crossing can use the in-flight data');
+  frame(40);
+  assert.deepEqual(freed, [pending]);
+  assert.equal(band.drawn, drawn);
+  assert.ok(!work[0].live() && !asks[0]() && asks[1](), 'only the new footprint continues');
+  band.dispose();
+  assert.ok(!asks[1]());
+  assert.deepEqual(freed, [pending, drawn.buffer]);
 });

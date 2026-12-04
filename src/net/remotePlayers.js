@@ -447,7 +447,7 @@ const NULL_LOOK_KEY = _computeLookKey(null);   // SLAM14 (AUDIT SLAM FINAL B6): 
 export const lookKey = (look) => {
   if (!look || typeof look !== 'object') return NULL_LOOK_KEY;
   let k = _keyOf.get(look);
-  if (k === undefined) { k = _computeLookKey(look) + (look.cosmeticKey ?? ''); _keyOf.set(look, k); }
+  if (k === undefined) { k = _computeLookKey(look) + (look.outfit ? '|' + look.outfit : '') + (look.cosmeticKey ?? ''); _keyOf.set(look, k); }
   return k;
 };
 

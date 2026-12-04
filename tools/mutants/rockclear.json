@@ -11,7 +11,7 @@
   {
     "name": "RC-the-towns-models-past-the-gate",
     "file": "src/scenes/pixelBuild.js",
-    "old": "          if (isSolidModel(placed.modelIdNum)) late.add(gateKey, cpu.positions, cpu.indices, local,\n",
+    "old": "          if (isSolidModel(placed.modelIdNum)) late.add(gateKey, solid.positions, solid.indices, local,\n",
     "new": "          if (isSolidModel(placed.modelIdNum)) collider.addMesh(gateKey, cpu.positions, cpu.indices, local,\n",
     "tests": [
       "test/world/worldOfDaggerfall/fb1019f_rockclear.test.js"

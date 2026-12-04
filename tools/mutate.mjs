@@ -48,6 +48,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { applyMutation } from './lib/mutationText.mjs';
 import { spawn } from 'node:child_process';
 
 let jobs = 1;
@@ -142,15 +143,13 @@ async function verdict(m, cwd, env) {
 /** One mutant judged IN PLACE: the file copied aside, mutated, judged, put back byte-for-byte. */
 async function judgeInPlace(m) {
   const src = readFileSync(m.file, 'utf8');
-  if (!src.includes(m.old))
+  const mutated = applyMutation(src, m.old, m.new);
+  if (mutated === null)
     return { kind: 'noapply', text: `  ${m.name}: COULD NOT APPLY - the source moved; update the record` };
   const bak = m.file + '.mutbak';
   copyFileSync(m.file, bak);
   try {
-    writeFileSync(
-      m.file,
-      src.replace(m.old, () => m.new),
-    ); // a function replacer: `$&`/`$1` in `new` are text, not patterns
+    writeFileSync(m.file, mutated);
     return await verdict(m);
   } finally {
     copyFileSync(bak, m.file);
@@ -209,12 +208,10 @@ const envOf = (ws) => ({ ...process.env, TMPDIR: join(ws, '.tmp'), TEMP: join(ws
 async function judgeIn(ws, m) {
   const path = join(ws, m.file);
   const src = readFileSync(path, 'utf8');
-  if (!src.includes(m.old))
+  const mutated = applyMutation(src, m.old, m.new);
+  if (mutated === null)
     return { kind: 'noapply', text: `  ${m.name}: COULD NOT APPLY - the source moved; update the record` };
-  writeFileSync(
-    path,
-    src.replace(m.old, () => m.new),
-  );
+  writeFileSync(path, mutated);
   try {
     return await verdict(m, ws, envOf(ws));
   } finally {

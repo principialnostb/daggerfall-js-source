@@ -61,6 +61,7 @@ import {
 import {
   bloodAtlas,
   prewarmBloodAtlas,
+  pixelBloodAtlas,
   bloodDropletArt,
   BLOOD_DROP_RECORD,
   pickCell,
@@ -73,6 +74,8 @@ import {
   BLOOD_ATLAS_ARCHIVE,
   BLOOD_ATLAS_RECORD,
 } from './bloodArt.js'; // BLOOD2f: and how wet a mark is   // BLOOD2b: the port's own art, made at boot, and how a mark dries
+import { bloodSurface, loadBloodSurface, surfaceCells } from './bloodSurface.js';
+import { hasPlayerReplacement } from '../../systems/textureReplacement.js';
 import { BLEED_RADIUS, BLEED_RATE, POOL_SIZE, POOL_SPREAD, POOL_STEPS, poolSizeAt } from './bloodBleed.js'; // BLOOD2c: a wounded body's drip and a corpse's spreading pool
 
 /** How far down a mark looks for something to stain. Blood spawns at
@@ -247,6 +250,8 @@ export function createBloodMarks({
    *  (every host asks by the same key and gets the same texture) - the
    *  mark's art is the port's own now, not the splash's settled frame. */
   let _atlasTex = null;
+  let surfaceTexture = null;
+  let customArt = false;
   // BLOOD AUDIT 4: BUILT WHEN FIRST WORN, not at construction - the sheet
   // is twenty cells of atan2 and hypot per texel, seventy milliseconds
   // on the boot path, and it was paid with blood switched OFF.
@@ -350,15 +355,27 @@ export function createBloodMarks({
     _dirty = [];
   }
   /** BLOOD2b: the atlas rides the renderer's texture cache - one upload
-   *  for the page, whichever host asks first, LINEAR-sampled so a splat's
-   *  soft edge is soft. A stub renderer with no upload draws no marks,
+   *  for the page, whichever host asks first, point-sampled so a splat's
+   *  texels remain distinct up close. A stub renderer with no upload draws no marks,
    *  exactly as one with no texture never did. BLOOD AUDIT 5: built and
    *  uploaded when the first mark is DRESSED, not with the ring - the
    *  ring is cheap and is built at boot (AUDIT 3's law); the sheet is
    *  the seventy milliseconds, and a player with blood off never pays it. */
   function wear() {
+    if (!texture && !customArt && !surfaceTexture && renderer?.gl) {
+      customArt = hasPlayerReplacement(BLOOD_ATLAS_ARCHIVE, 0);
+      if (!customArt) {
+        loadBloodSurface();
+        const sheet = bloodSurface();
+        if (sheet && _batch) {
+          surfaceTexture = renderer.uploadTexture(BLOOD_ATLAS_ARCHIVE, 'surface-material', sheet, { clamp: true });
+          _batch.bloodSurface = !!surfaceTexture;
+        }
+      }
+    }
+    if (surfaceTexture) return;
     if (!_atlasTex && renderer?.uploadTexture)
-      _atlasTex = renderer.uploadTexture(BLOOD_ATLAS_ARCHIVE, BLOOD_ATLAS_RECORD, atlas(), { smooth: true }) ?? null;
+      _atlasTex = renderer.uploadTexture(BLOOD_ATLAS_ARCHIVE, BLOOD_ATLAS_RECORD, pixelBloodAtlas(), { clamp: true }) ?? null;
   }
 
   /** Write one mark's quad into the mirror and name its slot dirty. */
@@ -423,7 +440,7 @@ export function createBloodMarks({
    *  find the fresh tint and the birth again. */
   function dress(d, kind, alpha = 1) {
     wear();
-    d.uv = pickCell(atlas(), kind, rng);
+    d.uv = pickCell(surfaceTexture ? surfaceCells : atlas(), kind, rng);
     d.fresh = freshTint(rng);
     d.fresh[3] = alpha; // BLOOD2d: a print's fade rides the tint's alpha, and drying keeps it
     d.tint = d.fresh;
@@ -1039,7 +1056,8 @@ export function createBloodMarks({
     // on the floor and watched the chunks finish their flight.
     if (!on()) return false;
     let drew = false;
-    const tex = markTexture();
+    if (_pool?.count && !surfaceTexture && !customArt && !texture && bloodSurface()) wear();
+    const tex = surfaceTexture ?? markTexture();
     flush(); // BLOOD AUDIT 4: whatever a pass left in the mirror, before the buffer is read
     if (_batch && _pool && _pool.count && tex) {
       renderer.drawDecals(_batch, tex, _pool.ranges?.() ?? null);
@@ -1105,6 +1123,7 @@ export function createBloodMarks({
   // on, so the first mark finds it made (a browser's idle callback; a
   // pin's stub world has none and builds it at the first mark, as ever)
   if (renderer?.createDecalBatch && on()) prewarmBloodAtlas();
+  if (renderer?.gl && !texture && on()) loadBloodSurface();
 
   return {
     place,
@@ -1136,6 +1155,7 @@ export function createBloodMarks({
       _mirror = null;
       _dirty = [];
       _atlasTex = null;
+      surfaceTexture = null;
       _gibArt = null; // BLOOD2b: the atlas handle goes; the texture is the renderer cache's, page-lifetime like every cached texture; BLOOD AUDIT 5: and the mirror, the pool's largest CPU allocation
       _dead = true; // BLOOD1 AUDIT: and nothing this pool owns is ever built again
     },

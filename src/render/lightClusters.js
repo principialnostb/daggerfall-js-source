@@ -94,6 +94,9 @@ export function createClusterSpace(maxLights = 64) {
     counts: new Uint16Array(CLUSTER_CELLS),
     grid: new Uint16Array(CLUSTER_CELLS * 2),
     list: new Uint8Array(CLUSTER_LIST_CAP),
+    revision: 0, // changes when the published cell membership is rebuilt
+    _lastLightCount: -1,
+    _sliceMask: new Uint32Array(maxLights), // active depth slices of each light
     total: 0, // list entries written
     lights: 0, // lights that touched the grid at all
     rows: 0, // list rows to upload
@@ -357,12 +360,9 @@ function binLights(boxes, src, count, view, proj, space) {
     list = space.list,
     box = space._box,
     st = space._slices;
-  counts.fill(0);
-  space.total = 0;
-  space.lights = 0;
-  space.rows = 0;
-  space.built = false;
   const n = Math.min(count, box.length / 7, 255); // a list entry is one byte
+  let same = space.built && n === space._lastLightCount;
+  space._lastLightCount = n;
   const t4 = space._tiles;
   let total = 0,
     touched = 0;
@@ -375,8 +375,11 @@ function binLights(boxes, src, count, view, proj, space) {
         : sphereLightCells(src, i, view, proj, space, box, at))
     ) {
       box[at] = -1;
+      if (space._sliceMask[i]) same = false;
+      space._sliceMask[i] = 0;
       continue;
     }
+    let mask = 0;
     touched++;
     const z0 = box[at + 4],
       z1 = box[at + 5];
@@ -387,6 +390,8 @@ function binLights(boxes, src, count, view, proj, space) {
         st[s] = -1;
         continue;
       }
+      mask |= 1 << cz;
+      if (same && (st[s] !== t4[0] || st[s + 1] !== t4[1] || st[s + 2] !== t4[2] || st[s + 3] !== t4[3])) same = false;
       st[s] = t4[0];
       st[s + 1] = t4[1];
       st[s + 2] = t4[2];
@@ -396,22 +401,41 @@ function binLights(boxes, src, count, view, proj, space) {
         y0 = t4[2],
         y1 = t4[3];
       total += (x1 - x0 + 1) * (y1 - y0 + 1);
-      for (let cy = y0; cy <= y1; cy++) {
-        const row = cy * CLUSTER_X + cz * CLUSTER_X * CLUSTER_Y;
-        for (let cx = x0; cx <= x1; cx++) counts[row + cx]++;
-      }
     }
+    if (space._sliceMask[i] !== mask) same = false;
+    space._sliceMask[i] = mask;
   }
   space.lights = touched;
   space.need = total; // WL1: what the lights asked for - a builder that may leave some out sizes its next try by it
+  if (same) return true;
+  space.built = false;
+  space.total = 0;
+  space.rows = 0;
   if (total > CLUSTER_LIST_CAP) return false;
+
+  // Count each horizontal interval by its two endpoints. The prefix sum below
+  // recovers the count per cell; signed differences wrap modulo Uint16.
+  counts.fill(0);
+  for (let i = 0; i < n; i++) {
+    for (let mask = space._sliceMask[i]; mask; mask &= mask - 1) {
+      const z = 31 - Math.clz32(mask & -mask);
+      const s = (i * CLUSTER_Z + z) * 4;
+      for (let y = st[s + 2]; y <= st[s + 3]; y++) {
+        const row = (z * CLUSTER_Y + y) * CLUSTER_X;
+        counts[row + st[s]]++;
+        const end = row + st[s + 1] + 1;
+        if (end < CLUSTER_CELLS) counts[end]--;
+      }
+    }
+  }
   // the offsets: a prefix sum over the cells; the grid texel is (offset, count) and the count is reset to
   // serve as the write cursor
-  let off = 0;
+  let off = 0, occupants = 0;
   for (let c = 0; c < CLUSTER_CELLS; c++) {
+    occupants = (occupants + counts[c]) & 0xffff;
     grid[c * 2] = off;
-    grid[c * 2 + 1] = counts[c];
-    off += counts[c];
+    grid[c * 2 + 1] = occupants;
+    off += occupants;
     counts[c] = 0;
   }
   for (let i = 0; i < n; i++) {
@@ -438,6 +462,7 @@ function binLights(boxes, src, count, view, proj, space) {
   space.total = total;
   space.rows = Math.min(CLUSTER_LIST_ROWS, Math.ceil(total / CLUSTER_LIST_W));
   space.built = true;
+  space.revision++;
   return true;
 }
 

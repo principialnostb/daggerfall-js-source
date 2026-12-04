@@ -36,7 +36,7 @@ import { assembleFirstPersonArm, poseAssembly } from '../../../src/formats/morro
 import { packFpArm, FP_FLOATS } from '../../../src/combat/fpArm.js';
 
 const f = (n) => new Uint8Array(readFileSync(new URL(`../../fixtures/mw/${n}`, import.meta.url)));
-const rd = (p) => readFileSync(new URL(`../../../${p}`, import.meta.url), 'utf8');
+const rd = (p) => readFileSync(new URL(`../../../${p}`, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
 const ANIMATED = f('animated.nif');
 
 // ---- the pre-change skinBatch, verbatim in its arithmetic (mwSkin.js before PERF-RIG1)
@@ -179,6 +179,17 @@ test('PERF-RIG1a skinBatch: bit-for-bit the pre-change arithmetic, at several po
   skinBatch(bare, null, null, skelMats, got, null);
   skinBatchRef(bare, null, null, skelMats, want);
   assert.deepEqual(bits(got), bits(want), 'general matrices and inexact weights: the order of the product and the width of the scratch both hold');
+  // A mod can replace weights on a bound batch. The same vertex must move between
+  // unit, mixed, cancelled and missing-only influences on successive poses.
+  const [firstBone, nextBone] = bare.skin.bones;
+  for (const [initial, ref, weight] of [[1, 2, 0], [1, 2, 0.25], [1, 2, -1], [0, null, 1], [1, 2, 1]]) {
+    firstBone.weights[0] = initial;
+    nextBone.ref = ref;
+    nextBone.weights[0] = weight;
+    skinBatch(bare, null, null, skelMats, got, null);
+    skinBatchRef(bare, null, null, skelMats, want);
+    assert.deepEqual(bits(got), bits(want), 'live unit and mixed weights with the same scratch');
+  }
 });
 
 test('PERF-RIG1b skinBatch: the accumulators are the batch\'s - made once, zeroed per call, and the second call mints no typed array', () => {
@@ -286,7 +297,7 @@ test('PERF-ZONE2 the world frame\'s CPU zones tile in order, and each new mark s
   { const j = frame.indexOf('renderer.beginFrame(proj, view, sunDirection(minute), WORLD_FRAME);'); const lineEnd = frame.indexOf('\n', j); const nextLine = frame.slice(lineEnd + 1, frame.indexOf('\n', lineEnd + 1)); assert.match(nextLine, /markCpu\('bodies'\)/, 'the bodies mark is the line after beginFrame'); }
   after('bodies', 'renderer.setWet(');   // wet + cloud deck before the body draw; mwViewDrawBody still in the bodies span
   { const i = frame.indexOf("markCpu('bodies')"); const j = frame.indexOf('mwViewDrawBody(canvas,', i); const k = frame.indexOf("markCpu('batches')", i); assert.ok(j > i && (k < 0 || j < k), 'bodies still covers mwViewDrawBody'); }
-  before('sky.draw(tvf ? tvf.yaw : cam.yaw, tvf ? tvf.pitch : cam.pitch + climbFeel.pitch(), glassFov(fieldOfView() + climbFeel.fovRad(), spyglass.lens), worldAspect,', 'ring');   // PIN MOVED (SPYGLASS): the glass's lens   // CLIMB4: the climb's pitch and kick   // TV1: the sky turns to the travel view's eye
+  before('sky.draw(', 'ring');   // PIN MOVED (SPYGLASS): the glass's lens   // CLIMB4: the climb's pitch and kick   // TV1: the sky turns to the travel view's eye
   after('arrows', 'arrows.update(foeDt, {');
   after('rig', 'if (walkMode && playerSpawned) {');
   { const i = frame.indexOf("markCpu('rig')"); const j = frame.indexOf('weaponRig.frame(dt, { paralyzed: paralyzed || knockedDown() })', i);   /* PIN MOVED (TELL6e: no swing knocked down) */ const k = frame.indexOf("markCpu('hud')", i); assert.ok(j > i && j < k, 'the rig\'s frame is inside the rig span'); }
@@ -304,7 +315,7 @@ test('PERF-ZONE2 the world frame\'s CPU zones tile in order, and each new mark s
 // the next mesh. The release clears the handle with the texture now.
 test('AUDIT PERF-RIG1 F2: releasing a mesh clears the texture handle on every range it deletes (by content - the release needs a GL)', () => {
   const arm = rd('src/combat/fpArm.js');
-  const body = arm.slice(arm.indexOf('function releaseGpu(m) {'), arm.indexOf('\n  }\n', arm.indexOf('function releaseGpu(m) {')));
+  const body = arm.slice(arm.indexOf('function releaseMeshResources(renderer, m) {'), arm.indexOf('\n  }\n', arm.indexOf('function releaseMeshResources(renderer, m) {')));
   assert.match(body, /for \(const r of m\.ranges \|\| \[\]\) if \(r\.tex\) \{ releaseCharacterTexture\(renderer, r\.tex\); r\.tex = null; \}/);   // PIN MOVED (MWNPC3): the texture is shared now - the release lets go of the range's hold (the last hold deletes), and the handle goes with it as before
   // and every release site that keeps its assembly drops its pack beside the mesh - the two laws together
   for (const m of arm.matchAll(/releaseMesh\(\);(.{0,40})/g)) {

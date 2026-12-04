@@ -42,3 +42,21 @@ test('17i: no host CONSTRUCTS a ChargenFlow of its own', () => {
   }
   assert.deepEqual(offenders, [], 'hosts must call createChargenFlow instead');
 });
+
+test('character creation art starts beside the interactive flow on each exterior host', () => {
+  const scene = (name) => readFileSync(join('src/scenes', name), 'utf8');
+  assert.doesNotMatch(scene('world.js'), /preloadChargenArt\(/);
+  for (const [name, guard] of [
+    ['testPresetHost.js', /else if \(!playerEntity\.chargenDone && !params\.has\('load'\)\s*&& !\(params\.has\('classicload'\) && peekPendingClassicSave\(\)\)\) \{/],
+    ['exterior.js', /else if \(!playerEntity\.chargenDone\) \{/],
+  ]) {
+    const src = scene(name);
+    const branch = src.search(guard);
+    const warm = src.indexOf('preloadChargenArt({ renderer, fetchBytes, palette });');
+    const flow = src.indexOf('createChargenFlow(fetchBytes).then(({ flow, spellsByIndex: sbi }) => {');
+    assert.equal(src.match(/preloadChargenArt\(/g)?.length, 1, name);
+    assert.ok(branch >= 0 && branch < warm && warm < flow, name);
+    assert.equal(src.slice(warm, flow).trim(), 'preloadChargenArt({ renderer, fetchBytes, palette });');
+    assert.ok(src.indexOf('townTalk.showOverlay(createChargenWindow(flow', flow) > flow);
+  }
+});

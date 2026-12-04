@@ -123,11 +123,11 @@ export async function loadCareers(fetchBytes) {
  *  town) had no way past the overlay, which is how S3c broke the
  *  U8d/U8e/U8g probes without a gate noticing. One implementation,
  *  three hosts. */
-export async function applyHeadlessChargen(playerEntity, classIndex, { fetchBytes, spellsByIndex = null } = {}) {
+export async function applyHeadlessChargen(playerEntity, classIndex, { fetchBytes, spellsByIndex = null, rolls } = {}) {
   const cf = new ClassFile();
   cf.load(await fetchBytes(`CLASS${String(classIndex).padStart(2, '0')}.CFG`));
   const career = reviseStockCareer(classIndex, cf.career);   // CLASS-USE: the career loadCareers hands the wizard
-  createCharacter(playerEntity, career, classIndex);
+  createCharacter(playerEntity, career, classIndex, { rolls });
   playerEntity.spells = assignStartingSpells(classIndex, spellsByIndex, career);
   // S3d: the same kit every other creation path gets
   playerEntity.items = [];

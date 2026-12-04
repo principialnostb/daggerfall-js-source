@@ -31,7 +31,8 @@ import { buildSkeleton, poseSkeleton, skeletonSpaceMatrices, injectSkeletonNodes
 import { mat33Mul } from '../../src/formats/morrowind/mwNifMesh.js';
 import { applyMirrorRig, mirrorPlan, counterpartName, strikingSide, limbSkeleton, offWeaponBoneAddon, WEAPON_BONE_LEFT_SOURCE, mirrorBindSources } from '../../src/combat/twoHands/mirrorRig.js';
 import { rotAxisAngle } from '../../src/combat/climbRig.js';
-import { createFpArm, fpSkeletonPath, tpSkeletonPath, strideOppositeTime, FP_CLIP_PATH, resolveOffWeaponParts, resolveWeaponParts, OFF_WEAPON_BONE, fpWeaponKey, GUARD_LENS_DROP, bladePictureHeight, bladeInnerEdge, FP_FIELD_OF_VIEW } from '../../src/combat/fpArm.js';
+import { countingRenderer } from '../fixtures/mw/bodyRig.mjs';
+import { createFpArm, fpSkeletonPath, tpSkeletonPath, pairBladeMeasure, guardMeasure, spreadMeasure, strideOppositeTime, FP_CLIP_PATH, resolveOffWeaponParts, resolveWeaponParts, OFF_WEAPON_BONE, fpWeaponKey, GUARD_LENS_DROP, bladePictureHeight, bladeInnerEdge, FP_FIELD_OF_VIEW } from '../../src/combat/fpArm.js';
 import { GUARD, RUN_PUMP, RUN_STEP_M, runPhaseOfBob, runPhaseFollow, runPhaseStep, PAIR_SPREAD, pairSpreadAngle, RUN_3D } from '../../src/combat/twoHands/handsLaw.js';
 import { HeadBobber } from '../../src/player/headBobber.js';
 import { MW_WEAPON_TYPE, MW_UNITS_PER_METER, assembleFirstPersonArm, poseAssembly } from '../../src/formats/morrowind/mwFirstPerson.js';
@@ -443,6 +444,34 @@ async function drawnArm({ files = FILES(), camera = () => ({ pitch: 0, pos: [0, 
   for (let i = 0; i < 80; i++) arm.update(0.05);
   return arm;
 }
+test('forced POV switch during draw or sheathe retains the requested longsword state on both rigs', async () => {
+  const arm = await drawnArm({ d: bodyDeps() });
+  arm.setSheathed(true);
+  for (let i = 0; i < 80; i++) arm.update(0.05);
+  assert.equal(arm.status().sheathed, true);
+  const visible = mesh => {
+    const blades = mesh.ranges.filter(range => range.slot === 'weapon');
+    assert.ok(blades.length, 'fixture sword is bound');
+    return blades.every(range => !range.hidden);
+  };
+  for (const [from, to] of [['first', 'third'], ['third', 'first']]) {
+    arm.setViewMode(from);
+    arm.setSheathed(false);
+    assert.equal(arm.status().upperName, 'Equipping');
+    assert.equal(arm.status().weaponInHand, false, 'before the action attach key');
+    assert.equal(arm.setViewMode(to), true);
+    for (let i = 0; i < 80; i++) arm.update(0.05);
+    assert.equal(arm.status().weaponInHand, true, 'draw completes across the view switch');
+    assert.equal(visible(to === 'third' ? arm.thirdMesh() : arm.mesh()), true);
+    arm.setSheathed(true);
+    assert.equal(arm.status().upperName, 'Unequipping');
+    assert.equal(arm.setViewMode(from), true);
+    for (let i = 0; i < 80; i++) arm.update(0.05);
+    assert.equal(arm.status().sheathed, true, 'sheathe completes across the view switch');
+    assert.equal(visible(from === 'third' ? arm.thirdMesh() : arm.mesh()), false);
+  }
+});
+
 /** A blow by `hand`, played to its end: each wrist's farthest travel from where it stood. */
 function blow(arm, hand, strike = 'StrikeDown') {
   arm.update(0.05);
@@ -1518,4 +1547,65 @@ test('TWO-HANDS SPREAD the arm (Mac: "For the morrowind first person, when duel 
     assert.ok(Math.abs(h.spread - want2) < 1e-6, `the angle its blades ask (${h.spread} / ${want2})`);
     assert.ok(Math.abs(h.spreadInner.L + h.spreadInner.R - GAP) < 1e-6, `GAP apart at it (${(h.spreadInner.L + h.spreadInner.R).toFixed(6)} / ${GAP.toFixed(6)})`);
   });
+});
+
+test('population dual attacks retain first-person projection and third-person bones across hand changes', async () => {
+  const rigs = [];
+  for (const measureWorldHands of [false, true]) {
+    const deps = bodyDeps();
+    const rig = createFpArm();
+    rig.attach(countingRenderer(), () => ({ pitch: 0, pos: [0, 1.6, 0], yaw: 0 }));
+    const result = await rig.build({ race: 'fprace', deps, measureWorldHands, firstPersonLens: false, reachSweep: false });
+    assert.ok(result.ok, [result.stage, result.error].join(' '));
+    rig.setViewMode('third');
+    if (measureWorldHands) {
+      assert.equal(result.arm.pieces.length, 0);
+      assert.equal(result.textures.size, 0);
+      assert.equal(rig.setViewMode('first'), false);
+    }
+    rigs.push(rig);
+  }
+  const [reference, measured] = rigs;
+  const read = rig => {
+    const b = rig.built();
+    return {
+      guard: pairBladeMeasure(b, null, guardMeasure).dip,
+      spread: pairBladeMeasure(b, null, spreadMeasure).angle,
+      world: b.third.arm.pieces.map(p => [p.slot, p.positions, p.normals, p.indices]),
+    };
+  };
+  for (const [right, left] of [[LONGSWORD, null], [LONGSWORD, LONGSWORD], [null, null]]) {
+    for (const rig of rigs) {
+      await rig.setWeapon(right);
+      await rig.setOffWeapon(left);
+      rig.setHands({ mode: left ? 'dual' : 'single', lead: left ? 'L' : 'R' });
+    }
+    assert.deepEqual(read(measured), read(reference));
+    assert.ok(measured.built().arm.pieces.every(p => ['weapon', 'offweapon'].includes(p.slot)));
+    assert.equal(measured.built().textures.size, 0);
+    if (left) {
+      assert.ok(measured.built().arm.pieces.some(p => p.slot === 'offweapon'));
+      assert.ok(read(measured).guard.L > 0 && read(measured).guard.R > 0);
+      const attacks = [];
+      for (const rig of rigs) {
+        rig.setSheathed(false);
+        for (let i = 0; i < 80; i++) rig.update(.05);
+        const world = rig.built().third.arm;
+        const { hands } = mirrorPlan(world.skeleton, GRAPH_ROOT, world.fns.skelMats);
+        const wrists = () => [world.mats.get(hands.L).t.slice(), world.mats.get(hands.R).t.slice()];
+        const frames = [wrists()];
+        await seeded(() => {
+          assert.ok(rig.attack('StrikeDown', { hand: 'L' }));
+          for (let i = 0; i < 60; i++) {
+            rig.update(.05);
+            frames.push(wrists());
+          }
+        }, .5);
+        attacks.push(frames);
+      }
+      assert.deepEqual(attacks[1], attacks[0]);
+      assert.ok(attacks[1].some(([left]) => travel(left, attacks[1][0][0]) > .01));
+    }
+  }
+  for (const rig of rigs) rig.unload();
 });

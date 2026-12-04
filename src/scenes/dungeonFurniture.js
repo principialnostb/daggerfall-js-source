@@ -226,7 +226,7 @@ export function placeDungeonLoot(renderer, collider, pile, size, floorLanding) {
   pile.pos = base;
   pile.decorYaw = fitted?.yaw;
   pile.batch = markTreasurePile(renderer.createBillboardBatch(RANDOM_TREASURE_ARCHIVE, pile.record, size, [base]),
-    base, pile.decorYaw);
+    base, pile.decorYaw, pile.isFixed);
 }
 
 function placeWorkshopLoot(collider, pile, size) {

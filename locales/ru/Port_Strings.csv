@@ -2716,7 +2716,7 @@ features.firstPersonLighting.title,"Освещение от первого ли�
 features.grass.effect,"Количество вступает в силу при следующей загрузке мира; стиль — сразу."
 features.grass.full,"Полностью"
 features.grass.half,"Половина"
-features.grass.note,"Сколько травы растёт в улучшенном открытом мире. Трава — самое тяжёлое на природе, так что, если игра тормозит, сначала попробуйте «Половина». «Луг» — нарисованные от руки пучки, цветы и кусты; «Пиксели» — более мелкие старые пучки; «Гладкая» — мягкие затенённые травинки."
+features.grass.note,"Сколько травы растёт в улучшенном открытом мире. Трава — самое тяжёлое на природе, так что, если игра тормозит, сначала попробуйте «Половина». «Луг» — объёмные пучки вблизи, цветы и кусты; «Пиксели» — более мелкие старые пучки; «Гладкая» — мягкие затенённые травинки."
 features.grass.quarter,"Четверть"
 features.grass.style,"Стиль"
 features.grass.style.meadow,"Луг"
@@ -2814,6 +2814,10 @@ features.navalCombat.title,"Морской бой"
 features.nearDeathWarning.note,"Экран пульсирует, когда здоровье на исходе: медленно ниже 40%, быстро ниже 20%. В Daggerfall Unity по умолчанию включено."
 features.nearDeathWarning.title,"Предупреждение о близкой смерти"
 features.npcMarks.note,"При включённом «Morrowind People» над людьми, которых стоит найти, покачивается небольшой значок: жёлтая метка над тем, кто нужен для задания, монета над торговцем и синий самоцвет над наставниками и заказчиками гильдий и служителями арены."
+features.enhancedEnemies.title,"Улучшенные враги"
+features.enhancedEnemies.note,"Использовать дополнительные модели и облики врагов. При отключении сохраняются доступные модели Morrowind."
+features.enhancedNpcs.title,"Улучшенные NPC"
+features.enhancedNpcs.note,"Использовать дополнительные облики жителей и стражи. При отключении сохраняются доступные модели Morrowind."
 features.npcMarks.title,"Метки над людьми Morrowind"
 features.questHerald.note,"Уведомление появляется, когда задание начинается, когда в его журнале появляется запись, когда до одного из его сроков остаётся меньше дня и когда оно заканчивается. «Выкл.» обновляет журнал без уведомлений."
 features.questHerald.title,"Новости заданий"
@@ -3686,6 +3690,9 @@ inventory.batch.sweep,"{label} ({n})"
 inventory.batch.worn,"{name} сейчас на вас — снимите, чтобы разобрать."
 inventory.batch.yes,"Разобрать"
 inventory.cape.label,"Показывать накидку"
+inventory.appearanceSets.title,Наборы
+inventory.appearanceSets.none,Без комплекта
+inventory.appearanceSets.barbarian,Варварский комплект
 inventory.cape.title,"Показывает или скрывает вашу накидку. Аура остаётся видна. Другие игроки видят то же самое."
 inventory.destroy.act,"Уничтожить"
 inventory.destroy.ask,"Уничтожить {name}?"
@@ -9311,5 +9318,7 @@ wild.zone.chipTip,"{zone}: другие игроки могут нападать
 wild.zone.enter,"Вы входите в {zone} - открытую PvP-зону. Враги здесь вчетверо сильнее. Если вас убьёт другой игрок, он может забрать один незастрахованный надетый предмет или золото."
 wild.zone.revenantOne,"В Cyrodiil рядом с вами может идти лишь один ревенант."
 wild.zone.unstuckOut,"/unstuck не работает под открытым небом в Cyrodiil."
+features.worldPixelLandscape.title,Пикселизация ландшафта
+features.worldPixelLandscape.note,"Трава и луговые кусты используют Light. Пруды и детали берега используют Medium."
 features.worldPixelObjects.title,Пикселизация предметов и декора
 features.worldPixelObjects.note,"Отдельные 3D-предметы: в том числе весь костёр (камни, дрова и пламя), классическая мебель. Для них применяется только эта настройка, без повторной пикселизации настройкой мира."

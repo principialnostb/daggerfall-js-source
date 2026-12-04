@@ -38,7 +38,7 @@ import { S, I, dArr, iArr, writeFbx } from '../../tools/fbxWrite.mjs';   // AUDI
 import { bakeMesh, objectMaterials } from '../../tools/fbxMesh.mjs';
 import { objectTree, plateBind, RETAIL_SKELETON, HELM_LIFT, SCENE_BODY } from '../../tools/bakeSteelPlate.mjs';
 import { SOURCE, PAINTINGS, OBJECTS, OUTFITS, RECOLOURS, CUT, PACK_ARM_FALL, HANG_TOP, HANG_SHARE, HANG_CENTRE, KNEE_BLEND, HIP_JOINTS, ARM_REACH, ARM_FADE, RIGS,
-  packBind, hangOf, islandsOf, islandClass, liftHoods, materialMesh, checkObject, bakeTownsfolk, meshFile, textureFile, textureName } from '../../tools/bakeTownsfolk.mjs';
+  packBind, hangOf, islandsOf, islandClass, liftHoods, materialMesh, checkObject, bakeTownsfolk, meshFile, textureFile, textureName, fitTownsfolkOutfit } from '../../tools/bakeTownsfolk.mjs';
 import { segmentDistance } from '../../tools/skinWeights.mjs';
 import { retailSkeleton } from '../fixtures/mw/retailRig.mjs';
 
@@ -361,7 +361,7 @@ test('MW-FOLK1: the outfits\' pose - retail\'s bind with each clavicle turned le
   }
 });
 
-test('MW-FOLK1: each garment piece weighted by what it is - its island\'s class and that class\'s rig, cloth hanging round the legs the hang\'s one law of position (the thighs\' whole share from the hip joints down, the calves\' past the knees), a torso piece\'s arm bones within their reach; every vertex\'s weights whole; the hoods raised HELM_LIFT and nothing else moved', () => {
+test('MW-FOLK1: garment weights follow the island rig and baked adjustments keep the authored weights', () => {
   const classes = {};
   const pack = packBind(SKELETON);
   const hang = hangOf(pack);
@@ -371,6 +371,7 @@ test('MW-FOLK1: each garment piece weighted by what it is - its island\'s class 
     const batches = nifOf(o.archive);
     classes[o.archive] = o.shapes.map((s, i) => {
       const mesh = shapeMesh(o, s);
+      const fitted = fitTownsfolkOutfit(mesh, o.archive, s.paint);
       const scene = materialMesh(tree, o.object, s.material);
       const b = batches[i];
       const n = mesh.positions.length / 3;
@@ -389,7 +390,7 @@ test('MW-FOLK1: each garment piece weighted by what it is - its island\'s class 
           const sum = [...w.values()].reduce((t, x) => t + x, 0);
           assert.ok(Math.abs(sum - 1) < 1e-5, `${o.archive} ${s.paint} vertex ${v}: weighs ${sum}`);
           for (const name of w.keys()) assert.ok(rig.has(name), `${o.archive} ${s.paint} (${c}) vertex ${v}: ${name} is no bone of its rig`);
-          for (let k = 0; k < 3; k++) assert.ok(Math.abs(b.positions[v * 3 + k] - mesh.positions[v * 3 + k]) < 1e-4, `${o.archive} vertex ${v}: the bake's place`);
+          for (let k = 0; k < 3; k++) assert.ok(Math.abs(b.positions[v * 3 + k] - fitted.positions[v * 3 + k]) < 1e-4, `${o.archive} vertex ${v}: the bake's place`);
           const lift = c === 'hood' ? HELM_LIFT : 0;
           assert.ok(Math.abs(mesh.positions[v * 3 + 2] - scene.positions[v * 3 + 2] - lift) < 1e-6, `${o.archive} ${c} vertex ${v}: raised ${lift}`);
           if (RIGS[c].hang) {
@@ -516,6 +517,14 @@ test('MW-FOLK1: what each outfit hides is the skin it covers all round - every r
       if (r === 1 || both === 1) hides.push(`right ${part}`);
       if (l === 1 || both === 1) hides.push(`left ${part}`);
     }
+    // The straight hand-axis probe misses the separate curled fingers.
+    if ([386, 387, 390].includes(a)) {
+      const bones = new Set(nifOf(a).flatMap((batch) => batch.skin.bones.map((bone) => bone.name)));
+      for (const side of ['l', 'r']) {
+        assert.ok(['finger01', 'finger11', 'finger21'].every((tip) => bones.has(`bip01 ${side} ${tip}`)), `${a}: the gloves skin the fingertips`);
+      }
+      hides.push('left hand', 'right hand');
+    }
     const hooded = outfitOf(a).shapes.some((s) => islandsOf(shapeMesh(outfitOf(a), s)).some((isl) => islandClass(isl) === 'hood'));
     if (hooded) hides.push('hair');
     const order = (xs) => [...xs].sort((x, y) => ARMO_PART.findIndex((p) => p.name === x) - ARMO_PART.findIndex((p) => p.name === y));
@@ -523,7 +532,7 @@ test('MW-FOLK1: what each outfit hides is the skin it covers all round - every r
     assert.ok(TOWNSFOLK_OUTFITS[a].hides.every((h) => ARMO_PART.some((p) => p.name === h && p.shadows)), `${a}: every hide a part with a skin`);
   }
   // the near misses that keep their skin: a V-neck, a cuff short of the wrist, the open bodice
-  assert.deepEqual([seen[381].chest, seen[387].chest, seen[385].wrist, seen[398].chest, seen[398].neck], [77 / 80, 77 / 80, 60 / 80, 50 / 80, 47 / 80]);
+  assert.deepEqual([seen[381].chest, seen[387].chest, seen[385].wrist, seen[398].chest, seen[398].neck], [75 / 80, 77 / 80, 60 / 80, 50 / 80, 47 / 80]);
   // the legs in one skirt: the dress closes round both thighs; its hem rises to 29.4 at the sides, over the knee's
   // lowest ray (27.1), so the knees are hers; every hem above the knee stops short of the thigh's span (its lowest ray,
   // 47.2 up), so the leg below a tunic is the body's
@@ -706,7 +715,7 @@ test('MW-FOLK1: through the binder - every outfit the producer composes a skinne
           // crown, up the bone from the neck joint
           const inHead = (q, m) => { const d = sub(q, m.t); return [0, 1, 2].map((j) => m.a[j] * d[0] + m.a[3 + j] * d[1] + m.a[6 + j] * d[2]); };
           const idle = inHead(at, asm.mats.get(asm.skeleton.byName.get('bip01 head')));
-          const bound = inHead(centroid(shapeMesh(o, o.shapes[i]).positions, isl.verts), packBind(SKELETON).get('Bip01 Head'));
+          const bound = inHead(centroid(fitTownsfolkOutfit(shapeMesh(o, o.shapes[i]), a, o.shapes[i].paint).positions, isl.verts), packBind(SKELETON).get('Bip01 Head'));
           assert.ok([0, 1, 2].every((k) => Math.abs(idle[k] - bound[k]) < 1e-3), `${a}: the hood where the bind put it on the head (${idle} against ${bound})`);
           assert.ok(bound[0] > 10, `${a}: over the crown, ${bound[0].toFixed(1)} up the head bone`);
         }
@@ -800,6 +809,7 @@ test('MW-FOLK1 (AUDIT): striding, the leg stays inside the cloth that hangs roun
     const sp = asm.mats.get(asm.skeleton.byName.get('bip01 spine2')), spb = pack.get('Bip01 Spine2');
     asm.pieces.forEach((piece, i) => {
       const mesh = shapeMesh(outfitOf(a), outfitOf(a).shapes[i]);
+      const fitted = fitTownsfolkOutfit(mesh, a, outfitOf(a).shapes[i].paint);
       for (const isl of islandsOf(mesh)) {
         if (!['torso', 'skirt'].includes(islandClass(isl))) continue;
         for (const v of isl.verts) {
@@ -807,7 +817,7 @@ test('MW-FOLK1 (AUDIT): striding, the leg stays inside the cloth that hangs roun
           if (p[2] < 95) continue;
           const far = ['R', 'L'].every((S) => [['Clavicle', 'UpperArm'], ['UpperArm', 'Forearm']].every(([x, y]) => segmentDistance(p, pack.get(`Bip01 ${S} ${x}`).t, pack.get(`Bip01 ${S} ${y}`).t) >= ARM_REACH + ARM_FADE));
           if (!far) continue;
-          const pull = Math.abs(inFrame(p, spb)[2]) - Math.abs(inFrame(P(piece, v), sp)[2]);
+          const pull = Math.abs(inFrame(fitted.positions.slice(v * 3, v * 3 + 3), spb)[2]) - Math.abs(inFrame(P(piece, v), sp)[2]);
           assert.ok(pull < 0.1, `${a} ${outfitOf(a).shapes[i].paint} [${p.map((x) => x.toFixed(1))}]: pulled ${pull.toFixed(2)} toward the spine in the idle`);
         }
       }

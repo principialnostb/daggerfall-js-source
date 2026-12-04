@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs';
 import { LAB_GRASS_HEAD, GAME_GRASS_FIELD, GAME_GRASS_VS, LabGrassRenderer, labBladeCorners, provokeFirst, packHeightSlope, heightFloor, heightSpan, GRASS_CELL, GRASS_FAR_SEGMENTS } from '../../src/render/labGrass.js';
 import { meadowCardIndices, MEADOW_CARDS, MEADOW_CARDS_FAR } from '../../src/render/grassMeadow.js';
 import { FEATURES, FEATURE_PREF_DEFAULTS } from '../../src/systems/features.js';
-import { PREF_DEFAULTS } from '../../src/systems/uiPrefs.js';
+import { getPref, PREF_DEFAULTS, setPref } from '../../src/systems/uiPrefs.js';
 import { perspective, mirrorProjectionX, lookAt } from '../../src/world/mat4.js';
 import { glslFunctions } from '../glsl.mjs';
 
@@ -185,4 +185,29 @@ test('GRASS-ON: the world host hands the field `?provoke=last`, the door to time
   assert.equal((w.match(/new LabGrassRenderer\(/g) || []).length, 1, 'the grass\'s one host builds the one field');
   const lab = read('src/render/labGrass.js');
   assert.ok(lab.includes("this._pv = provoke ? (gl.getExtension('WEBGL_provoking_vertex') ?? null) : null;"));
+});
+
+test('landscape pixels keep grass that covers a quarter of the block', () => {
+  const { gl, calls } = stubGl();
+  const grass = new LabGrassRenderer(gl);
+  grass.allocSlots(49, 1);
+  grass.writeSlot(0, cellPlaced(49, { x: -5, z: 20 }));
+  const worldRenderer = {
+    gl,
+    _proj: PROJ,
+    _clearColor: [0, 0, 0, 1],
+    _worldFixtureDestination: { viewport: [0, 0, 3840, 2160], framebuffer: null },
+    _use: (program) => gl.useProgram(program),
+    _bindVao: (vao) => gl.bindVertexArray(vao),
+    markForeignPass: () => {},
+  };
+  const previous = getPref('worldPixelLandscape');
+  try {
+    setPref('worldPixelLandscape', 540);
+    grass.draw(PROJ, VIEW, EYE, 0, { ...LIGHT, worldRenderer }, WIND, 300, 'meadow');
+    assert.deepEqual(calls.filter(([op, uniform]) => op === 'uniform1f' && uniform === 'uMinCoverage'),
+      [['uniform1f', 'uMinCoverage', 0.25]]);
+  } finally {
+    setPref('worldPixelLandscape', previous);
+  }
 });

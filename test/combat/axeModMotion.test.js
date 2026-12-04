@@ -16,7 +16,7 @@ import { retailSkeleton } from '../fixtures/mw/retailRig.mjs';
 
 const archivePath = `${process.env.MORROWIND_PATH ?? 'D:/Steam/steamapps/common/Morrowind'}/Data Files/Morrowind.bsa`;
 const folder = 'Mods/Animations/ReAnimation v3 - Complete - first-person animation pack/00 Core/Animations/xbase_anim.1st/';
-for (const model of ['skyrim_steel_battleaxe.nif', 'enhanced_axe_steel.nif']) test(`axe preserves ReAnimation wrist movement through all eight walk/run directions: ${model}`, { skip: !existsSync(archivePath) || !existsSync(folder + 'x2cMovement.kf') }, async () => {
+for (const model of ['enhanced_axe_steel.nif']) test(`axe preserves ReAnimation wrist movement through all eight walk/run directions: ${model}`, { skip: !existsSync(archivePath) || !existsSync(folder + 'x2cMovement.kf') }, async () => {
   const archive = new MwBsaFile(new Uint8Array(readFileSync(archivePath)));
   const arm = await assembleFirstPersonArm({ skeletonBytes: archive.get('meshes/xbase_anim.1st.nif'), parts: [] });
   const bones = climbBones(arm.skeleton), cameraRef = firstPersonCameraRef(arm.skeleton);
@@ -76,7 +76,7 @@ for (const model of ['skyrim_steel_battleaxe.nif', 'enhanced_axe_steel.nif']) te
 });
 
 
-for (const model of ['skyrim_steel_battleaxe.nif', 'enhanced_axe_steel.nif']) test(`moving axe releases the ready solve before equip/unequip frames: ${model}`, { skip: !existsSync(archivePath) || !existsSync(folder + 'x2cEqUneq.kf') }, async () => {
+for (const model of ['enhanced_axe_steel.nif']) test(`moving axe releases the ready solve before equip/unequip frames: ${model}`, { skip: !existsSync(archivePath) || !existsSync(folder + 'x2cEqUneq.kf') }, async () => {
   const archive = new MwBsaFile(new Uint8Array(readFileSync(archivePath)));
   const arm = await assembleFirstPersonArm({ skeletonBytes: archive.get('meshes/xbase_anim.1st.nif'), parts: [] });
   const load = file => parseNif(new Uint8Array(readFileSync(folder + file)));

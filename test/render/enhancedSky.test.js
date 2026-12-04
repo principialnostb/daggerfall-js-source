@@ -220,7 +220,7 @@ test('ES1 seam: enhanced skin only, one renderer field, the classic pass untouch
   // DS1: the lane is ONE test now, and two passes stand on it - the
   // port's own dome, or Dynamic Skies (vendored 1:1, its own switch in
   // the Mods pane) - so the pin reads the lane, then the dome behind it.
-  assert.match(shared, /const enhancedLane = isEnhanced\(\) && params\.get\('sky'\) !== 'classic' && getPref\('enhancedEnvironments'\);/,
+  assert.match(shared, /const enhancedLane = params\.get\('sky'\) !== 'classic' && getPref\('enhancedEnvironments'\);/,
     'the enhanced sky is the skin\'s, behind the URL hatch and the player\'s own switch');
   assert.match(shared, /const enhancedSky = enhancedLane && !dynamicOn \? new EnhancedSkyRenderer\(gl\) : null;/,
     'the port\'s dome stands on the lane, unless the mod does');

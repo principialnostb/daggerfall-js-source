@@ -84,6 +84,25 @@ export function animationsDirOf(model) {
   return `${p}/`;
 }
 
+const archiveBoneAddons = new WeakMap();
+
+// Mounted archives publish their directory for one owner. Retain only animation
+// NIF names; other listing providers can change their contents between builds.
+function boneSourceNames(archive, dir) {
+  const owner = archive.immutableEntryOwner;
+  const indexed = owner && dir.startsWith('animations/');
+  if (indexed && archiveBoneAddons.has(owner)) return archiveBoneAddons.get(owner);
+  const names = typeof archive.list === 'function' ? archive.list() : (archive.names ?? []);
+  if (!indexed) return names;
+  const addons = [];
+  for (const raw of names) {
+    const name = String(raw);
+    if (/^animations[\\/]/i.test(name) && /\.nif$/i.test(name)) addons.push(name);
+  }
+  archiveBoneAddons.set(owner, addons);
+  return addons;
+}
+
 /** Every .nif the archives carry under the base model's and the actor's
  *  own addon folders, base first, each once - the two calls the
  *  reference makes (the base xbase_anim and then the actor's model). An
@@ -97,7 +116,7 @@ export function boneSourcesFor(baseModel, skeletonPath, archives) {
   const seen = new Set();
   for (const dir of dirs) {
     for (const arc of archives ?? []) {
-      const names = typeof arc.list === 'function' ? arc.list() : (arc.names ?? []);
+      const names = boneSourceNames(arc, dir);
       for (const raw of names) {
         const n = String(raw).replace(/\\/g, '/').toLowerCase();
         if (n.startsWith(dir) && n.endsWith('.nif') && !seen.has(n)) {

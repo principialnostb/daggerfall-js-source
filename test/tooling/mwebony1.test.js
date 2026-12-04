@@ -13,7 +13,7 @@ import { parseNif } from '../../src/formats/morrowind/mwNifFile.js';
 import { flattenNif } from '../../src/formats/morrowind/mwNifMesh.js';
 import { decodeTextureImage } from '../../src/formats/morrowind/mwTexture.js';
 import { assembleFirstPersonArm, poseAssembly, shapeMatchesBone } from '../../src/formats/morrowind/mwFirstPerson.js';
-import { composeWornArmor, itemMapCoverage, ARMO_PART } from '../../src/formats/morrowind/mwItemMap.js';
+import { composeWornArmor, fpWornAdds, itemMapCoverage, ARMO_PART } from '../../src/formats/morrowind/mwItemMap.js';
 import { ownBodyPart } from '../../src/combat/fpArm.js';
 import { ARMOR_MATERIAL } from '../../src/systems/armorMaterials.js';
 import { CLASSIC_ARMOR_TEMPLATE, ownArmorModelFor, ownArmorModelPaths } from '../../src/characters/ownModels/ownArmorModels.js';
@@ -129,11 +129,13 @@ test('MW-EBONY1: Ebony alone wears it - the seven classic pieces into the slots 
     ['right upper leg', 'ebony_plate_greave_right.nif'], ['left upper leg', 'ebony_plate_greave_left.nif'],
     ['right pauldron', 'ebony_plate_pauldron_right.nif'], ['left pauldron', 'ebony_plate_pauldron_left.nif'],
   ]);
-  // MW-FIT1: the closed helm hides the head and each pauldron its upper arm - in the third person; the first person
-  // draws neither, so they hide nothing from it
+  // The head is covered in third person. In first person each sleeve covers
+  // its upper arm only when the pauldron is drawn there.
   assert.deepEqual(worn.shadows, ['head', 'hair', 'chest', 'hand:right', 'hand:left', 'wrist:right', 'wrist:left', 'forearm:right', 'forearm:left',
-    'upperarm:right', 'upperarm:left', 'foot:right', 'foot:left', 'ankle:right', 'ankle:left', 'knee:right', 'knee:left', 'upperleg:right', 'upperleg:left']);
+    'upperarm:right', 'upperarm:left', 'foot:right', 'foot:left', 'ankle:right', 'ankle:left', 'upperleg:right', 'upperleg:left']);
+  const sleeves = fpWornAdds(worn.adds).filter(a => a.partName.endsWith(' pauldron'));
   assert.deepEqual(worn.fpShadows, ['hair', 'chest', 'hand:right', 'hand:left', 'wrist:right', 'wrist:left', 'forearm:right', 'forearm:left',
+    ...sleeves.map(a => 'upperarm:' + a.partName.split(' ')[0]),
     'foot:right', 'foot:left', 'upperleg:right', 'upperleg:left']);
   assert.ok(worn.adds.every((a) => !a.skinFrom && !a.fitTo), 'shipped skinned - no runtime fit');
   const own = itemMapCoverage().filter((c) => c.kind === 'own' && c.via === 'armor' && c.material === 'Ebony');

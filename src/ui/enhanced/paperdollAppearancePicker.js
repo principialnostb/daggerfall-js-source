@@ -4,10 +4,10 @@ import { itemAppearanceKey } from '../../systems/item/itemAppearanceKey.js';
 // remain readable. This presentation scale does not change placement on the body.
 import { isPaperdollHelmet } from '../../systems/helmetPaperdollLooks.js';
 import { getPref } from '../../systems/uiPrefs.js';
-import { paperdollLookChoices, paperdollLookOf, setPaperdollLook, paperdollDyeOf, paperdollDyeChoices, setPaperdollDye } from '../../systems/paperdollLooks.js';
-import { DYE_NAMES } from '../../characters/dyes.js';
-import { DF_CLOTHING_DYE_RGB } from '../../formats/morrowind/mwItemMap.js';
+import { paperdollLookChoices, paperdollLookOf, paperdollLookId, setPaperdollLook, paperdollDyeForLook, paperdollDyeChoices, setPaperdollDye } from '../../systems/paperdollLooks.js';
+import { appearanceDyeName, appearanceDyeRgb } from '../../systems/appearanceDyes.js';
 import { dfmodGeneration } from '../../systems/dfmodTextures.js';
+import { textureTierEpoch } from '../../systems/textureReplacement.js';
 import { itemDyeColor } from '../../systems/item/itemDye.js';
 import { getTemplate } from '../../characters/paperdoll/paperdoll.js';
 import { paperdollLayerPixels } from '../paperDoll.js';
@@ -17,8 +17,12 @@ const PAGE = 3;
 /** Tab and page per piece key, kept across the inventory's rerenders. */
 const states = new Map();
 let lastMode = null;
+const stateKey = item => `${itemAppearanceKey(item, true)}|${item.group}:${item.templateIndex}:${item.material ?? 0}`;
+export const paperdollAppearanceMode = item => states.get(stateKey(item))?.mode ??
+  lastMode ?? (isPaperdollHelmet(item) || !getPref('morrowindThirdPersonOnly') ? '3d' : '2d');
 /** Drawn choices per piece, identity and saved-looks set: { looks, urls } once ready. */
 const drawn = new Map();
+const artEpoch = () => `${dfmodGeneration()}:${textureTierEpoch()}`;
 
 /** The visible pixels' box of an RGBA picture, or null when it is empty. */
 export function artBounds(rgba, width, height) {
@@ -94,7 +98,6 @@ const sameLook = (a, b) => (a === null || b === null ? a === b : a.v === b.v && 
 // A card's id is its WHOLE look - template and style. GARMENT-KINDS made `{ t, v }` looks, and an id of the style alone
 // gave every garment's style 0 one id: their cards shared one picture, and the card pressed was not the look worn
 // (the owner, 2026-11-08: "очень много дублирующихся текстур", "не всегда соответствует то что надеваешь").
-const lookId = (look) => (look === null ? 'own' : `${look.t !== undefined ? `t${look.t}` : ''}${look.v !== undefined ? `v${look.v}` : ''}`);
 const shapeOf = (look) => (look && (look.t !== undefined || look.v !== undefined) ? { ...(look.t !== undefined ? { t: look.t } : {}), ...(look.v !== undefined ? { v: look.v } : {}) } : null);
 /** The words a card is read by. */
 export function lookLabel(look) {
@@ -106,15 +109,15 @@ export function lookLabel(look) {
 
 /**
  * The picker, or null when the piece has neither tab. `modelRow` is the piece's 3D look row (the 3D tab's content).
- * @param {{ item: any, identity: any, modelRow?: any, onChange: () => void, layerPixels?: typeof paperdollLayerPixels }} options
+ * @param {{ item: any, identity: any, modelRow?: any, onChange: () => void, onModeChange?: () => void, layerPixels?: typeof paperdollLayerPixels }} options
  */
-export function paperdollAppearancePicker({ item, identity, modelRow = null, onChange, layerPixels = paperdollLayerPixels }) {
-  const key = `${itemAppearanceKey(item, true)}|${item.group}:${item.templateIndex}:${item.material ?? 0}`;
+export function paperdollAppearancePicker({ item, identity, modelRow = null, onChange, onModeChange, layerPixels = paperdollLayerPixels }) {
+  const key = stateKey(item);
   const helm = isPaperdollHelmet(item);
   const allLooks = [null, ...paperdollLookChoices(item, identity)];
   if (!states.has(key)) {
-    const at = allLooks.findIndex((l) => sameLook(l, paperdollLookOf(item)));
-    states.set(key, { mode: lastMode ?? (helm || !getPref('morrowindThirdPersonOnly') ? '3d' : '2d'), page: Math.max(0, Math.floor(at / PAGE)) });
+    const at = allLooks.findIndex((l) => sameLook(l, shapeOf(paperdollLookOf(item, identity))));
+    states.set(key, { mode: paperdollAppearanceMode(item), page: Math.max(0, Math.floor(at / PAGE)) });
   }
   const state = states.get(key);
   if (lastMode) state.mode = lastMode;
@@ -123,8 +126,8 @@ export function paperdollAppearancePicker({ item, identity, modelRow = null, onC
   // and a look row to show (a helm shows its tab even with none); 2D: paperdoll customization
   // and either a shape or a dye choice.
   const can3d = getPref('modelCustomization') === true && (helm || !!modelRow);
-  let dye = paperdollDyeOf(item);
-  const can2d = getPref('paperdollCustomization') !== false && (allLooks.length > 1 || dye !== null);
+  const choices = paperdollDyeChoices(item);
+  const can2d = getPref('paperdollCustomization') !== false && (allLooks.length > 1 || choices.length > 0);
   const modes = [...(can3d ? ['3d'] : []), ...(can2d ? ['2d'] : [])];
   if (!modes.length) return null;
   if (!modes.includes(state.mode)) state.mode = modes[0];
@@ -138,7 +141,7 @@ export function paperdollAppearancePicker({ item, identity, modelRow = null, onC
   const buttons = [];
   // What the pictures are drawn from. The DYE too (the owner, 2026-11-08: a yellow short shirt's cards showed blue): two
   // pieces of one template and material in different dyes, or one piece re-dyed, are different pictures.
-  const drawKey = () => `${key}|${item.variant ?? 0}|${item.dye ?? ''}|${itemDyeColor(item) ?? ''}|${dye ?? ''}|${identity?.gender}|${identity?.race}|${dfmodGeneration()}`;
+  const drawKey = () => `${key}|${item.variant ?? 0}|${item.dye ?? ''}|${itemDyeColor(item) ?? ''}|${allLooks.map(look => paperdollDyeForLook(item, look) ?? '-').join(',')}|${identity?.gender}|${identity?.race}|${artEpoch()}`;
   let framed = drawn.get(drawKey()) ?? null;
   const draw = () => {
     for (const [mode, button] of buttons) {
@@ -154,21 +157,22 @@ export function paperdollAppearancePicker({ item, identity, modelRow = null, onC
       panel.append(modelRow ?? make('span', 'look-name', 'Нет других 3D-моделей'));
       return;
     }
-    const current = shapeOf(paperdollLookOf(item));
+    const current = shapeOf(paperdollLookOf(item, identity));
     const looks = framed ? framed.looks : allLooks;
     const per = PAGE;
-    if (dye !== null) {   // GARMENT-DYES: the ten cloth dyes, the worn one lit; a press recolours the cards and the card
+    if (choices.length) {
+      const dye = paperdollDyeForLook(item, current);
       const dyes = make('div', 'look-dyes');
       dyes.setAttribute('role', 'radiogroup'); dyes.setAttribute('aria-label', 'Цвет');
-      for (const d of paperdollDyeChoices(item)) {
-        const rgb = DF_CLOTHING_DYE_RGB[d] ?? [128, 128, 128];
-        const chip = make('button', `look-dye${d === dye ? ' on' : ''}`);
-        chip.type = 'button'; chip.title = DYE_NAMES[d] ?? String(d);
+      for (const d of [null, ...choices]) {
+        const rgb = appearanceDyeRgb(d);
+        const chip = make('button', `look-dye${d === dye ? ' on' : ''}`, d === null ? '↺' : '');
+        chip.type = 'button'; chip.title = appearanceDyeName(d);
+        chip.setAttribute('aria-label', chip.title);
         chip.setAttribute('role', 'radio'); chip.setAttribute('aria-checked', String(d === dye));
-        chip.style?.setProperty?.('background', `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`);
+        if (rgb) chip.style?.setProperty?.('background', `rgb(${rgb.join(',')})`);
         chip.onclick = () => {
-          if (!setPaperdollDye(item, d)) return;
-          dye = paperdollDyeOf(item);
+          if (!setPaperdollDye(item, d, identity)) return;
           framed = drawn.get(drawKey()) ?? null;
           draw(); loadPictures(); onChange();
         };
@@ -183,10 +187,10 @@ export function paperdollAppearancePicker({ item, identity, modelRow = null, onC
       const label = lookLabel(look);
       const on = sameLook(look, current);
       const button = make('button', `look-pick${on ? ' on' : ''}`);
-      button.setAttribute('data-paperdoll-look', lookId(look));
+      button.setAttribute('data-paperdoll-look', paperdollLookId(look));
       button.type = 'button'; button.title = label;
       button.setAttribute('aria-label', label); button.setAttribute('aria-pressed', String(on));
-      const url = framed?.urls.get(lookId(look));
+      const url = framed?.urls.get(paperdollLookId(look));
       if (url) { const image = make('img', ''); image.alt = label; image.src = url; button.append(image); }
       else button.append(make('span', 'look-name', label));
       button.onclick = () => { if (setPaperdollLook(item, look)) { draw(); onChange(); } };
@@ -205,29 +209,55 @@ export function paperdollAppearancePicker({ item, identity, modelRow = null, onC
   for (const mode of modes) {
     const label = modes.length > 1 ? (mode === '2d' ? '2D' : '3D') : (mode === '2d' ? '2D-облик' : '3D-модель');
     const button = make('button', 'act look-tab', label); button.type = 'button'; button.setAttribute('role', 'tab');
-    button.onclick = () => { lastMode = state.mode = mode; draw(); if (mode === '2d') loadPictures(); };
+    button.onclick = () => { lastMode = state.mode = mode; draw(); if (mode === '2d') loadPictures(); onModeChange?.(); };
     button.onkeydown = (event) => {
       if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
       event.preventDefault();
       const target = event.key === 'Home' ? buttons[0] : event.key === 'End' ? buttons.at(-1) : buttons.find(([other]) => other !== mode) || buttons[0];
-      lastMode = state.mode = target[0]; draw(); if (state.mode === '2d') loadPictures(); target[1].focus();
+      lastMode = state.mode = target[0]; draw(); if (state.mode === '2d') loadPictures(); onModeChange?.(); target[1].focus();
     };
     buttons.push([mode, button]); tabs.append(button);
   }
   root.append(tabs, panel); draw();
   // Compare on one panel, then crop each visible thumbnail independently.
   let pictureRequest = 0;
+  let baseGallery = null, baseGeneration = null;
+  const coloredUrls = new Map();
+  const pixelsFor = (look, dye) => Promise.resolve(layerPixels(item, identity, dye === null ? look : { ...look, d: dye })).catch(() => null);
+  function thumbnail(pixels) {
+    const bounds = pixels && artBounds(pixels.rgba, pixels.width, pixels.height);
+    return bounds ? windowUrl(pixels, bounds) : null;
+  }
+  function uncoloredGallery() {
+    const gen = artEpoch();
+    if (baseGeneration !== gen) { baseGallery = null; baseGeneration = gen; coloredUrls.clear(); }
+    return baseGallery ??= Promise.all(allLooks.map(look => pixelsFor(look, null).then(pixels => ({ look, pixels }))))
+      .then(entries => {
+        if (!entries.some(entry => entry.pixels)) { baseGallery = null; return null; }
+        return {
+          kept: new Set(dedupeAndFrame(entries).kept.map(entry => paperdollLookId(entry.look))),
+          urls: new Map(entries.map(({ look, pixels }) => [paperdollLookId(look), thumbnail(pixels)])),
+        };
+      });
+  }
   function loadPictures() {
     if (framed || !modes.includes('2d')) return;
     const request = ++pictureRequest, cacheKey = drawKey();
-    Promise.all(allLooks.map((look) => Promise.resolve(layerPixels(item, identity, dye === null ? look : { ...(look ?? {}), d: dye })).catch(() => null).then((pixels) => ({ look, pixels }))))
-      .then((entries) => {
+    const selection = shapeOf(paperdollLookOf(item, identity));
+    uncoloredGallery()
+      .then(async base => {
+        if (!base || request !== pictureRequest || cacheKey !== drawKey()) return;
+        const looks = allLooks.filter(look => base.kept.has(paperdollLookId(look)) || sameLook(look, selection) ||
+          paperdollDyeForLook(item, look) !== null);
+        const pictures = await Promise.all(looks.map(async look => {
+          const id = paperdollLookId(look), dye = paperdollDyeForLook(item, look);
+          if (dye === null) return [id, base.urls.get(id)];
+          const key = `${id}:${dye}`;
+          if (!coloredUrls.has(key)) coloredUrls.set(key, pixelsFor(look, dye).then(thumbnail));
+          return [id, await coloredUrls.get(key) ?? base.urls.get(id)];
+        }));
         if (request !== pictureRequest || cacheKey !== drawKey()) return;
-        if (!entries.some((e) => e.pixels)) return;
-        const { kept, window } = dedupeAndFrame(entries);
-        const urls = new Map();
-        if (window) for (const e of kept) if (e.pixels) { const bounds = artBounds(e.pixels.rgba, e.pixels.width, e.pixels.height); const url = bounds ? windowUrl(e.pixels, bounds) : null; if (url) urls.set(lookId(e.look), url); }
-        framed = { looks: kept.map((e) => e.look), urls };
+        framed = { looks, urls: new Map(pictures) };
         if (drawn.size >= 64) drawn.clear();   // a bounded cache: a few pieces' pictures, drawn again on demand
         drawn.set(cacheKey, framed);
         draw();

@@ -167,7 +167,7 @@ test('MW-LOAD: the per-kind readers ride the same per-record functions as the on
   // ONE HOME: bodyParts/raceRecords/armorRecords/clothingRecords/
   // weaponRecords/gmstValue and extractArmRecords cannot disagree
   // because each kind has exactly one reader, called from both.
-  const src = rd('src/formats/morrowind/mwFirstPerson.js');
+  const src = rd('src/formats/morrowind/mwArmRecords.js');
   for (const [kind, reader, walker] of [
     ['BODY', 'readBodyPart', 'bodyParts'], ['RACE', 'readRace', 'raceRecords'],
     ['ARMO', 'readArmor', 'armorRecords'], ['CLOT', 'readClothing', 'clothingRecords'],
@@ -185,8 +185,8 @@ test('MW-LOAD: dataSource keeps the record sets in the derived store, keyed to t
   const src = rd('src/scenes/dataSource.js');
   const door = src.slice(src.indexOf('export const loadMorrowindArmRecords = async (fileName) =>'));
   assert.ok(door.length > 100, 'the door exists');
-  assert.match(door, /const blob = await assetBlob\(MW_STORE, fileName\);/, 'the file is a Blob handle - its size is free, its bytes are not read for a hit');
-  assert.match(door, /await import\('\.\.\/formats\/morrowind\/mwFirstPerson\.js'\)/, 'the reader is imported at the door, not at boot');
+  assert.match(door, /blob = await assetBlob\(MW_STORE, fileName\);/, 'the file is a Blob handle - its size is free, its bytes are not read for a hit');
+  assert.match(door, /await import\('\.\.\/formats\/morrowind\/mwArmRecords\.js'\)/, 'the reader is imported at the door, not at boot');
   assert.match(door, /`\$\{ARM_RECORDS_PREFIX\}:v\$\{ARM_RECORDS_VERSION\}:\$\{fileName\}:\$\{blob\.size\}:\$\{await sampleStamp\(blob\)\}`/,
     'the key names the reader version, the file, its size and its sample stamp');
   assert.match(door, /const cached = await loadDerivedJson\(key\);\s*\n\s*let records = isArmRecords\(cached\) \? cached : null;/,
@@ -194,10 +194,8 @@ test('MW-LOAD: dataSource keeps the record sets in the derived store, keyed to t
   const json = src.slice(src.indexOf('export async function loadDerivedJson(key)'));
   assert.match(json.slice(0, json.indexOf('\n}\n')), /env && env\.key === key && Object\.hasOwn\(env, 'value'\) \? env\.value : null/,
     'the envelope is the key: another key\'s value is null');
-  assert.match(door, /const bytes = new Uint8Array\(await blob\.arrayBuffer\(\)\);\s*\n\s*const t1 = performance\.now\(\);\s*\n\s*records = extractArmRecords\(bytes\);/,
-    'a miss reads the file once and extracts in one pass');
-  assert.match(door, /await storeDerivedJson\(key, records\);/, 'and keeps it');
-  assert.match(door, /const cache = _mwRecordsCache;[\s\S]*cache\.files\.set\(fileName, records\);/, 'and memoises for the session - in the generation the read began under (AUDIT 68)');
+  assert.match(door, /prepareArmRecords\(blob\)/, 'large masters use the shared character preparation queue');
+  assert.match(door, /generation === _mwGeneration\) await storeDerivedJson\(key, records\)/, 'only a current extraction can populate the persistent cache');
   // the memo drops with the attach generation, like every swap cache
   assert.match(src, /_mwGeneration\+\+; _mwArchiveCache = null; _mwFileCache = null; _mwRecordsCache = null; \}/,   // AUDIT 68: the dead ESM door's reset is gone with it
     'a new attach drops the record memo with the other swap caches');

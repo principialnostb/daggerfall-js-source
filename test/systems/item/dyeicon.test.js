@@ -169,7 +169,7 @@ test('DYE-ICON: every icon door asks with the swatch - the GL lists, the enhance
     assert.match(s, /const key = `\$\{img\.archive\}_\$\{img\.record\}\$\{token \? `_\$\{token\}` : ''\}\$\{img\.dyeTarget != null \? `_t\$\{img\.dyeTarget\}d\$\{img\.dye\}` : ''\}`;/, `${f}: its warm key tells a silver blade from an artifact`);
   }
   const canvas = src('src/ui/textureCanvas.js');
-  assert.match(canvas, /const bmp = changeDyeBitmap\(changeMask\(got\.file\.getDFBitmap\(record, 0\)\), dye, dyeTarget\);/, 'the DOM door\'s classic arm dyes');
+  assert.match(canvas, /const bmp = changeMask\(got\.file\.getDFBitmap\(record, 0\)\);\s*const paint = indexedAppearancePaint\(bmp, got\.palette, dye, dyeTarget\);/, 'the DOM icon uses the shared dye on the masked bitmap');
   assert.match(canvas, /const dyed = dyeTarget != null && dye != null && dye !== '';\n  return `\$\{archive\}_\$\{record\}_\$\{scale\}\$\{token \? `_\$\{token\}` : ''\}\$\{dyed \? `_t\$\{dyeTarget\}d\$\{dye\}` : ''\}`;/, 'and keys by dye and swatch');
   assert.match(src('src/ui/enhanced/enhancedArt.js'), /requestIcon\(img\.archive, img\.record, \{ scale: 2, dye: img\.dye, dyeTarget: img\.dyeTarget \}\)/);
   // MERGE (UI2 x DYE-ICON): the bar's slot and the diamond's cell ask the FITTED door (UI2) - with the swatch, which it hands

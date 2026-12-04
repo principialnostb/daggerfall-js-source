@@ -37,8 +37,23 @@
 //    they are terminated; the next decode opens them again.
 // ═══════════════════════════════════════════════════════════════════
 
-import { decodeTextureImage } from './mwTexture.js';
+import { decodeTextureImage, textureDecodeActivity, endTextureDecodeTrace } from './mwTexture.js';
+import { adoptOpaqueMipLevels, opaqueTextureStorageActivity } from './mwTextureStorage.js';
 import { modDiagnostics } from '../../systems/modDiagnostics.js';
+
+// A worker reply confirms that the decoder ran. Timed out or lost replies remain visible as
+// posted minus confirmed jobs, even when the fallback completes on the main thread.
+let workerDecodes = 0, workerPosts = 0, workerDecodePaths = null;
+export function characterTextureDecodeCounts(trackPaths = false) {
+  const main = textureDecodeActivity(trackPaths);
+  if (trackPaths && !workerDecodePaths) workerDecodePaths = new Map();
+  return { ...opaqueTextureStorageActivity(), sync: main.sync, worker: workerDecodes, total: main.sync + workerDecodes, posted: workerPosts,
+    syncPaths: main.paths, workerPaths: workerDecodePaths ? Object.fromEntries(workerDecodePaths) : null };
+}
+export function stopCharacterTextureDecodeTrace() {
+  workerDecodePaths = null;
+  endTextureDecodeTrace();
+}
 
 /** The most workers the pool opens. A build asks for dozens of decodes
  *  at once; past a few the cores are the limit, not the pool. */
@@ -147,6 +162,7 @@ export function createTexturePool({ workerFactory = null, size = texturePoolSize
     }
     // the jobs it held go back to this thread - the caller's bytes are still whole
     for (const j of slot.jobs.values()) {
+      clearTimeout(j.timer);
       stats.onThread++;
       here(j.path, j.bytes, j.levels).then(j.resolve, j.reject);
     }
@@ -177,8 +193,11 @@ export function createTexturePool({ workerFactory = null, size = texturePoolSize
         const m = ev.data ?? {};
         const j = slot.jobs.get(m.id);
         if (!j) return;
+        workerDecodes++;
+        if (workerDecodePaths) workerDecodePaths.set(j.path, (workerDecodePaths.get(j.path) ?? 0) + 1);
         slot.jobs.delete(m.id);
-        if (m.t === 'image') j.resolve(m.image);
+        clearTimeout(j.timer);
+        if (m.t === 'image') j.resolve(j.compactOpaque ? adoptOpaqueMipLevels(m.image) : m.image);
         else {
           const error = Object.assign(new Error(m.message ?? 'mw texture worker error'), { decoderError: true });
           modDiagnostics.record({
@@ -227,14 +246,15 @@ export function createTexturePool({ workerFactory = null, size = texturePoolSize
     slot.jobs.set(j.id, j);
     // LOAD-HOLD: a worker that holds a job past DECODE_TIMEOUT_MS is let go - its jobs decode here (drop's own law) -
     // so a worker that died without a word cannot hold a picture, and the rig waiting on it, for ever
-    const timer = setTimeout(() => {
+    j.timer = setTimeout(() => {
       if (slot.jobs.get(j.id) === j) drop(slot, 'mw texture worker stopped answering');
     }, DECODE_TIMEOUT_MS);
-    /** @type {any} */ (timer)?.unref?.();
+    /** @type {any} */ (j.timer)?.unref?.();
     // a COPY: the caller's bytes are the fallback's if this never answers
     const copy = j.bytes.slice();
     try {
-      slot.w.postMessage({ t: 'decode', id: j.id, path: j.path, bytes: copy, levels: j.levels }, [copy.buffer]);
+      slot.w.postMessage({ t: 'decode', id: j.id, path: j.path, bytes: copy, levels: j.levels, compactOpaque: j.compactOpaque }, [copy.buffer]);
+      workerPosts++;
       stats.offThread++;
     } catch (e) {
       drop(slot, e?.message ?? 'mw texture worker refused a job');
@@ -265,16 +285,26 @@ export function createTexturePool({ workerFactory = null, size = texturePoolSize
     /** Jobs waiting for a worker, by lane (a test seam). */
     waiting: () => ({ urgent: waiting.urgent.length, normal: waiting.normal.length }),
     /** @returns {Promise<{width:number, height:number, mips:{width:number, height:number, rgba:Uint8Array}[]}>} */
-    decode(path, bytes, { levels = null, urgent = false } = {}) {
+    decode(path, bytes, { levels = null, urgent = false, compactOpaque = false } = {}) {
       if (dead) {
         stats.onThread++;
         return here(path, bytes, levels);
       }
       wake();
-      return new Promise((resolve, reject) => {
-        (urgent ? waiting.urgent : waiting.normal).push({ id: nextId++, path, bytes, levels, resolve, reject });
+      let job;
+      const promise = new Promise((resolve, reject) => {
+        job = { id: nextId++, path, bytes, levels, compactOpaque, resolve, reject };
+        (urgent ? waiting.urgent : waiting.normal).push(job);
         pump();
       });
+      job.promise = promise;
+      return promise;
+    },
+    // A player can join an NPC's outstanding texture request. Move that exact
+    // job up the queue. A running decode is already as early as it can be.
+    prioritize(promise) {
+      const index = waiting.normal.findIndex(job => job.promise === promise);
+      if (index >= 0) waiting.urgent.push(waiting.normal.splice(index, 1)[0]);
     },
     /** Close every worker; later decodes run on this thread. */
     close() {
@@ -287,7 +317,11 @@ export function createTexturePool({ workerFactory = null, size = texturePoolSize
         } catch {
           /* gone */
         }
-        for (const j of s.jobs.values()) here(j.path, j.bytes, j.levels).then(j.resolve, j.reject);
+        for (const j of s.jobs.values()) {
+          clearTimeout(j.timer);
+          here(j.path, j.bytes, j.levels).then(j.resolve, j.reject);
+        }
+        s.jobs.clear();
       }
       pump();
     },
@@ -299,6 +333,9 @@ let _pool = null;
 export function decodeTextureOffThread(path, bytes, opts) {
   _pool ??= createTexturePool();
   return _pool.decode(path, bytes, opts);
+}
+export function prioritizeTextureDecode(promise) {
+  _pool?.prioritize?.(promise);
 }
 /** Test seams: drop the page's pool (the next decode opens a fresh one), or stand one in its place. */
 export function _resetTexturePool() {

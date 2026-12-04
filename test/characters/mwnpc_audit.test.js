@@ -234,9 +234,9 @@ test('AUDIT MW-NPC D2: a Daedra Seducer in her mortal guise keeps her sprite - t
   assert.equal(isBodyFoe(her), false);
   her.mobile.specialTransformationCompleted = true;
   // PIN MOVED (AUDIT MW-NPC II K5): transformed she flies - her look asks a record that flies (mwnpc_audit2.test.js K5)
-  assert.deepEqual(creatureLook(her), { creature: ['winged twilight'], flies: true });
+  assert.deepEqual(creatureLook(her), { creature: ['winged twilight'], flies: true, glides: true });
   assert.equal(isBodyFoe(her), true);
-  assert.deepEqual(creatureLook({ mobileType: M.DaedraSeducer }), { creature: ['winged twilight'], flies: true });
+  assert.deepEqual(creatureLook({ mobileType: M.DaedraSeducer }), { creature: ['winged twilight'], flies: true, glides: true });
 });
 
 test('AUDIT MW-NPC D3: a foe\'s body is drawn the size its sprite is - an elite\'s quarter, a last stand\'s tenth, the wild giant - and the pool hands its sprite\'s size to it', () => {
@@ -265,13 +265,14 @@ test('AUDIT MW-NPC D3: a foe\'s body is drawn the size its sprite is - an elite\
   assert.equal(by(deadGiant).scale, WILD_GIANT_SIZE, 'a dead giant too');
 });
 
-test('AUDIT MW-NPC D4/D5: no creature that flies or swims in Daggerfall stands in a Morrowind creature that walks - the imp (a flyer; the scamp walks) and the dreugh (a swimmer) keep their sprites, as the bat, the harpy and the slaughterfish do; the table holds it for every row', () => {
+test('AUDIT MW-NPC D4/D5: aquatic matches request swimming and flying matches request flight, with the Imp still in 2D', () => {
   assert.ok(CREATURE_MATCH[M.Imp].miss && !CREATURE_MATCH[M.Imp].creature);
-  assert.ok(CREATURE_MATCH[M.Dreugh].miss && !CREATURE_MATCH[M.Dreugh].creature);
+  assert.deepEqual(creatureLook({ mobileType: M.Dreugh }), { creature: ['dreugh'], swims: true });
+  assert.deepEqual(creatureLook({ mobileType: M.Slaughterfish }), { creature: ['slaughterfish'], swims: true });
   for (const [t, m] of Object.entries(CREATURE_MATCH)) {
     if (!m.creature) continue;
     const b = ENEMY_BASICS[Number(t)]?.behaviour ?? 'General';
-    assert.ok(b === 'General' || b === 'Spectral', `mobile ${t} (${b}) is matched to ${m.creature} - a flyer or swimmer needs a Morrowind one that moves as it does`);
+    assert.ok(b === 'General' || b === 'Spectral' || (b === 'Aquatic' && m.swims) || (b === 'Flying' && m.flies), `mobile ${t} (${b}) is matched to ${m.creature} - a flyer or swimmer needs a Morrowind one that moves as it does`);
   }
 });
 

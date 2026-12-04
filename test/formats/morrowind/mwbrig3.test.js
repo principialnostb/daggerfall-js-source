@@ -21,7 +21,7 @@ import { OWN_MW_ARMOR, RRI_JERKIN_TEMPLATE } from '../../../src/characters/ownMo
 import { writeNif, meshToNif } from '../../../tools/nifWrite.mjs';
 
 const onDisk = (p) => new Uint8Array(readFileSync(new URL(`../../../${p}`, import.meta.url)));
-const sourceText = (p) => readFileSync(new URL(`../../../${p}`, import.meta.url), 'utf8');
+import { ownBodyPart } from '../../../src/combat/fpArm.js';
 const BRIGANDINE = onDisk('src/assets/mw/meshes/brigandine_steel.nif');
 const BAKED = flattenNif(parseNif(BRIGANDINE))[0].positions;
 const deg = Math.PI / 180;
@@ -180,8 +180,10 @@ test('MW-BRIG3: the Steel Brigandine is fitted to the chest it hides, and the bu
   const w = composeWornArmor({ pieces: [{ templateIndex: RRI_JERKIN_TEMPLATE, material: ARMOR_MATERIAL.Steel }], armors: [], bodyPool: [] });
   assert.deepEqual(w.adds.map((a) => a.fitTo), ['chest']);
   assert.deepEqual(w.shadows, ['chest'], 'the part it is fitted to is the part it hides');
-  // carried through ownBodyPart, beside the body it is skinned from
-  const fp = sourceText('src/combat/fpArm.js');
-  assert.match(fp, /\.filter\(\(b\) => b\.bytes\),\n    fitTo: add\.fitTo \?\? null,/);
-  assert.match(fp, /\.\.\.ownBodyPart\(row, rows, find\) \}\);/);
+  const rows = ['chest', 'groin', 'knee'].map(slot => ({ slot, record: { model: slot + '.nif' } }));
+  const archive = { get: () => BRIGANDINE };
+  const bound = ownBodyPart(w.adds[0], rows, path => path.includes('knee') ? null : archive);
+  assert.equal(bound.fitTo, 'chest');
+  assert.deepEqual(bound.skinFrom.map(row => row.slot), ['chest', 'groin']);
+  assert.deepEqual(bound.fitSources.map(row => row.slot), ['chest', 'groin']);
 });

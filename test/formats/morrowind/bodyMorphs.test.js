@@ -27,6 +27,28 @@ const moved = (piece, before, vertex, axis = null) => {
   return Math.max(...axes.map((a) => Math.abs(piece.positions[vertex * 3 + a] - before[vertex * 3 + a])));
 };
 
+test('wider shoulders move both weighted hands outward on either facing skeleton', () => {
+  for (const sign of [-1, 1]) {
+    const joints = new Map();
+    for (const [side, x] of [['l', sign*5], ['r', -sign*5]]) {
+      for (const [bone, z] of [['upperarm', 85], ['forearm', 65], ['hand', 48]])
+        joints.set('bip01 '+side+' '+bone, [x, 0, z]);
+    }
+    const names = [...joints.keys()];
+    const byName = new Map(names.map((name, i) => [name, i]));
+    const skeleton = { byName, nodes: new Map(names.map((name, i) => [i, { name }])) };
+    const mats = new Map([...joints.values()].map((t, i) => [i, { t }]));
+    const hands = pieceOf([sign*5,0,48,-sign*5,0,48], { batch: { skin: { bones: [
+      { ref: byName.get('bip01 l hand'), indices: [0], weights: [1] },
+      { ref: byName.get('bip01 r hand'), indices: [1], weights: [1] },
+    ] } } });
+    const frame = measureBodyFrame([hands, pieceOf([-8,-5,0,8,5,100])], skeleton, mats);
+    deformPlayerBodyGeometry(hands, { shoulderWidth: .48 }, frame, skeleton);
+    assert.ok(sign*hands.positions[0] > 5);
+    assert.ok(-sign*hands.positions[3] > 5);
+  }
+});
+
 test('every body slider except head scale moves some body vertex', () => {
   const xs = [-1.3, -0.9, -0.62, -0.45, -0.3, -0.1, 0.1, 0.3, 0.45, 0.62, 0.9, 1.3];
   const ys = [-0.9, -0.45, -0.1, 0.1, 0.3, 0.9];   // through the breasts' and the buttocks' centres

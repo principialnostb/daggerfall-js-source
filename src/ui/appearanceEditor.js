@@ -4,7 +4,7 @@ import { appearanceEditorAvailable } from '../characters/activeAppearance.js';
 import { editorPreviewRaster } from './enhanced/previewPixelation.js';
 import { charPixelRows } from '../render/charPixelLayer.js';
 import { CHAR_PIXEL_TIERS } from '../systems/charPixel.js';
-import { BODY_MORPH_FIELDS, getBodyMorphs, setBodyMorph, getUnderwearEnabled, setUnderwearEnabled, getAppearanceIdentity, setAppearanceIdentity } from '../characters/bodyMorphs.js';
+import { BODY_MORPH_FIELDS, MALE_ATHLETIC_PRESET, getBodyMorphs, setBodyMorph, getUnderwearEnabled, setUnderwearEnabled, getAppearanceIdentity, setAppearanceIdentity } from '../characters/bodyMorphs.js';
 
 // BODY-SHAPE: the groups follow the fields' own zones, the figure's curves first
 const GROUPS = [
@@ -39,7 +39,7 @@ PRESETS.push({
 const MALE_PRESETS = [
   { id: 'male-lean', title: 'Худощавый', values: { bodyWidth: -0.2, bodyFullness: -0.24, shoulderWidth: -0.12, armThickness: -0.25, thighThickness: -0.22, calfThickness: -0.18 } },
   { id: 'male-regular', title: 'Обычный', values: {} },
-  { id: 'male-athletic', title: 'Атлетичный', values: { shoulderWidth: 0.48, ribcageWidth: 0.3, armThickness: 0.36, waistWidth: -0.22, abdomenVolume: -0.15, thighThickness: 0.28, calfThickness: 0.22 } },
+  { id: 'male-athletic', title: 'Атлетичный', values: MALE_ATHLETIC_PRESET },
 ];
 const labelByKey = new Map(BODY_MORPH_FIELDS.map(([key, label]) => [key, label]));
 

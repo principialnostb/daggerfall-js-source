@@ -26,6 +26,7 @@ export function createLabPlugin() {
     try {
       const path = new URL(req.url, 'http://localhost').pathname;
       if (req.method === 'GET' && (path === '/' || path === '')) { res.setHeader('Content-Type', 'text/html; charset=utf-8'); res.end(here('panel.html')); return; }
+      if (req.method === 'GET' && path === '/shields') { res.writeHead(302, { Location: 'http://127.0.0.1:5378/shields' }); res.end(); return; }
       // an empty page of this origin: the ground stores the player's data from it without loading the site's own front page
       if (req.method === 'GET' && path === '/blank') { res.setHeader('Content-Type', 'text/html; charset=utf-8'); res.end('<!doctype html><title>lab</title>'); return; }
       if (req.method === 'GET' && path === '/boot') {
@@ -51,6 +52,10 @@ export function createLabPlugin() {
       let body = '';
       for await (const chunk of req) { body += chunk; if (body.length > 262144) { reply(413, { error: 'Request too large' }); return; } }
       const { command, args } = JSON.parse(body);
+      if (typeof command !== 'string') { reply(400, { ok: false, error: 'Command required' }); return; }
+      if (command.startsWith('shield-') && req.headers.origin && new URL(req.headers.origin).origin !== `http://${req.headers.host}`) {
+        reply(403, { ok: false, error: 'Same origin required' }); return;
+      }
       reply(200, { ok: true, value: command === 'reload' ? await reload() : await driver.command(command, args) });
     } catch (error) { reply(400, { ok: false, error: error.message }); }
     });

@@ -24,7 +24,7 @@ const walk = (dir) => readdirSync(join(ROOT, dir)).flatMap((n) => {
 /** FLATS.CFG as formats/flatsFile.js answers it: archive.record -> { gender, caption } */
 const flatsOf = (rows) => ({ getFlatData: (a, r) => rows[`${a}.${r}`] ?? null });
 const FLATS = flatsOf({
-  '182.11': { gender: '2', caption: 'comely maiden' },
+  '182.9': { gender: '2', caption: 'woman in gray' },
   '182.3': { gender: '1', caption: 'old fisherman' },
   '183.4': { gender: '1', caption: 'nobleman' },
   '183.9': { gender: '?2', caption: 'elegantly dressed lady' },
@@ -37,10 +37,10 @@ const FLATS = flatsOf({
 const fig = (id, a, r) => ({ piece: { id, flat: [a, r], pos: [0, 0, 0] }, o: [0, 0, 0], batch: { origin: null, castOnly: true } });
 
 test('MWNPC18a figureLook: a placed figure\'s sex FLATS.CFG\'s, its role its caption\'s, its race the region\'s, its seed its piece\'s id; a child, the Daedra Princes and a figure no row sexes keep their pictures; FLATS.CFG not read yet is asked again (mutants: the sex off the record; the seed off the picture; the cache of a miss)', () => {
-  const maiden = figureLook(fig('a1', 182, 11), { flats: FLATS, race: 'Redguard' });
+  const maiden = figureLook(fig('a1', 182, 9), { flats: FLATS, race: 'Redguard' });
   assert.equal(maiden.gender, 'female');
   assert.equal(maiden.race, 'Redguard', 'the region\'s, by name');
-  assert.ok(wornByRole(maiden, 'commoner'), 'a comely maiden is the street\'s');
+  assert.ok(wornByRole(maiden, 'commoner'), 'a woman in gray wears street clothes');
   assert.ok(maiden.npc && Number.isInteger(maiden.npc.seed), 'her own picks, head and hair');
   assert.equal(figureLook(fig('a2', 183, 4), { flats: FLATS, race: 3 }).race, 'Nord', 'the region\'s, by its RACES id');
   assert.equal(figureLook(fig('a3', 183, 4), { flats: FLATS, race: 'Imperial' }).race, 'Breton', 'a race no body has: the Bay\'s Breton');
@@ -61,7 +61,7 @@ test('MWNPC18a figureLook: a placed figure\'s sex FLATS.CFG\'s, its role its cap
   assert.equal(figureLook(fig('k3', 334, 5), { flats: FLATS }), null, 'no sex the column names');
   assert.equal(figureLook(fig('k4', 182, 99), { flats: FLATS }), null, 'no row at all');
   // not read yet: asked again, never cached as a picture
-  const early = fig('e1', 182, 11);
+  const early = fig('e1', 182, 9);
   assert.equal(figureLook(early, { flats: null }), null);
   assert.equal(early._mwLook, undefined, 'a miss of the file is no verdict');
   assert.equal(figureLook(early, { flats: FLATS }).gender, 'female', 'read once it is in hand');
@@ -99,7 +99,7 @@ test('MWNPC18c offerDecorFigures, through a real decor room: each figure with a 
     getTexture: async () => ({ recordCount: 64, getSize: () => ({ width: 16, height: 32 }), getScale: () => ({ width: 0, height: 0 }) }),
   });
   const piece = (id, a, r, pos) => ({ id, model: null, flat: [a, r], pos, rot: [0, 0, 0], scale: 1, light: null, storage: false, paid: 10 });
-  room.put(piece('o1', 182, 11, [1, 0, 2]));
+  room.put(piece('o1', 182, 9, [1, 0, 2]));
   room.put(piece('o2', 182, 4, [3, 0, 0]));   // no FLATS.CFG row: no look
   room.put(piece('o3', 183, 4, [0, 0, 5]));
   await settle(); await settle();

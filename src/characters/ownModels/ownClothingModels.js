@@ -1,4 +1,4 @@
-import { wolfCloakModel } from './wolfCloak.js';
+import { BARBARIAN_PELT, setColours, colourModel } from './barbarianSet.js';
 // THE CLOTHING MORROWIND DOES NOT HAVE.
 //
 // MW-CLOAK1 (2026-10-09, Mac: "2. The new cloak and its textures. Note: The new cloak will need bones to animate with
@@ -73,11 +73,9 @@ export const isSimplyCloakModel = (model) =>
 /** The cloak a worn garment wears - `{ id, model, painting }` - or null for every garment that is not a cloak.
  *  A dye out of range wears Daggerfall's own default (Blue). Pass style="simply-animated" to use the ported
  *  OpenMW mod meshes; classic remains the default so existing saves and the tested rigid-cloak fit do not change. */
-export function ownCloakFor(piece, { style = 'classic', look = 'classic' } = {}) {
+export function ownCloakFor(piece, { style = 'classic' } = {}) {
   if (!piece || piece.kind !== 'clothing' || !CLOAK_NAMES.includes(piece.name)) return null;
-  look = piece.ownStyle ?? look;
-  const wolf = wolfCloakModel(look);
-  if (wolf) return Object.freeze({ id: 'wolf_pelt_cloak', model: wolf, painting: look });
+  if (setColours.includes(piece.ownStyle)) return { id: 'wolf_pelt_cloak', model: colourModel(BARBARIAN_PELT,piece.ownStyle), painting: 'wolf-brown' };
   const painting = CLOAK_DYE_PAINTING[piece.dye | 0] ?? CLOAK_DYE_PAINTING[0];
   const model = style === 'simply-animated' ? simplyCloakModel(painting) : cloakModel(painting);
   return Object.freeze({ id: 'daggerfall_cloak', model, painting });
@@ -131,11 +129,11 @@ export const TOWNSFOLK_OUTFITS = Object.freeze(
       outfit(383, ['groin']), // Redguard: the teal robe with the yellow hem
       outfit(384, ['groin', ...PAIR('ankle', 'foot')]), // Redguard: the striped skirt and the boots
       outfit(385, ['cuirass', 'groin', ...PAIR('upper arm', 'forearm', 'upper leg', 'knee', 'ankle', 'foot')]), // Breton: the tunic, the long sleeves, the striped hose
-      outfit(386, ['cuirass', 'groin', ...PAIR('wrist', 'upper leg', 'knee', 'ankle', 'foot')]), // Breton: the tunic, the wraps, the breeches, the boots
-      outfit(387, ['groin', ...PAIR('wrist', 'ankle', 'foot')]), // Nord: the green vest, the wraps, the striped skirt, the boots
+      outfit(386, ['cuirass', 'groin', ...PAIR('hand', 'wrist', 'upper leg', 'knee', 'ankle', 'foot')]), // Breton: the tunic, the gloves, the breeches, the boots
+      outfit(387, ['groin', ...PAIR('hand', 'wrist', 'ankle', 'foot')]), // Nord: the green vest, the gloves, the striped skirt, the boots
       outfit(388, ['cuirass', 'groin', 'hair', ...PAIR('upper leg', 'knee', 'ankle', 'foot')]), // Nord: the green hood, the orange tunic, the striped hose
       outfit(389, ['cuirass', 'groin', 'hair', ...PAIR('upper leg', 'knee', 'ankle', 'foot')]), // Nord: the hooded tunic in teal
-      outfit(390, ['cuirass', 'groin', ...PAIR('wrist', 'upper leg', 'knee', 'ankle', 'foot')]), // Nord: the teal tunic, the striped boots
+      outfit(390, ['cuirass', 'groin', ...PAIR('hand', 'wrist', 'upper leg', 'knee', 'ankle', 'foot')]), // Nord: the teal tunic, the striped boots
       outfit(398, ['groin', 'hair', ...PAIR('upper leg', 'foot')], ['chest']), // Redguard woman: the hooded dress
     ].map((o) => [o.archive, o]),
   ),

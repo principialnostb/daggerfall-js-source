@@ -51,7 +51,7 @@ test('GRASS-PORTAL the world host draws the held flats after the grass, the bann
   const at = (needle) => { const i = w.indexOf(needle); assert.ok(i >= 0, needle); assert.equal(w.indexOf(needle, i + 1), -1, `one ${needle}`); return i; };
   const hold = at('    renderer.holdBlended(livePersonBatches);');
   const street = at('    if (livePersonBatches.length) renderer.drawBillboards(livePersonBatches, camRight, bbUp);');
-  const grass = at('    frameGrass();');
+  const grass = at('    renderer.withWorldFixtureDestination(frameGrass);');
   const banners = at('    frameBanners();');
   const haze = at('    frameHaze();');
   const late = at('    renderer.drawHeld(camRight, bbUp);');

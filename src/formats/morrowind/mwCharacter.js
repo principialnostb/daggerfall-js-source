@@ -231,7 +231,7 @@ export function bindPart(skeleton, partNif, opts = {}) {
   // MAC-Q: the file's PARTICLE SYSTEMS come out of the same walk, into
   // their own list - a flame is not a batch and a batch is not a flame.
   const sink = [];
-  const batches = flattenNif(partNif, { underNode: opts.underNode, excludeNode: opts.excludeNode, effects: sink }); // WS1
+  const batches = flattenNif(partNif, { partBinding: true, underNode: opts.underNode, excludeNode: opts.excludeNode, effects: sink }); // WS1
   const effects = [];
   for (const bundle of sink) {
     const d = particleSystemOf(partNif, bundle);
@@ -402,14 +402,5 @@ function firstRoot(skeleton) {
   return -1;
 }
 
-/**
- * Where an attached (unskinned) part sits this frame: the attach bone's
- * skeleton-space affine. Geometry stays as flattened (part-root
- * relative); the renderer applies this on top.
- * @param {Map} skelMats - skeletonSpaceMatrices(...) for the frame.
- */
-export function attachmentTransform(skelMats, attachRef) {
-  return skelMats.get(attachRef) ?? { a: Float32Array.from([1, 0, 0, 0, 1, 0, 0, 0, 1]), t: [0, 0, 0] };
-}
-
+export { attachmentTransform } from './mwBonePlacement.js';
 export { skeletonSpaceMatrices };

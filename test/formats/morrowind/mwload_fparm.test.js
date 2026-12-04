@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { fixtureBodyDeps } from '../../fixtures/mw/bodyRig.mjs';
 import { MwBsaFile } from '../../../src/formats/morrowind/mwBsaFile.js';
 import { MW_WEAPON_TYPE } from '../../../src/formats/morrowind/mwFirstPerson.js';
 import { warningImage } from '../../../src/formats/morrowind/mwTexture.js';
@@ -203,30 +204,50 @@ test('MW-LOAD: nothing in a lazy build ever says "not loaded"', async () => {
   assert.ok(!/MW-LOAD:/.test(said), `a preload missed a read site: ${said}`);
 });
 
+test('MW-LOAD: a world-only body loads its distinct off-hand mesh from the lazy archive', async () => {
+  const files = armFiles();
+  const daggerPath = 'meshes/w/knife.nif';
+  files.set(daggerPath, f('weapon.nif'));
+  files.set('meshes/xbase_anim.nif', f('armfp.nif'));
+  files.set('meshes/xbase_anim.kf', f('armfpidle.kf'));
+  const archive = await MwBsaFile.open(new Blob([makeBsa(files)]));
+  const body = fixtureBodyDeps();
+  const dagger = Uint8Array.from(wpdt('iron dagger', 'w/knife.nif', MW_WEAPON_TYPE.ShortBladeOneHand));
+  const deps = { ...depsOver(archive), loadMorrowindFile: (n) => n === 'weap.esm' ? dagger : body.loadMorrowindFile(n) };
+  assert.equal(archive.loaded(daggerPath), false);
+  const res = await buildFpArm({
+    race: 'fprace', worldModelOnly: true, offWeapon: { templateIndex: 113, material: 0 }, deps,
+  });
+  assert.equal(res.ok, true, res.error);
+  assert.equal(archive.loaded(daggerPath), true);
+  assert.equal(res.offWeapon?.id, 'iron dagger');
+  assert.ok(res.arm.pieces.some(p => p.slot === 'offweapon'));
+});
+
 test('MW-LOAD: the build reports its STAGE TIMINGS, and the total covers every stage', async () => {
   // Mac's question was "where does the time go", and one number cannot
-  // answer it. Five disjoint spans (MF1 split the reach SWEEP out of
+  // answer it. Six disjoint spans (the third-person build and the reach sweep split out of
   // `meshes`) and their total, in whole milliseconds, printed once and
   // carried on the result.
   const res = await buildFpArm({ race: 'fprace', weapon: LONG_BOW, hasAmmo: true, deps: depsOver(await lazyArchive()) });
   assert.equal(res.ok, true, `${res.stage}: ${res.error}`);
   assert.ok(res.timings, 'a successful build carries its timings');
-  assert.deepEqual(Object.keys(res.timings).sort(), ['archives', 'esm', 'meshes', 'sweep', 'textures', 'total']);
+  assert.deepEqual(Object.keys(res.timings).sort(), ['archives', 'esm', 'meshes', 'sweep', 'textures', 'third', 'total']);
   for (const [name, v] of Object.entries(res.timings)) {
     assert.equal(typeof v, 'number', `${name} is a number`);
     assert.ok(Number.isInteger(v), `${name} is whole milliseconds (${v})`);
     assert.ok(v >= 0, `${name} is not negative (${v})`);
   }
-  for (const name of ['archives', 'esm', 'meshes', 'textures', 'sweep']) {
+  for (const name of ['archives', 'esm', 'meshes', 'textures', 'third', 'sweep']) {
     assert.ok(res.timings.total >= res.timings[name],
       `total (${res.timings.total}) must cover ${name} (${res.timings[name]})`);
   }
   // ONE line, and it prints the numbers the result carries - never one
   // per file, which is what makes a slow boot slower.
   const src = rd('src/combat/fpArm.js');
-  assert.equal((src.match(/console\.log\(/g) || []).length, 1, 'exactly one log in the whole file');
+  assert.equal((src.match(/console\.log\(`\[mw\] arm built in /g) || []).length, 1, 'one summary per successful build');
   assert.match(src, /\[mw\] arm built in \$\{timings\.total\} ms - archives \$\{timings\.archives\}, /);
-  assert.match(src, /esm \$\{timings\.esm\}, meshes \$\{timings\.meshes\}, textures \$\{timings\.textures\}, sweep \$\{timings\.sweep\}/);
+  assert.match(src, /esm \$\{timings\.esm\}, meshes \$\{timings\.meshes\}, textures \$\{timings\.textures\}, third \$\{timings\.third\}, sweep \$\{timings\.sweep\}/);
 });
 
 // ── the doors a build does not go through ───────────────────────────
@@ -371,9 +392,8 @@ test('MW-LOAD: every synchronous archive read in fpArm.js is covered, in its own
   assert.equal(callsCovered('resolveTorchPart({', 'loadFromArchives\\([\\s\\S]*torchPartPaths\\(|torchPartPaths\\('), 3);
   // HT-WAIST resolveHipLanternPart: buildTpBody and setHipLight's slow path.
   assert.equal(callsCovered('resolveHipLanternPart({', 'loadFromArchives\\([\\s\\S]*hipLanternPartPaths\\(|hipLanternPartPaths\\('), 2);
-  // MWNPC3 ownBodyPart: the third-person build's part loop, inside its load. PIN MOVED (PORTRAIT3D): and the head
-  // portrait's assembly (renderHeadAssembly), inside its own
-  assert.equal(callsCovered('...ownBodyPart(', 'loadFromArchives\\('), 2);
+  // The third-person part loop, its optional cloak fallback and the portrait each load their own part.
+  assert.equal(callsCovered('...ownBodyPart(', 'loadFromArchives\\('), 3);
   // collectArmTextures: the two builds and the swap's two rigs.
   // renderGroundMesh's own call is the ICON's, and the icon opens its
   // door in preloadIcon before the synchronous getter is ever reached -

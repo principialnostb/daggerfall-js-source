@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs';
 import {
   HOME_LOOK_PARTS, HOME_LOOK_CLIMATES, HOME_LOOK_SETS, HOME_LOOK_RECORD_MAX, homeLookOf, homeLookSig,
 } from '../../src/net/homeLaw.js';
-import { homeLookPart, homeLookTarget, homeLookRemap, homeLookSwatch, HOME_LOOK_WALL_FAMILIES } from '../../src/world/homeLook.js';
+import { homeLookPart, homeLookTarget, homeLookRemap, homeLookSwatch, HOME_LOOK_WALL_FAMILIES, refreshHomeFacade } from '../../src/world/homeLook.js';
 import { SEASON, isExteriorWindow } from '../../src/world/climateSwaps.js';
 import { standService, T0 } from '../accountDb.mjs';
 import { createOnlineHomes } from '../../src/systems/online/onlineHomes.js';
@@ -21,6 +21,33 @@ import { toolRig, settle, all } from '../decorFakes.mjs';
 import { hostText } from '../hostText.mjs';   // HOST-SPLIT 2: the world host whole
 
 const src = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
+
+test('a Stonefalls home wears its street facade until painted and restores it immediately on reset', async () => {
+  const streetGpu = { subMeshes: [{ textureArchive: 8260, textureRecord: 4 }] };
+  const paintGpu = { subMeshes: [{ textureArchive: 69, textureRecord: 0 }] };
+  const entry = {gpu: paintGpu, _home: {streetGpu, paintGpu, seq: 0}};
+  const look = {roof: {climate: 'temperate', record: 2}};
+  const table = new Map(), uploads = [];
+  let release;
+  const pipeline = {getTexture: async () => ({recordCount: 20}), uploadRecord: (...args) => uploads.push(args)};
+  await refreshHomeFacade(entry, null, table, SEASON.Summer, pipeline);
+  assert.equal(entry.gpu, streetGpu);
+  await refreshHomeFacade(entry, look, table, SEASON.Summer, pipeline);
+  assert.equal(entry.gpu, paintGpu);
+  assert.equal(entry.texRemap.get('69_0'), '369_2');
+  await refreshHomeFacade(entry, look, table, SEASON.Winter, pipeline, true);
+  assert.equal(entry.texRemap.get('69_0'), '370_2');
+  const pending = refreshHomeFacade(entry, {...look, roof: {...look.roof, record: 3}}, table, SEASON.Winter,
+    {...pipeline, getTexture: () => new Promise(resolve => { release = resolve; })});
+  const reset = refreshHomeFacade(entry, null, table, SEASON.Winter, pipeline);
+  assert.equal(entry.gpu, streetGpu, 'the reset takes effect in the same frame');
+  assert.equal(entry.texRemap, null);
+  release({recordCount: 20});
+  await Promise.all([reset, pending]);
+  assert.equal(entry.gpu, streetGpu, 'a stale painted preview cannot land over the reset');
+  assert.equal(entry.texRemap, null);
+  assert.ok(uploads.length);
+});
 
 test('HOME-LOOK the law: four parts; walls and windows a building set and a climate, a roof and a door a climate and a style; the frame\'s tapestry never chosen; a look refused whole; the parts in order; nothing changed is the town\'s own; text parsed (mutants: a part half kept; the tapestry chosen; an unknown set; the order)', () => {
   assert.deepEqual([...HOME_LOOK_PARTS], ['walls', 'windows', 'roof', 'door']);
@@ -186,7 +213,11 @@ test('HOME-LOOK the world host by source: a town\'s homes are asked before its b
   assert.match(build, /if \(onlineHomes\.known\(homeTown\)\) onlineHomes\.ensure\(homeTown\)\.catch\(\(\) => \{\}\);\n\s*else \{ try \{ await onlineHomes\.waitFor\(homeTown, HOME_LOOK_BUILD_WAIT_MS\); \}/);
   // AUDIT: only a painted home, or this account's, leaves the merge - and an unpainted one draws with the pixel's table
   // (PIN MOVED, PRECIP4: in the pixel's own season - the snow at its middle on the snow lane)
-  assert.match(build, /if \(homeRow && \(homeLook \|\| homeRow\.mine \|\| homeRow\.keeper\)\) \{[\s\S]{0,300}entry\.texRemap = homeLook \? await homeLookRemap\(gpu\.subMeshes, texRemap, homeLook, pixelSeason, pipeline\) : null;[\s\S]{0,80}\}\n\s*models\.push\(entry\);\n\s*if \(!entry\._home && placed\.modelIdNum !== STREET_FOUNTAIN_MODEL && !isCityGate/, 'a painted home stays out of the merge');
+  assert.ok(build.includes('const privateFacade = homeRow && (homeLook || homeRow.mine || homeRow.keeper)'));
+  assert.match(build, /if \(privateFacade\) \{\s*gpu = await pipeline\.getGpuVisual\(family\.id, family\.model\)/);
+  assert.ok(build.includes('entry._home.paintGpu = paintGpu'));
+  assert.ok(build.includes('await refreshHomeFacade(entry, homeLook, texRemap, pixelSeason, pipeline)'));
+  assert.match(build, /&& !entry\._home && !isStreetFountain\([^\n]+addStatic\(visual, local, climateFree\)/, 'a painted home stays out of the merge');
   // AUDIT: each pixel from the registry as its build read it, the publish asking for a refresh; a merged home rebuilds
   // its pixel for a look written or its becoming this account's, never for the painter's preview
   assert.match(build, /homeLookRead = onlineHomes\.version\(\) \* 1024 \+ host\._lookPreviewGen;/);
@@ -194,11 +225,10 @@ test('HOME-LOOK the world host by source: a town\'s homes are asked before its b
   assert.match(build, /if \(homeTown\) host\._homeLookV = -1;/);
   assert.match(w, /if \(!p\.homeTown \|\| p\._lookV === v\) continue;/);
   assert.match(w, /if \(!p\.homeKeys\.has\(bk\) && p\.buildingKeys\.has\(bk\) && \(\(row\?\.look && homeDecorShownHere\(row, p\.homeTown\)\) \|\| row\?\.mine \|\| row\?\.keeper\)\) merged = true;/);   // PIN MOVED: HOME-VOTE - a look counts only where it is shown (never lookOfHome: the preview); PIN MOVED (HOME-MUTE, FIELD BUGS 2026-10-29f): nor where I hid it
-  assert.match(w, /if \(!look\) \{ m\.texRemap = null; continue; \}/);
-  assert.match(w, /else renderer\.drawMesh\(m\.gpu, m\._world, m\.texRemap \?\? p\.texRemap\);/);
-  assert.match(w, /renderer\.recordShadowMesh\(m\.gpu, m\._world, m\.texRemap \?\? p\.texRemap\);   \/\/ HOME-LOOK/);
+  assert.ok(w.includes('refreshHomeFacade(m, look, p.texRemap, p.season, p.placeHold)'));
+  assert.match(w, /else renderer\.drawMesh\(m\.gpu, world, m\.texRemap \?\? p\.texRemap\);/);
+  assert.match(w, /renderer\.recordShadowMesh\(m\.gpu, world, m\.texRemap \?\? p\.texRemap\);   \/\/ HOME-LOOK/);
   assert.match(w, /if \(merged\) \{ _reskin\.mark\(key\); continue; \}/);
-  assert.match(w, /\.then\(\(map\) => \{ if \(m\._home\.seq === seq\) m\.texRemap = map; \}/);
   assert.match(w, /if \(seasonsActive\) seasons\.tick\(\);[^\n]*\n\s*refreshHomeLooks\(\);   \/\/ HOME-LOOK/, 'on the exterior frame, beside the season\'s own');
   assert.match(w, /look: \{ preview: \(mapId, bk, look\) => previewHomeLook\(mapId, bk, look\), season: \(\) => season \}/);
   assert.match(src('server-account/src/service.js'), /'\/v1\/homes\/look',/);

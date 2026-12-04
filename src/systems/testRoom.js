@@ -26,6 +26,7 @@
 import { RACES } from './races.js';
 import { resurrectionSpell } from './resurrect.js';   // RESURRECT1: the sorceress carries one, to test with
 import { applyHeadlessChargen } from './chargenSession.js';
+import { seededRng } from './wind/wind.js';
 import { addItem } from './inventory.js';
 import { equipItem } from './equip.js';
 import { mintCondition, templateByIndex, itemBaseValue, setItemFields } from './item/itemTemplates.js';   // MAC-N1: SetItem's name + value, the one export
@@ -448,7 +449,11 @@ export async function applyTestCharacter(playerEntity, preset, { fetchBytes, spe
   playerEntity.gender = preset.gender;
   playerEntity.faceIndex = preset.faceIndex | 0;
   playerEntity.name = preset.label;
-  await applyHeadlessChargen(playerEntity, preset.classIndex, { fetchBytes, spellsByIndex });
+  const fixture = globalThis.__pgCharacterRoll;
+  const record = fixture?.preset === preset.id;
+  const rolls = record && Number.isInteger(fixture.seed) ? seededRng(fixture.seed) : undefined;
+  await applyHeadlessChargen(playerEntity, preset.classIndex, { fetchBytes, spellsByIndex, rolls });
+  if (record) fixture.applied = { preset: preset.id, stats: { ...playerEntity.stats }, skills: [...playerEntity.skills] };
   playerEntity.testRoom = true;   // AUDIT SET D4: after the chargen, which builds the character afresh - the mark rides every save of it
   if (preset.id === 'breton-sorceress') addTestMissileSpells(playerEntity, spellsByIndex);   // SPELLFX1: something that FLIES, to test with
   const added = seedTestGear(playerEntity);

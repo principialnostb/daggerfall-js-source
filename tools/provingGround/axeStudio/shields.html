@@ -1,0 +1,14 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Мастерская позы · Щиты</title>
+<!-- studio styles -->
+<style>header a{color:#e7cc8e}fieldset{margin:14px 0;padding:8px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;border:1px solid #565d60;border-radius:5px}fieldset label{margin:0;font-size:12px}input[type=number]{width:100%;background:#2c3234;color:inherit;border:1px solid #565d60;border-radius:4px;padding:5px;font:inherit}</style>
+<header><h1>Мастерская позы · Щиты</h1><a href="/">Секира</a><button id="undo" disabled>Отменить</button><button id="redo" disabled>Повторить</button><button id="save" disabled>Сохранить щит</button></header>
+<main><section><div id="stage"><canvas id="model" aria-label="Трёхмерный персонаж с плащом и щитом"></canvas><div id="markers"><button class="lever" id="grip" hidden>Щит</button></div><small id="ready">Загрузка модели…</small></div>
+<div class="row"><select id="view" aria-label="Ракурс"><option value="">Ракурс…</option><option value="3.14159265">Со спины</option><option value="2.38">Три четверти</option><option value="1.57079633">Сбоку</option><option value="-1.57079633">Другой бок</option><option value="0">Спереди</option></select><button id="resetView">Вернуть камеру</button><button id="compare">Сравнить с исходной</button></div>
+<p class="help">Тяни за щит. Правая кнопка вращает вид, средняя или Shift перемещает кадр. Колесо приближает к курсору. Alt двигает в глубину.</p><p id="msg" role="status"></p></section>
+<aside><h2>Посадка щита</h2><label for="shield">Модель</label><select id="shield" disabled></select>
+<label for="mode">Действие</label><select id="mode"><option value="move">Перемещение</option><option value="rot">Вращение</option></select>
+<label for="axis">Направление</label><select id="axis"><option value="screen">По экрану</option><option value="depth">В глубину</option><option value="0">X · поперёк тела</option><option value="2">Y · вперёд</option><option value="1">Z · вверх</option></select>
+<fieldset><legend>Сдвиг, см</legend><label>Вправо<input type="number" data-key="move" step=".5"></label><label>Вверх<input type="number" data-key="move" step=".5"></label><label>К спине<input type="number" data-key="move" step=".5"></label></fieldset>
+<fieldset><legend>Вращение, °</legend><label>Наклон<input type="number" data-key="rot" step="1"></label><label>Крен<input type="number" data-key="rot" step="1"></label><label>Разворот<input type="number" data-key="rot" step="1"></label></fieldset>
+<button id="resetPose">Сбросить посадку</button></aside></main><script type="module" src="/shields.js"></script></html>

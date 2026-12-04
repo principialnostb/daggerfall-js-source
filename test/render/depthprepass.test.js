@@ -475,3 +475,35 @@ test('a compile in flight lays nothing: the depth program is started, and drawn 
   parallel.ready = true;
   assert.ok(laid(t, frame(t)).length > 0, 'done: laid');
 });
+
+test('a town colour pass skips hidden material ranges and still stamps them for the shadow and glass passes', () => {
+  const t = rig({ ask: false });
+  const builder = new StaticBatchBuilder({ shadowColumns: 32 });
+  wall(builder, '0_0', -4, 4, 0, 4, -20);
+  wall(builder, '1_0', 120, 128, 0, 4, -20);
+  wall(builder, '2_0', -128, -120, 0, 4, -20);
+  t.model = builder.finish();
+  t.mesh = t.r.createMesh(t.model);
+  assert.equal(t.mesh.cullTownMaterials, true);
+  t.r.windowMasks = new Set(['1_0']);
+  t.r._cutoutArt.add(t.r.textures.get('2_0'));
+  const visible = frame(t);
+  assert.equal(lit(t, visible).length, 1);
+  assert.ok(t.mesh._evAnyGlass && t.mesh._evAnyCut, 'even clipped surfaces classify the whole shadow caster');
+  assert.ok(t.mesh.subMeshes.every(sm => sm._evGen === t.r._texGen), 'all textures are resolved');
+  const expected = rasterize(t, visible);
+  assert.ok(expected.covered > 0);
+  const hostView = Float32Array.from(VIEW);
+  const mutated = frame(t, () => { hostView[12] += 120; }, { view: hostView });
+  assert.deepEqual(rasterize(t, mutated), expected, 'host reuse after upload cannot change the visible geometry');
+  t.r._bbCullOff = true;
+  const all = frame(t);
+  assert.equal(lit(t, all).length, 3);
+  assert.deepEqual(rasterize(t, all), expected, 'full draw has identical depth and colour');
+  t.r._bbCullOff = false;
+  const watched = frame(t, () => { t.r._rw = { watch: true }; });
+  assert.equal(lit(t, watched).length, 3, 'a watched window/cutout executes its full path');
+  t.mesh.staticShadowBounds = false;
+  t.r._rw = null;
+  assert.equal(lit(t, frame(t)).length, 3, 'a deformed mesh opts out');
+});

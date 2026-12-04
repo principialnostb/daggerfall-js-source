@@ -56,7 +56,7 @@
   {
     "name": "MWNPC9b-stands-in-first",
     "file": "src/combat/fpArm.js",
-    "old": "viewMode = res && res.ok && res.creature && thirdBuilt ? 'third' : 'first';",
+    "old": "viewMode = res && res.ok && (res.creature || res.worldModelOnly || res.measureWorldHands) && thirdBuilt ? 'third' : 'first';",
     "new": "viewMode = 'first';",
     "tests": [
       "test/characters/mwnpc9b_creaturerig.test.js"
@@ -65,7 +65,7 @@
   {
     "name": "MWNPC9b-first-person-allowed",
     "file": "src/combat/fpArm.js",
-    "old": "      if (want === 'first' && built && built.creature) return false;   // MWNPC9: a creature has no first person\n",
+    "old": "      if (want === 'first' && (built?.creature || built?.worldModelOnly || built?.measureWorldHands)) return false;   // World-only rigs have no first-person geometry.\n",
     "new": "",
     "tests": [
       "test/characters/mwnpc9b_creaturerig.test.js"

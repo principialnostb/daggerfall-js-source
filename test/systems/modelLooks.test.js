@@ -4,15 +4,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { getPref, setPref } from '../../src/systems/uiPrefs.js';
-import { MODEL_LOOKS_PREF, modelLookChoices, modelLookOf, setModelLook, noteModelLookPlayer, isPlayersOwn } from '../../src/systems/modelLooks.js';
+import { MODEL_LOOKS_PREF, modelLookChoices, modelLookOf, modelLookOwnRecords, setModelLook, noteModelLookPlayer, isPlayersOwn } from '../../src/systems/modelLooks.js';
 import { modelLookFor } from '../../src/systems/modelLookSource.js';
+import { modelDyeOf } from '../../src/systems/modelDye.js';
 import { PAPERDOLL_LOOKS_PREF, paperdollLookOf } from '../../src/systems/paperdollLooks.js';
-import { mwArmorRecords, mwClothingRecord, dfWornEquipment, CLOTHING_NAME, armorWeightOf, armorStemOf, armorSideOf } from '../../src/formats/morrowind/mwItemMap.js';
+import { mwArmorRecords, mwClothingRecord, dfWornEquipment, CLOTHING_NAME, DF_CLOTHING_ROWS, MW_CLOTHING_TYPE, armorWeightOf, armorStemOf, armorSideOf } from '../../src/formats/morrowind/mwItemMap.js';
 import { pickWeaponRecord, MW_WEAPON_TYPE } from '../../src/formats/morrowind/mwFirstPerson.js';
+import { SLOT_RULES } from '../../src/characters/equipRules.js';
 import { EQUIP_SLOTS } from '../../src/systems/equip.js';
 import { ARMOR_MATERIAL } from '../../src/systems/armorMaterials.js';
 
-const part = (id) => ({ part: 1, male: id, female: id });
+const part = (id, slot = 3) => ({ part: slot, male: id, female: id });
 const armo = (id, model = `a/${id}.nif`) => ({ id, model, name: id.replace(/_/g, ' '), enchanted: false, parts: [part(`${id}_part`)] });
 const CAT = {
   armors: [
@@ -28,7 +30,7 @@ const CAT = {
     { id: 'common_shirt_01', type: 2, model: 'c/s1.nif', name: 'Common Shirt', parts: [part('s1')] },
     { id: 'common_shirt_02', type: 2, model: 'c/s2.nif', name: 'Common Shirt', parts: [part('s2')] },
     { id: 'common_shirt_03', type: 2, model: 'c/s3.nif', name: 'Common Shirt', parts: [part('s1')] },   // draws as 01: one choice
-    { id: 'common_pants_01', type: 0, model: 'c/p1.nif', name: 'Common Pants', parts: [part('p1')] },
+    { id: 'common_pants_01', type: 0, model: 'c/p1.nif', name: 'Common Pants', parts: [part('p1', 4)] },
   ],
   weapons: [
     { id: 'iron longsword', type: MW_WEAPON_TYPE.LongBladeOneHand, model: 'w/il.nif', name: 'Iron Longsword' },
@@ -129,6 +131,64 @@ test('clothing offers the other garments of its type that draw differently; a we
   assert.ok(ids.length === 2, `two other longswords: ${ids}`);
 }));
 
+test('Westly smith shirts are selectable and Twilight Cape is excluded from the shirt picker', keep(() => {
+  const shirt = Number(Object.entries(CLOTHING_NAME).find(([, name]) => name === 'Short Shirt')[0]);
+  const item = { group: 'MensClothing', templateIndex: shirt, dye: 0, localLookId: 'shirt' };
+  const shirts = ['', 'a', 'b', 'c', 'd', 'e'].map(suffix => 'war_blacksmith_shirt01' + suffix);
+  const cape = 'war_barenziah_cape2';
+  const clothes = [...CAT.clothes, ...[cape, ...shirts].map(id => ({ id, type: 2, model: `c/${id}.nif`, parts: [part(id)] }))];
+  assert.deepEqual(modelLookChoices(item, { clothes }).map(choice => choice.id), ['common_shirt_02', ...shirts]);
+  const dye = { dye: 0, colourOf: record => record.id.startsWith('war_') ? [56, 83, 142] : [255, 255, 255] };
+  assert.equal(mwClothingRecord(clothes, 'Short Shirt', dye).record.id, shirts[0]);
+  setPref(MODEL_LOOKS_PREF, { [`shirt|${shirt}:0`]: cape });
+  assert.equal(modelLookOf(item), null);
+  assert.equal(setModelLook(item, cape), false);
+  assert.equal(setModelLook(item, shirts[0]), true);
+  assert.equal(modelLookOf(item), shirts[0]);
+}));
+
+test('3D clothing looks keep slot families and refuse saved outfit records as shirts', keep(() => {
+  const [plain] = CAT.clothes;
+  const skirtAndCape = { ...plain, id: 'expensive_shirt_mournhold', parts: [part('mournhold')] };
+  const shirtAndPants = { ...plain, id: 'outfit_shirt', parts: [part('shirt'), part('pants', 4)] };
+  const hidesKnee = { ...plain, id: 'overlapping_shirt', parts: [part('shirt'), { part: 20 }] };
+  const apron = { ...CAT.clothes[3], id: 'war_blacksmith_apron01', parts: [part('apron', 4)] };
+  const robe = { ...plain, id: 'common_robe_02', type: 4, parts: [part('robe'), { part: 17 }, { part: 18 }] };
+  const clothes = [...CAT.clothes, skirtAndCape, shirtAndPants, hidesKnee, apron, robe];
+  for (const [templateIndex, group] of [[165, 'MensClothing'], [202, 'WomensClothing']]) {
+    const item = { templateIndex, group };
+    assert.deepEqual(modelLookChoices(item, { clothes }).map(choice => choice.id), ['common_shirt_02']);
+  }
+  for (const record of [skirtAndCape, shirtAndPants, hidesKnee]) {
+    const options = { recordId: record.id };
+    assert.equal(mwClothingRecord(clothes, 'Short Shirt', options).record, plain);
+    assert.equal(mwClothingRecord(clothes, 'Short Shirt', { ...options, authoredOutfit: true }).record, record);
+  }
+  for (const name of ['Kimono', 'Dwynnen Surcoat', 'Anticlere Surcoat']) {
+    assert.equal(mwClothingRecord(clothes, name).record, plain);
+  }
+  assert.equal(mwClothingRecord(clothes, 'Formal Eodoric').record, robe);
+  assert.equal(mwClothingRecord(clothes, 'Khajiit Suit', { recordId: plain.id }).record, CAT.clothes[3]);
+  assert.equal(mwClothingRecord(clothes, 'Casual Pants', { recordId: apron.id }).record, CAT.clothes[3]);
+  assert.equal(mwClothingRecord(clothes, 'Casual Pants', { recordId: apron.id, authoredOutfit: true }).record, apron);
+}));
+
+test('every male and female clothing family uses its equipment slot in 3D', () => {
+  const { Shirt, Belt, Robe, Pants, Skirt, Shoes } = MW_CLOTHING_TYPE;
+  const allowed = {
+    ChestClothes: [Shirt, Belt, Robe],
+    LegsClothes: [Pants, Skirt],
+    Feet: [Shoes],
+    Cloak2: [Robe],
+  };
+  for (const group of ['MensClothing', 'WomensClothing']) {
+    for (const [index, rule] of Object.entries(SLOT_RULES[group])) {
+      const name = CLOTHING_NAME[index];
+      assert.ok(allowed[rule.slot ?? rule.pair[0]].includes(DF_CLOTHING_ROWS[name]?.type), `${group} ${index}: ${name}`);
+    }
+  }
+});
+
 test('a look answers for the player\'s own pieces alone - a peer or a townsperson in the same cuirass keeps its own', keep(() => {
   const mine = { group: 'Armor', templateIndex: 102, material: steel };
   const theirs = { group: 'Armor', templateIndex: 102, material: steel };
@@ -154,6 +214,7 @@ test('a look answers for the player\'s own pieces alone - a peer or a townsperso
 test('the 3D tab is one row: the own looks then the records, "Original" only when the piece has no own look; a choice of either puts the other down', keep(async () => {
   const { modelLookRow } = await import('../../src/ui/enhanced/modelLookRow.js');
   const previousDocument = globalThis.document;
+  const previousDyes = getPref('mwItemDyes');
   class Element {
     children = []; attributes = {}; className = ''; textContent = '';
     setAttribute(k, v) { this.attributes[k] = v; }
@@ -174,7 +235,47 @@ test('the 3D tab is one row: the own looks then the records, "Original" only whe
     const mixed = modelLookRow({ item: { ...cuirass, templateIndex: 102 }, catalog: CAT, ownLooks: own, onChange: () => changes++, thumb: async () => null });
     assert.deepEqual(titles(mixed).slice(0, 4), ['Steel plate', 'Iron', 'steel cuirass', 'daedric cuirass'], 'one heap: the own looks, the Morrowind record they stand over (never lost), then the rest - no Original');
     assert.equal(titles(mixed).includes('Исходный'), false);
-  } finally { globalThis.document = previousDocument; }
+    const shirt = { group: 'MensClothing', templateIndex: 165 };
+    const clothing = modelLookRow({ item: shirt, catalog: CAT, onChange: () => changes++, thumb: async () => null });
+    const swatches = () => clothing.children.find(node => node.className === 'look-dyes').children;
+    const grey = swatches().findIndex(button => button.title === 'Grey');
+    assert.ok(grey >= 0);
+    assert.equal(swatches()[grey + 1].title, 'Чёрный');
+    swatches()[grey + 1].onclick();
+    assert.equal(swatches()[grey + 1].attributes['aria-pressed'], 'true');
+
+    const pictures = [];
+    const row = modelLookRow({ item: shirt, catalog: CAT, onChange: () => changes++,
+      thumb: (records, kind, catalog, { dye }) => { pictures.push([records[0].id, dye]); return null; } });
+    const palette = () => row.children.find(node => node.className === 'look-dyes').children;
+    const cards = () => row.children.find(node => node.className === 'look-cards').children;
+    assert.deepEqual(pictures.slice(-2).map(([, dye]) => dye), [10, null]);
+    cards()[1].onclick();
+    assert.equal(palette()[0].attributes['aria-pressed'], 'true');
+    assert.equal(modelDyeOf(shirt.localLookId), null);
+    palette()[grey].onclick();
+    assert.deepEqual(pictures.slice(-2).map(([, dye]) => dye), [10, 1]);
+    cards()[0].onclick();
+    assert.equal(palette()[grey + 1].attributes['aria-pressed'], 'true');
+    assert.equal(modelDyeOf(shirt.localLookId), 10);
+    palette()[0].onclick();
+    assert.deepEqual(pictures.slice(-2).map(([, dye]) => dye), [null, 1]);
+
+    const activeRecord = CAT.clothes[1];
+    const measured = { ...CAT, clothingColour: record => record === activeRecord ? [77, 111, 155] : [230, 230, 230] };
+    assert.equal(modelLookOwnRecords(shirt, measured)[0].id, activeRecord.id);
+    setModelLook(shirt, 'missing_record');
+    const fallback = modelLookRow({ item: shirt, catalog: measured, onChange: () => changes++, thumb: async () => null });
+    assert.equal(fallback.children.find(node => node.className === 'look-dyes').children[0].attributes['aria-pressed'], 'true');
+
+    const sash = { group: 'MensClothing', templateIndex: 145 };
+    const belts = { clothes: [{ id: 'common_belt_01', type: 3, model: 'belt.nif', parts: [] }] };
+    const sashRow = modelLookRow({ item: sash, catalog: belts, onChange: () => changes++, thumb: async () => null });
+    assert.deepEqual(sashRow.children.map(node => node.textContent), ['Нет модели для 3D-примерки.']);
+  } finally {
+    setPref('mwItemDyes', previousDyes);
+    globalThis.document = previousDocument;
+  }
 }));
 
 test('the look picture raster draws copies framed together - a mirrored copy beside its original fills both halves', async () => {

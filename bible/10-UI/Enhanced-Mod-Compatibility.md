@@ -10,6 +10,8 @@ The owner requested the catalog on 2026-11-07. It replaces the animation, body a
 
 The inventory option now gates the inventory’s model figure and model icons, while keeping world models and first-person arms. Paperdoll Enhanced uses the existing .dfmod store. Pixelation labels change without changing their numeric resolution. Campfire presentation can be disabled on the next restart.
 
+World 3D models groups the existing controls for settlement props, dungeon decor, treasure, light sources, vegetation and water. Its cards identify which art comes from Low Poly Trees, which models are built into DFO and where Morrowind resources are still required.
+
 Validation is in `test/systems/enhancedModResources.test.js`. Full visual comparison and complete author/source metadata are required before release. The hit-reaction provider has its own resource card and follows the saved profile. Texture cards replace the legacy three-way source controls with resource action buttons; existing saved source values remain compatible. Each of the eight texture cards shows only Nexus search and folder attachment when disconnected, or enable/disable through its existing Source setting and removal when connected. Nested Complete Armor Joints files belong to the add-on rather than its parent armor pack. This extends the deliberate browser resource-manager departure from DFU ModManager.GetAllModsWithContributes described above; runtime overlay order remains unchanged.
 
 ## Existing resource connections
@@ -74,7 +76,7 @@ Prerequisites use green checkmarks and red crosses with text labels; color is no
 
 ## 2D card looks for every piece (PAPERDOLL-LOOKS)
 
-The Longsword's 2D choices omit the Tanto image.
+The 2D sword and saber choices omit Tanto and Katana. Those items keep their original art.
 
 The owner extended the 2D customization past the helm on 2026-11-08, covering armour, weapons, clothing, plain 2D and Paperdoll Enhanced. It changes the player's own inventory card only - the paperdoll figure and the piece's list icon - never the world, a peer or the item. The 3D look stays the separate model choice. Daggerfall Unity draws a piece's own record only (ItemHelper.GetItemImage); choosing another of the game's records for it is a departure. It is not the Wardrobe (`bible/04-Characters/Wardrobe.md`): that look is drawn first, and a piece wearing one is customised as the piece it is drawn as.
 
@@ -92,7 +94,9 @@ On 2026-11-08 the owner asked for the same per-piece system in 3D, independent o
 
 `src/systems/modelLooks.js` offers the Morrowind records a piece may be drawn as:
 - Armour 102-112 takes every record of the same piece in its family's weight class (`mwItemMap.js` armorWeightOf: leather is light, chain medium, plate heavy). A pair is offered only when both sides exist.
-- Clothing takes every garment of its Morrowind type. Cloaks stay the port's own.
+- Clothing takes garments of its Morrowind type whose body-part claims fit the clothing family. A saved look with foreign part references falls back to the original. Westly's Twilight Cape and the Mournhold shirt with its built-in skirt and cape are available to explicit outfits. Kimono and the two surcoats use shirts, Formal Eodoric uses robes, and the sash-shaped Eodoric uses the belt family. The Khajiit suit uses trousers because it equips on the legs. Cloaks stay the port's own. The assembled Blacksmith Shirt masks the torso under the fabric and keeps the open collar and cuffs.
+- The Barbarian outfit is selected on the Sets tab. Its pieces are excluded from individual 3D choices. Trouser panels cache the fit for the current body proportions. Whole trousers also fit the hips and upper thighs with clearance for the fabric. Their knee and boot transitions keep their own fit.
+- Westly footwear with both shoes in one mesh binds the full pair. Closed shoes cover both feet. Sandals and other open designs keep the skin visible beneath the straps.
 - A weapon takes every record of its Morrowind weapon type, so its animations and grip are its own.
 
 Armour can use compatible models regardless of enchantment, rarity or artifact status. A Morrowind armour record contributes its appearance only. Weapon and clothing sources still use unenchanted records. Two records drawing the same meshes are one choice, numbered when their names repeat. The resolver's own pick is "Original". Choices live in the `mwRecordLooks` pref per template and material, behind the 3D customization switch.
@@ -125,7 +129,7 @@ MOD-BOOSTS (2026-11-08). The owner asked to mark which mods improve the 2D and 3
 Fixes of 2026-11-08 (the owner: "6 in a row, many duplicate textures, one colour, what you put on is not always what goes on"):
 - A card's id was the style alone. With `{ t, v }` looks every garment's style 0 shared one id, so their cards showed one picture and the card pressed was not the look worn. The id is now template and style (`lookId`), labels read "Long Shirt 2", and the vanilla records themselves are all distinct (a shirt's 62 choices are 62 different pictures, measured).
 - The picker is three cards a page again.
-- GARMENT-DYES: a garment's colour is chosen apart from its shape, from a row of Daggerfall's ten cloth dyes above the cards (`setPaperdollDye`, `d` beside the shape in the same entry). The doll, the list icon and the cards wear it, and Paperdoll Enhanced's pictures follow because the mod paints every record in every dye. With the shape choices, a shirt now has 62 shapes × 10 colours.
+- A garment remembers a separate dye for each 2D shape. Only the selected shape changes when a color is applied or reset. The 2D detail preview follows the same image as the inventory cell, while the paper doll and style cards use the corresponding worn sprite. The palette shares the 3D swatches, including black, light white, and the original-color reset. Custom indexed dyes preserve trim and transparency outside the cloth band. Mod textures retain genuinely authored colors, and a missing or duplicate dye uses masked recoloring of the available art. Custom grey uses neutral shades for indexed cloth. If an enhanced grey sprite loses its folds in near-black tones, the matching white or blue sprite supplies their shading. The grey sprite keeps its trim and transparency. Native inventory dyes keep DFU's own palette rules.
 
 
 ## Textures and optional-enhancement presentation (2026-11-08)
@@ -141,7 +145,11 @@ Optional enhancement rows show explicit In use / Not in use states and a note th
 
 The display identity can change gender without changing the gameplay item. Matching clothing templates now resolve on the displayed body's sheet, for both the doll and its icons (`clothingDisplayTemplate`). The picker includes that sheet's variants. An open card updates its dye and reloads its pictures in place; obsolete asynchronous pictures cannot replace a newer colour. Custom indexed clothing dyes can use the dominant palette band when no blue cloth band exists. Native item dyes retain DFU's band law. The palette uses square framed chips.
 
-The 3D clothing row adds local record colours, an authored-colour reset and name order for long lists. `modelDye.js` recolours the dominant cloth hue while preserving secondary hues, transparency and shading. Original textures remain intact; copied mipmaps are cached by source and dye. The player's private texture hanger applies these copies. Peers and NPCs do not use this path. Thumbnail textures use the same colour operation. A Chromium probe with real ARENA2 clothing verifies that choosing a dye updates the retained picker images and selects one chip. Automatic grouping of records by geometry and texture design remains open; different texture designs must not disappear under a mesh-only comparison. Live visual verification with the owner's mod combination remains open.
+The 3D clothing row adds local record colours, an authored-colour reset and name order for long lists. `modelClothDye.js` builds a soft dye mask for the main fabric, including garments with neutral cloth and colored trim. The dye maps the fabric's shading to the chosen color and keeps the source transparency. On linen cloaks, the covered edge samples the adjacent cloth so the white cutout matte does not show through. Smaller mip levels inherit the alpha-weighted color change from the previous level. `modelDye.js` caches the dyed texture chain by source and dye. The equipped model and thumbnails use the same operation. The peer renderer applies explicitly shared model dyes. Automatic grouping by geometry and texture design remains open.
+
+Each 3D model remembers its own dye for the item being edited. The palette and worn preview follow the selected model, and each card shows its own colour. The cloth palette offers Grey, Black and a light White. Black preserves fabric detail through darker neutral shading. The classic indexed palette remains separate.
+
+The Original card uses the clothing colours measured by the wearer’s model catalogue. If a saved choice is missing, the picker follows the available fallback. The worn outfit carries each piece's explicit dye through model resolution, so a different authored colour of the same garment receives that dye as well. Ground-only models such as the base game sash have no worn parts and do not offer 3D dye.
 
 Tests: `test/systems/modelDye.test.js`, `test/systems/paperdollLooks.test.js`, `test/systems/modelLooks.test.js`, and the real ARENA2 checks in `test/formats/paperdollart.test.js`.
 
@@ -209,13 +217,13 @@ This extends the local 3D appearance departure above. DFU reference: [ItemHelper
 
 The editor's saved gender now takes priority over gameplay gender for the 2D display, including when the enhanced bodies group is disabled. Race and face keep their existing group gate. Cache identity includes this gender. Gameplay identity stays unchanged.
 
-Clothing display and choice filtering share `clothingKinds.js`. A missing same-name counterpart now falls back to the same coverage on the requested gender sheet. Formal Eodoric belongs to full outfits; Kimono and the two surcoats belong to tops; Eodoric belongs to sashes. Female brassiere variant 4 is sash art: it is excluded from top choices and offers no alternate shapes when worn itself. Existing hood and material limits remain.
+Clothing display and choice filtering share `clothingKinds.js`. Shirts, harnesses and brassieres, armbands, trousers, skirts, loincloths, footwear, cloaks, sashes, full outfits, and the Khajiit suit each keep their own family. Formal Eodoric belongs to full outfits, Kimono and the two surcoats belong to tops, and native Eodoric and female brassiere variant 4 belong to sashes. Gender conversion looks for the same coverage, including individual styles. A garment with no compatible style on the requested sheet keeps its own art and has no opposite-sex choices. Hood and material rules also apply.
 
 Reference: DFU ItemHelper.GetItemImage uses the native item record. Gender conversion and alternate shape choices remain our local presentation departure. Both human clothing sheets were visually inspected from local ARENA2. Tests sweep all 76 clothing templates for both display genders, verify choice coverage and rendered records, and check editor gender priority in both directions. The Paperdoll Enhanced follow-up below inspects its repainted images separately.
 
 ## Paperdoll Enhanced coverage audit (2026-11-10)
 
-The local Paperdoll Enhanced bundle was opened through the Unity reader. Its 109 repainted human clothing records and 37 armour records were visually inspected. Female Eodoric (record 9) adds a full skirt: while this pack and asset injection are enabled, it belongs to full outfits. Native Eodoric remains a sash. Same-name gender conversion now also requires matching coverage. A male sash has no compatible female template under this repaint, so its picker offers no opposite-sex alternatives.
+The local Paperdoll Enhanced bundle was opened through the Unity reader. Its 109 repainted human clothing records and 37 armour records were visually inspected. Female Eodoric (record 9) adds a full skirt: while this pack and asset injection are enabled, it belongs to full outfits. Native Eodoric remains a sash. The female sash style can display a male sash without offering an outfit in its picker. The item icon, composite figure, and appearance thumbnails key their images on the artwork replacement setting as well as the mod generation.
 
 The real replacement pipeline resolved 62,552 clothing choices across both display genders, all four morphologies and all native variants. It decoded 3,880 replacement images across ten dyes without an empty result. Another 3,960 image keys used validated native fallback. The pack carries female clothing archives 235-238; male archives 239-242 retain native art. These are local probes under ignored scratch, not shipped art. Tests in `test/systems/paperdollEnhancedKinds.test.js` cover the dress exclusion from tops, full-outfit inclusion, editor gender, same-kind conversion, disabling and removal. This extends the existing departure from DFU ItemHelper.GetItemImage, whose item record remains fixed.
 

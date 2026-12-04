@@ -28,6 +28,6 @@ export function fitHelmetThumbnail(url) {
   return thumbnails.get(url);
 }
 /** The helm's card: its 3D tab and its 2D looks (paperdollAppearancePicker.js). */
-export function helmetAppearancePicker({ item, identity, modelRow, onChange, layerPixels }) {
-  return paperdollAppearancePicker({ item, identity, modelRow: modelRow ?? null, onChange, ...(layerPixels ? { layerPixels } : {}) });
+export function helmetAppearancePicker({ item, identity, modelRow, onChange, onModeChange, layerPixels }) {
+  return paperdollAppearancePicker({ item, identity, modelRow: modelRow ?? null, onChange, onModeChange, ...(layerPixels ? { layerPixels } : {}) });
 }

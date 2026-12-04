@@ -13,7 +13,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parseNif } from '../../../src/formats/morrowind/mwNifFile.js';
 import { flattenNif } from '../../../src/formats/morrowind/mwNifMesh.js';
-import { assembleFirstPersonArm } from '../../../src/formats/morrowind/mwFirstPerson.js';
+import { assembleFirstPersonArm, bindPartsInto } from '../../../src/formats/morrowind/mwFirstPerson.js';
+import { getPref, setPref } from '../../../src/systems/uiPrefs.js';
+import { MOD_PACKS } from '../../../src/systems/enhancedModCatalog.js';
+import { modResourceGlob } from '../../../src/systems/enhancedModResources.js';
 import { fitGarmentClearance } from '../../../src/formats/morrowind/mwSkinTransfer.js';
 import { composeWornArmor, fpWornAdds } from '../../../src/formats/morrowind/mwItemMap.js';
 import { ARMOR_MATERIAL } from '../../../src/systems/armorMaterials.js';
@@ -74,13 +77,13 @@ test('MW-FIT1: a pauldron is a sleeve - in both sets every ray out of the upper 
   }
 });
 
-test('MW-FIT1: so each pauldron hides its upper arm in the third person - and not in the first, which draws no pauldron; what the first person does draw (a gauntlet) hides there too, and a robe\'s reserve is both persons\'', () => {
+test('MW-FIT1: each worn pauldron sleeves and hides the corresponding upper arm in both views; a gauntlet hides its own skin, and a robe\'s reserve is both persons\'', () => {
   for (const metal of ['Steel', 'Ebony']) {
     const left = compose([piece(T.Left_Pauldron, metal)]);
     const right = compose([piece(T.Right_Pauldron, metal)]);
     assert.deepEqual([left.shadows, right.shadows], [['upperarm:left'], ['upperarm:right']], `${metal}: each pauldron its own side's upper arm`);
-    assert.deepEqual([left.fpShadows, right.fpShadows], [[], []], `${metal}: the first person keeps the upper arm`);
-    assert.deepEqual(fpWornAdds([...left.adds, ...right.adds]), [], 'the first person draws no pauldron');
+    assert.deepEqual([left.fpShadows, right.fpShadows], [left.shadows, right.shadows]);
+    assert.deepEqual(fpWornAdds([...left.adds, ...right.adds]), [...left.adds, ...right.adds], 'both sleeves draw in first person');
     // a gauntlet is drawn in the first person, so what it hides is hidden there as well
     const hands = compose([piece(T.Gauntlets, metal)]);
     assert.deepEqual(hands.fpShadows, hands.shadows);
@@ -96,19 +99,27 @@ test('MW-FIT1: so each pauldron hides its upper arm in the third person - and no
   assert.match(fp, /let skinRows = shadowSkinRows\([\s\S]{0,200}?worn\.shadows\);/);
 });
 
-test('MW-FIT1: a closed helm is the head - the steel plate\'s closed helm and the ebony helm hide it, as retail\'s closed helmets fill its slot; the open helm shows the face and keeps it; each takes the hair', () => {
+test('MW-FIT1: a closed helm is the head - the steel plate\'s closed helm and the ebony helm hide it, as retail\'s closed helmets fill its slot; the open helm shows the face and keeps it; each takes the hair', (t) => {
+  for (const pack of MOD_PACKS.filter((entry) => entry.group === 'bodies')) {
+    modResourceGlob('../../Mods/**/*', { [`../../Mods/${pack.folder}/test.nif`]: 'test-url' });
+  }
+  for (const key of ['modelCustomization', 'extraArmorLooks']) {
+    const saved = getPref(key);
+    setPref(key, true);
+    t.after(() => setPref(key, saved));
+  }
   const steelHelm = [piece(T.Helm, 'Steel')];
-  assert.deepEqual(STEEL_HELM_STYLES, ['closed', 'open', 'horned']);
+  assert.deepEqual(STEEL_HELM_STYLES, ['closed', 'open']);
   assert.deepEqual(compose(steelHelm).shadows, ['head', 'hair'], 'the closed steel helm, the default');
   assert.deepEqual(compose(steelHelm, 'closed').shadows, ['head', 'hair']);
   assert.deepEqual(compose(steelHelm, 'open').shadows, ['hair'], 'the open helm leaves the head');
-  assert.deepEqual(compose(steelHelm, 'horned').shadows, ['hair'], 'MW-HORN5: the horned helm is open under its mask - it leaves the head');
+  assert.deepEqual(compose(steelHelm, 'horned').shadows, ['head', 'hair']);
   assert.deepEqual(compose([piece(T.Helm, 'Ebony')]).shadows, ['head', 'hair'], 'the ebony helm is closed');
   // the helm's own mesh stays in the hair slot (its shapes are named for it - rule 15); the head is occupied with none
-  for (const [metal, style] of [['Steel', 'closed'], ['Steel', 'open'], ['Steel', 'horned'], ['Ebony', undefined]]) {
+  for (const [metal, style] of [['Steel', 'closed'], ['Steel', 'open'], ['Ebony', undefined]]) {
     const worn = compose([piece(T.Helm, metal)], style);
     assert.deepEqual(worn.adds.map((a) => a.partName), ['hair'], `${metal} ${style ?? ''}: one add, the hair's`);
-    assert.deepEqual(ownArmorParts(ownArmorModelFor(piece(T.Helm, metal)), { helmStyle: style }).map((p) => p.hides ?? []), [style === 'open' || style === 'horned' ? [] : ['head']]);
+    assert.deepEqual(ownArmorParts(ownArmorModelFor(piece(T.Helm, metal)), { helmStyle: style }).map((p) => p.hides ?? []), [style === 'open' ? [] : ['head']]);
   }
 });
 
@@ -141,7 +152,8 @@ test('MW-FIT1: the closed helms stand where Mac fitted them on the body - in ret
     }
   }
   assert.ok(covered['Ebony 0'].slice(0, 6).every((n) => n === 36), `the ebony coif round the neck from 110 to 115: ${covered['Ebony 0']}`);
-  assert.ok(covered['Steel 0'].every((n) => n >= 26), `the steel visor and breastplate round most of the neck at every height: ${covered['Steel 0']}`);
+  // The breastplate follows Spine2 as one shell. Pin its coverage with the closed visor at each sampled height.
+  assert.deepEqual(covered['Steel 0'], [36, 36, 36, 36, 36, 22, 29, 34]);
   assert.ok(covered[`Ebony ${HELM_LIFT}`].some((n) => n < 30), `raised, the ebony coif leaves the neck bare: ${covered[`Ebony ${HELM_LIFT}`]}`);
   assert.ok(covered[`Steel ${HELM_LIFT}`].some((n) => n < 10), `raised, the steel helm leaves a band of neck: ${covered[`Steel ${HELM_LIFT}`]}`);
 });
@@ -194,4 +206,50 @@ test('MW-FIT2: left and right trouser panels only conform to their own leg surfa
       'the left trouser panel follows the left thigh rather than the closer right thigh');
   }
   assert.deepEqual(fitted.uvs, garment.uvs, 'side-aware fitting preserves authored UVs');
+});
+
+test('equipment fitting binds a shared skin once per rig and poses each rest surface once', async () => {
+  const bytes = raw('src/assets/mw/meshes/steel_plate_gauntlet_left.nif');
+  const donorBytes = Uint8Array.from(bytes);
+  const donor = parseNif(donorBytes);
+  const arm = await assembleFirstPersonArm({
+    skeletonBytes: SKELETON, parts: [], parseNif: data => data === donorBytes ? donor : parseNif(data),
+  });
+  // The vendored add-on skeleton carries the Bip01 nodes. Supply the attachment names from the base skeleton.
+  arm.skeleton.byName.set('left hand', arm.skeleton.byName.get('bip01 l hand'));
+  arm.skeleton.byName.set('right hand', arm.skeleton.byName.get('bip01 r hand'));
+  let bindings = 0, poses = 0;
+  const { bindPart, skinBatch } = arm.fns;
+  arm.fns.bindPart = (skeleton, nif, opts) => {
+    if (nif === donor) bindings++;
+    return bindPart(skeleton, nif, opts);
+  };
+  arm.fns.skinBatch = (batch, ...args) => {
+    if (batch.fitSlot === 'hand') poses++;
+    return skinBatch(batch, ...args);
+  };
+  const part = { slot: 'hand', bones: ['left hand'], bytes, fitMode: 'clearance',
+    fitSources: [{ slot: 'hand', path: 'hand.nif', bytes: donorBytes }] };
+  bindPartsInto(arm, [part, part]);
+  assert.equal(arm.pieces.length, 2);
+  assert.equal(bindings, 1);
+  assert.equal(poses, 1);
+  assert.deepEqual(arm.pieces[0].batch.positions, arm.pieces[1].batch.positions);
+  const replacement = { ...part, fitSources: [{ ...part.fitSources[0], bytes: Uint8Array.from(bytes) }] };
+  bindPartsInto(arm, [part, replacement]);
+  assert.equal(bindings, 2, 'a later equipment build binds its own donor');
+  assert.equal(poses, 3, 'two donors with the same archive path have independent rest surfaces');
+});
+
+test('a part texture override leaves the parsed donor intact for another wearer', async () => {
+  const bytes = raw('src/assets/mw/meshes/steel_plate_cuirass.nif');
+  const donor = parseNif(bytes);
+  const read = data => data === bytes ? donor : parseNif(data);
+  const part = { slot: 'chest', bones: [], bytes };
+  const build = item => assembleFirstPersonArm({ skeletonBytes: SKELETON, parts: [item], parseNif: read });
+  const first = await build({ ...part, textureFiles: ['replacement.dds'] });
+  const second = await build(part);
+  assert.ok(first.ok && second.ok);
+  assert.deepEqual(first.pieces.map(p => p.material.textureFile), ['replacement.dds', 'replacement.dds']);
+  assert.deepEqual(second.pieces.map(p => p.material.textureFile), ['steel_plate_cuirass.dds', 'steel_plate_cuirass.dds']);
 });

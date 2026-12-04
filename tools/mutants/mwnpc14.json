@@ -1,7 +1,7 @@
 [
   {
     "name": "MWNPC14-flag-unread",
-    "file": "src/formats/morrowind/mwFirstPerson.js",
+    "file": "src/formats/morrowind/mwArmRecords.js",
     "old": "      e.vampire = bytes[sub.start + 1] !== 0;",
     "new": "      e.vampire = false;",
     "tests": [
@@ -10,7 +10,7 @@
   },
   {
     "name": "MWNPC14-version-left",
-    "file": "src/formats/morrowind/mwFirstPerson.js",
+    "file": "src/formats/morrowind/mwArmRecords.js",
     "old": "export const ARM_RECORDS_VERSION = 6;",
     "new": "export const ARM_RECORDS_VERSION = 5;",
     "tests": [

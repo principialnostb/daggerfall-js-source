@@ -47,8 +47,8 @@
   {
     "name": "TWOHANDSMW-arm-asks-no-bone",
     "file": "src/combat/fpArm.js",
-    "old": "const arm = await assembleFirstPersonArm({ skeletonBytes, parts: partBytes, parseNif: parseNifOnce, offWeaponBone: true });",
-    "new": "const arm = await assembleFirstPersonArm({ skeletonBytes, parts: partBytes, parseNif: parseNifOnce, offWeaponBone: false });",
+    "old": "const arm = await assembleFirstPersonArm({ skeletonBytes, parts: partBytes, parseNif: parseNifOnce, offWeaponBone: true, measurement: measureWorldHands });",
+    "new": "const arm = await assembleFirstPersonArm({ skeletonBytes, parts: partBytes, parseNif: parseNifOnce, offWeaponBone: false, measurement: measureWorldHands });",
     "tests": [
       "test/combat/twohands_mw.test.js"
     ]
@@ -245,8 +245,8 @@
   {
     "name": "TWOHANDSMW-portrait-left-blade-stale",
     "file": "src/combat/fpArm.js",
-    "old": "else if (r.slot === 'offweapon') r.hidden = !(handsMode === 'dual' && t.offWeapon);",
-    "new": "",
+    "old": "        else if (r.slot === 'weapon') r.hidden = false;\n        else if (r.slot === 'offweapon') r.hidden = !(handsMode === 'dual' && t.offWeapon);",
+    "new": "        else if (r.slot === 'weapon') r.hidden = false;\n        ",
     "tests": [
       "test/combat/twohands_mw.test.js"
     ]
@@ -254,8 +254,8 @@
   {
     "name": "TWOHANDSMW-portrait-one-arm-up",
     "file": "src/combat/fpArm.js",
-    "old": "mirror: portraitMirror(),   // TWO-HANDS AUDIT",
-    "new": "mirror: null,",
+    "old": "mirror: portraitMirror(),   // TWO-HANDS AUDIT\n        skin: true,",
+    "new": "mirror: null,\n        skin: true,",
     "tests": [
       "test/combat/twohands_mw.test.js"
     ]
@@ -551,8 +551,8 @@
   {
     "name": "TWOHANDSMW-AUDIT2-build-binds-no-blade",
     "file": "src/combat/fpArm.js",
-    "old": "    if (offWeapon && arm.ok) {",
-    "new": "    if (false) {",
+    "old": "const offBound = offWeapon && arm.ok ? await bindOffHand({ arm, textures, skeletonBytes }, measureWorldHands) : null;",
+    "new": "const offBound = null;",
     "tests": [
       "test/combat/twohands_mw.test.js"
     ]
@@ -560,8 +560,8 @@
   {
     "name": "TWOHANDSMW-AUDIT2-body-blade-unrecorded",
     "file": "src/combat/fpArm.js",
-    "old": "      if (third?.ok && offBound.third) {",
-    "new": "      if (false) {",
+    "old": "        third.offWeapon = off.info;",
+    "new": "        third.offWeapon = null;",
     "tests": [
       "test/combat/twohands_mw.test.js"
     ]

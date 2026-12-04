@@ -3,7 +3,9 @@
 // tools/plainText.mjs. What was already past them is in tools/plainTextBaseline.json, which may only go down.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 
 import { measure, verdict, seeded, seedFrom, holdsLaw, stringBreach, renderings, messageWords, commentExcess, paragraphExcess, BASELINE, ROOT, PARTS, STRING_WORDS_MAX, SENTENCE_WORDS_MAX, COMMENT_LINES_MAX, PARAGRAPH_WORDS_MAX } from '../../tools/plainText.mjs';
 
@@ -11,6 +13,16 @@ const base = JSON.parse(readFileSync(new URL(`../../${BASELINE}`, import.meta.ur
 const none = Object.fromEntries(PARTS.map((p) => [p, {}]));
 /** git's empty tree: a ref that holds nothing, so no baseline. */
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+
+test('the working tree and Git use the same nested baseline paths', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'dfo-text-paths-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const dir of ['src/nested', 'bible/nested', 'locales/en']) mkdirSync(join(root, dir), { recursive: true });
+  writeFileSync(join(root, 'src/nested/reason.js'), '// why\n'.repeat(COMMENT_LINES_MAX + 1));
+  writeFileSync(join(root, 'bible/nested/page.md'), Array(PARAGRAPH_WORDS_MAX + 1).fill('word').join(' '));
+  writeFileSync(join(root, 'locales/en/Port_Strings.csv'), '');
+  assert.deepEqual(measure(root), { ...none, comments: { 'src/nested/reason.js': 1 }, bible: { 'bible/nested/page.md': 1 } });
+});
 
 test('PLAIN-TEXT the limits are the law\'s: 40 words a string, 25 a sentence, 8 lines a comment block, 150 words a bible paragraph', () => {
   assert.deepEqual([STRING_WORDS_MAX, SENTENCE_WORDS_MAX, COMMENT_LINES_MAX, PARAGRAPH_WORDS_MAX], [40, 25, 8, 150]);

@@ -10,10 +10,20 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import { ArrowFlight } from '../../src/combat/arrowFlight.js';
+import { ArrowFlight, arrowFoeTargets } from '../../src/combat/arrowFlight.js';
 import { MISSILE_COLLIDER_RADIUS, ARROW_FLIGHT_SPEED } from '../../src/systems/spellcast.js';
 
 const read = (p) => readFileSync(p, 'utf8');
+
+test('projectile target collection keeps live actors, feet references and pool order', () => {
+  const foe = { ai: { feet: [1, 2, 3] } }, guard = { ai: { feet: [4, 5, 6] } };
+  const targets = arrowFoeTargets([foe, { dead: true, ai: foe.ai }, {}, guard]);
+  assert.equal(targets.length, 2);
+  for (const [i, actor] of [foe, guard].entries()) {
+    assert.equal(targets[i].ref, actor);
+    assert.equal(targets[i].feet, actor.ai.feet);
+  }
+});
 
 const flight = () => new ArrowFlight({ getGpuMesh: () => null, collider: null });
 /** One step of a shaft's flight that is 1.25 units long. PIN MOVED (BAL-ARCHERY, bible/05-Combat/Balance-Arc.md
@@ -135,7 +145,7 @@ test('AR1: exteriorFoes lands the hit on BowDamage\'s own payload', () => {
 
 test('AR1: the world wires both pools in, shooter exclusion left to the flight module', () => {
   const world = read('src/scenes/world.js');
-  assert.match(world, /foeTargets: \[\.\.\.\[\.\.\.exteriorFoes\.foes, \.\.\.cityGuards\.guards\]\s*\n\s*\.filter\(\(t\) => !t\.dead && t\.ai\)\.map\(\(t\) => \(\{ feet: t\.ai\.feet, ref: t \}\)\), \.\.\.duelArrowTargets\(\)\],/,   // DUEL1: and my duel opponent's body, while we fight
+  assert.match(world, /foeTargets: \[\.\.\.arrowFoeTargets\(\[\.\.\.exteriorFoes\.foes, \.\.\.cityGuards\.guards\]\), \.\.\.duelArrowTargets\(\)\],/,   // DUEL1: and my duel opponent's body, while we fight
     'encounter foes AND the watch are candidates');
   assert.match(world, /onFoeHit: \(m, t\) => \(t\?\.duel \? undefined : exteriorFoes\.arrowHitFoe\(m, t\)\),/);
 });

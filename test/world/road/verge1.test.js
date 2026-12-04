@@ -193,7 +193,7 @@ test('VERGE1: the switch - the row, the enhanced skin, ?verges=off; online the r
     assert.equal(roadVergesOn(''), false, 'the row is the switch');
     assert.equal(roadVergesOn('?online=1'), true, 'online: where the wild\'s flats stand is the room\'s ground');
     setPref('roadVerges', true); setUiSkin('classic');
-    assert.equal(roadVergesOn(''), false, 'offline, the classic skin stands DFU\'s flats where DFU stands them');
+    assert.equal(roadVergesOn(''), true, 'the landscape setting applies on the Classic interface');
     assert.equal(roadVergesOn('?online=1&verges=off'), true, 'the kill door is offline\'s');
   } finally { setUiSkin(skin); setPref('roadVerges', pref); }
   assert.equal(onlineForcedPref('roadVerges', '?online=1'), true);

@@ -23,9 +23,11 @@
 //     race's heads times its hairs, where the face index named one pair of ten). A player's look carries no `npc`: the
 //     player and every peer are resolved exactly as before.
 // Pure: no clock, no randomness but the seed's - every machine that sees the same person dresses them the same.
+import { DF_CLOTHING_ROWS, MW_CLOTHING_TYPE } from '../formats/morrowind/mwItemMap.js';
 import { EQUIP_SLOTS } from '../systems/equip.js';
 import { ARMOR_ENUM } from '../combat/enemyEquipment.js';
 import { ARMOR_MATERIAL } from '../systems/armorMaterials.js';
+import { flatId } from '../formats/flatsFile.js';
 
 /** A 32-bit mix (splitmix's finaliser) - the wardrobe's every draw. */
 export function wmix(h) {
@@ -97,7 +99,85 @@ export const WOMENS = Object.freeze({
   vest: 216,
 });
 const M = MENS,
-  W = WOMENS;
+  W = WOMENS,
+  slot = EQUIP_SLOTS;
+
+/**
+ * Refers to the artwork actually on display. DFU's RDBLayout draws the flat
+ * as an NPC billboard. DFO uses 3D where the wardrobe can carry its design.
+ * @type {Map<number, {cut: string, gender?: 'male', clothes: [number, number, number, string?][]} | null>}
+ */
+export const FLAT_WARDROBE = new Map([
+  [flatId(175, 0), null],
+  [flatId(176, 4), null], // halter and draped panels
+  [flatId(176, 6), null], // staff and red panels
+  [flatId(179, 2), null], // staff and open skirt
+  [flatId(179, 4), null], // spear and green wrap
+  [flatId(182, 11), null], // tray and tankard
+  [flatId(182, 12), null], // milk pails
+  [flatId(182, 13), null], // crouched merchant
+  [flatId(182, 14), null], // crouched merchant in a hat
+  [flatId(182, 18), null], // seated
+  [flatId(182, 19), null], // gray hood and shoulder cape
+  [flatId(182, 20), { cut: 'pants', gender: 'male', clothes: [
+    [slot.ChestClothes, M.longShirts[0], 9, 'war_misc_shirt12d'],
+    [slot.LegsClothes, M.breeches, 3, 'war_misc_trsrs_02a'],
+    [slot.Feet, M.boots, 1, 'war_misc_boots_01e'],
+  ] }],
+  [flatId(182, 21), null], // hunched beggar with cane
+  [flatId(182, 23), { cut: 'pants', gender: 'male', clothes: [
+    [slot.ChestClothes, M.longShirts[0], 0, 'war_misc_shirt08a'],
+    [slot.LegsClothes, M.breeches, 3, 'war_misc_trsrs_02a'],
+    [slot.Feet, M.boots, 1, 'war_misc_boots_01e'],
+  ] }],
+  [flatId(182, 24), null], // seated
+  [flatId(182, 26), null], // green dress with white apron
+  [flatId(182, 27), { cut: 'skirt', clothes: [
+    [slot.ChestClothes, W.blouse, 3, 'war_misc_shirt10a'],
+    [slot.LegsClothes, W.longSkirt, 3, 'war_misc_skirt10a'],
+    [slot.Feet, W.shoes, 3, 'common_shoes_02'],
+  ] }],
+  [flatId(182, 28), null], // blue hood and full cloak
+  [flatId(182, 29), null], // seated with a crutch
+  [flatId(182, 30), null], // seated in a loincloth
+  [flatId(182, 33), null], // tied halter and draped skirt
+  [flatId(182, 47), { cut: 'robe', clothes: [
+    [slot.ChestClothes, W.dayGown, 4, 'war_highelf_robe_03d'],
+    [slot.Feet, W.shoes, 4, 'common_shoes_02'],
+  ] }],
+  [flatId(182, 56), null], // hood and full cloak
+  [flatId(182, 57), null], // loincloth and chains
+  [flatId(184, 5), { cut: 'skirt', clothes: [
+    [slot.ChestClothes, W.blouse, 7, 'war_misc_shirt11f'],
+    [slot.LegsClothes, W.longSkirt, 0, 'war_misc_skirt08a'],
+    [slot.Feet, W.shoes, 3, 'common_shoes_02'],
+    [slot.Cloak1, W.formalCloak, 4],
+  ] }],
+  [flatId(184, 8), null], // underwear
+  [flatId(184, 9), null], // corset and open skirt
+  [flatId(184, 10), null], // underwear and tall boots
+  [flatId(184, 23), { cut: 'pants', clothes: [
+    [slot.ChestClothes, W.blouse, 4, 'war_misc_shirt04a'],
+    [slot.LegsClothes, W.casualPants, 9, 'war_misc_trsrs_02d'],
+    [slot.Feet, W.tallBoots, 5, 'war_misc_boots_01a'],
+  ] }],
+  [flatId(184, 26), null], // tankard
+  [flatId(184, 28), { cut: 'skirt', clothes: [
+    [slot.ChestClothes, W.blouse, 6, 'war_misc_shirt05b'],
+    [slot.LegsClothes, W.longSkirt, 9, 'war_misc_skirt12d'],
+    [slot.Feet, W.shoes, 3, 'common_shoes_02'],
+  ] }],
+  [flatId(184, 29), { cut: 'skirt', clothes: [
+    [slot.ChestClothes, W.blouse, 2, 'war_misc_shirt02a'],
+    [slot.LegsClothes, W.longSkirt, 0, 'war_misc_skirt08a'],
+    [slot.Feet, W.shoes, 3, 'common_shoes_02'],
+  ] }],
+  [flatId(184, 33), { cut: 'skirt', clothes: [
+    [slot.ChestClothes, W.blouse, 7, 'war_misc_shirt11f'],
+    [slot.LegsClothes, W.longSkirt, 4, 'war_misc_skirt12e'],
+    [slot.Feet, W.shoes, 3, 'common_shoes_02'],
+  ] }],
+]);
 
 /** The dyes (characters/dyes.js DYE_COLORS: Blue 0, Grey 1, Red 2, Dark Brown 3, Purple 4, Light Brown 5, White 6,
  *  Aquamarine 7, Yellow 8, Green 9), as a role wears them. */
@@ -192,16 +272,18 @@ export const WARDROBE_ROLES = Object.freeze({
     cloak: 0.6,
     formal: 0.05,
     male: {
+      robe: { w: 30, robe: [M.plainRobes], feet: [M.boots] },
       pants: {
-        w: 100,
+        w: 70,
         top: [...M.longShirts, M.shortTunic, M.openTunic, M.vest],
         legs: [M.breeches, M.casualPants],
         feet: [M.tallBoots, M.tallBoots, M.boots],
       },
     },
     female: {
+      robe: { w: 25, robe: [W.plainRobes], feet: [W.boots] },
       pants: {
-        w: 75,
+        w: 50,
         top: [...W.longShirts, W.vest, W.openTunic],
         legs: [W.casualPants, W.tights],
         feet: [W.tallBoots, W.tallBoots, W.boots],
@@ -557,7 +639,7 @@ export function npcHintOf(look) {
 /** The key a hint adds to a body's (net/peer/peerBodies.js peerBodyKey): two people in the same garments are two bodies. */
 export const npcKeyOf = (look) => {
   const n = npcHintOf(look);
-  return n ? `|npc${n.seed}.${n.tier}.${n.lo}${n.hi}` : '';
+  return n ? `|npc${n.seed}.${n.tier}.${n.lo}${n.hi}${n.crowdFace != null ? '|crowd' + n.crowdFace : ''}${n.role ? '|' + n.role + '.' + n.cut : ''}${n.spriteArchive ? '|flat' + n.spriteArchive : ''}${n.flatWardrobe != null ? '|wardrobe' + n.flatWardrobe : ''}${n.faceSpriteArchive ? '|portrait' + n.faceSpriteArchive : ''}${n.sailorColors != null ? '|ship' + n.sailorColors : ''}${n.enemyCut ? '|enemy' + n.enemyCut : ''}${n.spriteKit != null ? '|kit' + n.spriteKit : ''}${n.watchTown != null ? '|watch' + n.watchTown : ''}${n.sailorTemplates ? '|work' + n.sailorTemplates.join(',') : ''}${n.fabric || n.hairColor || n.face ? '|' + [n.fabric, n.hairColor, n.face].join('/') : ''}` : '';
 };
 
 /**
@@ -577,12 +659,182 @@ export function npcGarmentPick(n, piece) {
  *  its worn list is the item map's call for every look, an NPC's and a player's alike, by the viewer's Beast Footwear
  *  and Beast Helmets switches (mwItemMap.js beastCut, BEAST-BOOTS). */
 export const WARDROBE_BEAST_RACES = Object.freeze(['Khajiit', 'Argonian']);
-/** The worn list (mwItemMap.js dfWornEquipment's) with each garment's picks - the armour as it was. @param {any[]} worn @param {any} n */
-export function withNpcPicks(worn, n) {
-  return worn.map((p) => (p.kind === 'clothing' ? { ...p, ...npcGarmentPick(n, p) } : p));
+// Westly garments chosen against the front frames of the walking sprites.
+const SPRITE_CLOTHING = {
+  391: { shirt: ['05a', '05b'], pants: ['03a', '03c'] },
+  392: { shirt: ['08a', '03b'], skirt: ['08a', '03b'] },
+  393: { shirt: ['11f', '02b'], skirt: ['03a', '12d'] },
+  394: { robe: ['mlsnd_robe_02z', 'mlsnd_robe_02y'] },
+  395: { shirt: ['10a', '05b'], skirt: ['05b', '12a'] },
+  396: { shirt: ['12e', '09a'], skirt: ['09b', '12e'] },
+  397: { robe: ['mlsnd_robe_02x', 'mlsnd_robe_02'] },
+  451: { robe: ['mlsnd_robe_02x'] },
+  452: { shirt: ['10d', '05b'], skirt: ['05b', '03a'] },
+  453: { shirt: ['03a'], skirt: ['12e', '02a'] },
+  454: { shirt: ['12e', '09a'], skirt: ['08a', '12h'] },
+  455: { robe: ['mlsnd_robe_02z', 'mlsnd_robe_02y'] },
+  456: { shirt: ['05b', '10d'], skirt: ['03b', '12h'] },
+};
+
+// The letter on a Westly set identifies its matching weave across separate CLOT records.
+function clothierSet(n, race) {
+  const h = wmix(n.seed ^ 0x734b);
+  const variant = (letters) => letters[h % letters.length];
+  const { Shirt, Pants, Shoes, Skirt, Robe } = MW_CLOTHING_TYPE;
+  if (n.enemyCut) {
+    // Select coordinated colorways from Westly's Fine Clothiers, including
+    // the layers that show around armor.
+    const palettes = {
+      orc: [['06b', '07a'], ['02d', '03c'], ['01a', '01e']],
+      orcShaman: [['04a', '08b'], ['02b', '03e'], ['01a', '01e']],
+      raider: [['06a', '07a'], ['02a', '03f'], ['01a', '01e']],
+      soldier: [['03b', '09a'], ['02a', '03e'], ['01b', '01e']],
+      arcane: [['04a', '08a'], ['02c', '03e'], ['01b', '01e'], ['mlsnd_robe_02', 'mlsnd_robe_02z']],
+      scout: [['04b', '11g'], ['03d', '03e'], ['01b', '01e']],
+      ranger: [['05a', '06b'], ['02d', '03f'], ['01a', '01e']],
+      traveller: [['06a', '09a'], ['02a', '03a'], ['01a', '01e']],
+      vampire: [['11e', '04a'], ['02b', '03e'], ['01b', '01e']],
+    };
+    const cloth = Object.hasOwn(palettes, n.enemyCut) ? palettes[n.enemyCut] : null;
+    if (cloth) {
+      const [tops, trousers, boots, robes] = cloth;
+      const top = variant(tops);
+      return { [Shirt]: 'misc_shirt' + top, [Skirt]: 'misc_skirt' + top,
+        [Pants]: 'misc_trsrs_' + variant(trousers), [Shoes]: 'misc_boots_' + variant(boots),
+        ...(robes ? { [Robe]: variant(robes) } : {}) };
+    }
+  }
+  if (n.watchTown != null) {
+    const [shirt, trousers] = [['05a', '02d'], ['06a', '02a'], ['08a', '02c'], ['09a', '02b']][wmix(n.watchTown) % 4];
+    return { [Shirt]: 'misc_shirt' + shirt, [Pants]: 'misc_trsrs_' + trousers };
+  }
+  const sprite = SPRITE_CLOTHING[n.spriteArchive];
+  if (sprite?.robe) return { [Robe]: variant(sprite.robe), [Shoes]: 'mlsnd_boot_02' };
+  if (sprite?.shirt) return {
+    [Shirt]: 'misc_shirt' + variant(sprite.shirt),
+    [Shoes]: 'highelf_boot_01' + variant('abcd'),
+    ...(sprite.skirt ? { [Skirt]: 'misc_skirt' + variant(sprite.skirt) } : {}),
+    ...(sprite.pants ? { [Pants]: 'misc_trsrs_' + variant(sprite.pants) } : {}),
+  };
+  if (n.role === 'sailor') return {
+    [Shirt]: 'misc_shirt' + (n.sailorColors == null ? variant(['05a', '06a', '08a', '09a'])
+      : variant([['05a', '06b'], ['06a', '09a'], ['08a', '02b'], ['09a', '07b']][n.sailorColors & 3])),
+    [Pants]: 'misc_trsrs_' + variant(['02a', '02c', '03a', '03f']), [Shoes]: 'highelf_boot_01' + variant('abcd'),
+  };
+  if (n.fabric === 'greenApron') return { [Shirt]: 'misc_shirt05a', [Pants]: 'blacksmith_apron01', [Shoes]: 'misc_boots_01b' };
+  const fabric = {
+    blue: ['08a', ''], green: ['05a', 'x'], red: ['02a', 'z'],
+    violet: ['04a', null], purple: ['04a', null], gray: ['03b', null],
+    grey: ['03b', null], brown: ['06a', 'y'], black: ['04b', null],
+  }[n.fabric];
+  if (fabric && n.role !== 'smith' && n.role !== 'fighter' && n.role !== 'knight') {
+    const [cloth, robe] = fabric;
+    if (n.cut !== 'robe') return {
+      [Shirt]: 'misc_shirt' + cloth, [Skirt]: 'misc_skirt' + cloth,
+      [Pants]: 'misc_trsrs_' + variant(['02a', '02c', '03a']), [Shoes]: 'highelf_boot_01' + variant('abcd'),
+    };
+    if (robe !== null && n.role !== 'noble' && race !== 'Khajiit')
+      return { [Robe]: 'mlsnd_robe_02' + robe, [Shoes]: 'mlsnd_boot_02' };
+  }
+  if (n.cut === 'robe') {
+    if (race === 'Khajiit') return { [Robe]: 'khajiit_robe_01' + variant('abcdefg') };
+    if (n.role === 'noble') {
+      const v = variant(['01', '02', '03']);
+      return { [Robe]: 'barenziah_robe' + v, [Shoes]: 'barenziah_shoe' + v };
+    }
+    if (n.role === 'priest' || n.role === 'scholar') {
+      const v = variant('abcd'), quality = n.role === 'priest' ? '02' : '01';
+      return { [Robe]: 'highelf_robe_' + quality + v, [Shoes]: 'highelf_boot_' + quality + v };
+    }
+    if (n.role === 'traveller') return { [Robe]: 'mlsnd_robe_01x', [Shoes]: 'mlsnd_boot_01' };
+    if (race === 'Redguard' && n.tier > 0) return { [Robe]: 'rdgrd_robe_' + variant(['01', 'a', 'b', 'c']) };
+    return { [Robe]: 'mlsnd_robe_02' + variant(['', 'x', 'y', 'z']), [Shoes]: 'mlsnd_boot_02' };
+  }
+  const townBoots = 'highelf_boot_01' + variant('abcd');
+  if (n.role === 'smith' || (n.role === 'tradesman' && n.cut === 'pants' && wmix(h) % 4 === 0)) {
+    return { [Shirt]: 'blacksmith_shirt01' + variant(['', 'a', 'b', 'c', 'd', 'e']),
+      [Pants]: 'blacksmith_apron' + variant(['01', '01a', '02', '02a']), [Shoes]: townBoots };
+  }
+  if (n.role === 'commoner' || n.role === 'tradesman') {
+    const v = '12' + variant('abcdefgh');
+    return { [Shirt]: 'misc_shirt' + v, [Skirt]: 'misc_skirt' + v,
+      [Pants]: 'misc_trsrs_' + variant(['02a', '02b', '02c', '02d']), [Shoes]: townBoots };
+  }
+  if (n.cut === 'skirt') {
+    const v = n.role === 'merchant' ? '11' + variant('abcdefgh') : variant(['02a','03b','04a','05b','06a','08b','09a','10d']);
+    // Some skinned Westly shoes bind only the right foot on our rig. Use the fitted Summerset pair instead.
+    return { [Shirt]: 'misc_shirt' + v, [Skirt]: 'misc_skirt' + v, [Shoes]: townBoots };
+  }
+  if (n.role === 'rogue' || n.role === 'fighter' || n.role === 'knight') return {};
+  const v = variant('abde');
+  return { [Shirt]: 'misc_shirt01' + v, [Pants]: 'misc_trsrs_01a', [Shoes]: 'misc_boots_01' + v };
 }
+
+/** Civilian clothes use the same set throughout a look. Missing plugin records resolve through the normal dye and tier. */
+export function withNpcPicks(worn, n, race = '') {
+  const flatClothes = FLAT_WARDROBE.get(n.flatWardrobe)?.clothes;
+  if (flatClothes) return worn.map(piece => {
+    const record = flatClothes.find(([, templateIndex]) => templateIndex === piece.templateIndex)?.[3];
+    return piece.kind === 'clothing' && record && !piece.mwRecord ? { ...piece, mwRecord: record } : piece;
+  });
+  const set = (n.enemyCut || n.watchTown != null || n.role === 'smith' || n.role === 'sailor' || Object.hasOwn(WARDROBE_ROLES, n.role)) ? clothierSet(n, race) : {};
+  // Westly's trousers can leave an open seam between greaves and boots.
+  const wearsGreaves = n.enemyCut && worn.some(piece => piece.kind === 'armor' && piece.templateIndex === ARMOR_ENUM.Greaves);
+  return worn.map(piece => {
+    if (piece.kind !== 'clothing') return piece;
+    const useSet = n.role !== 'sailor' || n.sailorTemplates?.includes(piece.templateIndex);
+    const type = DF_CLOTHING_ROWS[piece.name]?.type;
+    const record = useSet && !piece.mwRecord && !piece.name?.endsWith('Cloak') &&
+      !(wearsGreaves && type === MW_CLOTHING_TYPE.Pants) && set[type];
+    return { ...piece, ...npcGarmentPick(n, piece), ...(record ? { mwRecord: 'war_' + record } : {}) };
+  });
+}
+/** Multiply the race's proportions once at build time, with the same scale for skin and equipment. */
+export function npcFrameOf({ seed }) {
+  return {
+    width: 0.92 + 0.18 * wmix(seed ^ 0x72696273) / 0xffffffff,
+    height: 0.95 + 0.10 * wmix(seed ^ 0x74616c6c) / 0xffffffff,
+  };
+}
+
 /** The head and the hair a hint walks (formats/morrowind/mwFirstPerson.js playerBodyRows `walk`), each on its own. @param {any} n */
-export const npcFaceOf = (n) => ({ head: wmix(n.seed ^ 0x4ead5eed), hair: wmix(n.seed ^ 0x4a12b0b5) });
+export const npcFaceOf = (n) => ({
+  head: wmix(n.seed ^ 0x4ead5eed),
+  hair: wmix(n.seed ^ 0x4a12b0b5),
+  ...(Number.isSafeInteger(n.crowdFace) && n.crowdFace >= 0 ? { head: n.crowdFace, crowdFace: n.crowdFace } : {}),
+  ...((n.faceSpriteArchive ?? n.spriteArchive) ? { spriteArchive: n.faceSpriteArchive ?? n.spriteArchive } : {}),
+  ...(n.hairColor ? { hairColor: n.hairColor } : {}),
+  ...(n.face ? { face: n.face } : {}),
+});
+
+/** @param {{role?: string, gender?: string, seed: number, caption?: string, archive?: number, record?: number}} o */
+export function dressFlatPerson({ role, gender, seed, caption = '', archive = 0, record = 0 }) {
+  const text = caption.toLowerCase();
+  const cut = role === 'smith' || (archive === 182 && record === 2) || /\b(?:pants|breeches|tunic|coat)\b/.test(text) ? 'pants'
+    : /\b(?:robe|cowled|hooded|monk)\b/.test(text) ? 'robe'
+    : /\b(?:gown|dress)\b/.test(text) ? 'robe' : null;
+  const dress = dressPerson({ role, gender, seed, cut });
+  const fabric = /\b(?:in |wearing |a )(blue|green|red|violet|purple|gray|grey|brown|black)\b|\b(blue|green|red|black)[- ](?:cloaked|cowled)\b/.exec(text);
+  const hair = /\b(?:blond[e]?|fair[- ]haired|fair[- ]bearded)\b/.test(text) ? '#d7ae68'
+    : /\b(?:white[- ]haired|white[- ]bearded)\b/.test(text) ? '#c8c2b7'
+    : /\b(?:red[- ]haired|red[- ]headed)\b/.test(text) ? '#ad522c'
+    : /\b(?:brunette|brown[- ]haired)\b/.test(text) ? '#503124'
+    : /\bdark[- ]haired\b/.test(text) ? '#161319' : null;
+  const face = /\bbald\b/.test(text) ? 'bald'
+    : /\b(?:bearded|beard)\b/.test(text) ? 'bearded'
+    : /\b(?:old|crone|wizened)\b/.test(text) ? 'older' : null;
+  const paintedFabric = archive === 182 && record === 2 ? 'greenApron' : null;
+  if (!fabric && !hair && !face && !paintedFabric) return dress;
+  return { ...dress, npc: { ...dress.npc, fabric: paintedFabric ?? fabric?.[1] ?? fabric?.[2] ?? null, hairColor: hair, face } };
+}
+
+/** A sailor's clothing fills empty slots so equipment and appearance overrides can travel with them. */
+export function sailorDress(items, gender, seed) {
+  const dress = dressPerson({ role: 'sailor', gender, seed, cut: 'pants' });
+  const occupied = new Set(items.map(item => item.equipSlot));
+  const clothes = dress.items.filter(item => !occupied.has(item.equipSlot));
+  return { items: [...items, ...clothes], npc: { ...dress.npc, sailorTemplates: clothes.map(item => item.templateIndex) } };
+}
 
 /**
  * DRESS A PERSON: `role` one of WARDROBE_ROLES (an unknown one the commoner's), `gender` 'male' or 'female', `seed` theirs
@@ -592,7 +844,8 @@ export const npcFaceOf = (n) => ({ head: wmix(n.seed ^ 0x4ead5eed), hair: wmix(n
  * @param {{ role?: string, gender?: string, seed: number, cut?: string|null }} o
  */
 export function dressPerson({ role = 'commoner', gender = 'male', seed, cut = null }) {
-  const name = Object.prototype.hasOwnProperty.call(WARDROBE_ROLES, role) ? role : 'commoner';
+  const wardrobeRole = role === 'smith' || role === 'sailor' ? 'tradesman' : role;
+  const name = Object.hasOwn(WARDROBE_ROLES, wardrobeRole) ? wardrobeRole : 'commoner';
   const R = WARDROBE_ROLES[name];
   const female = gender === 'female';
   const C = female ? R.female : R.male;
@@ -651,7 +904,7 @@ export function dressPerson({ role = 'commoner', gender = 'male', seed, cut = nu
   // the feet: the armour's boots where the kit gave them (one slot - Daggerfall's Feet), else the cut's shoes
   if (!armor.some((it) => it.equipSlot === EQUIP_SLOTS.Feet))
     items.push({ templateIndex: pickOf(S.feet, wmix(s ^ 0xc3)), group, equipSlot: EQUIP_SLOTS.Feet, dye: dye(0xd3) });
-  if (chance(R.cloak, wmix(s ^ 0xc10a))) {
+  if (!(name === 'traveller' && k === 'robe') && chance(R.cloak, wmix(s ^ 0xc10a))) {
     const formal = chance(R.formal, wmix(s ^ 0xf0a1));
     const cloak = female ? (formal ? W.formalCloak : W.casualCloak) : formal ? M.formalCloak : M.casualCloak;
     items.push({
@@ -662,7 +915,7 @@ export function dressPerson({ role = 'commoner', gender = 'male', seed, cut = nu
     });
   }
   items.push(...armor);
-  return { items, npc: npcHint(s, tier, lo, hi), role: name, cut: k, tier };
+  return { items, npc: { ...npcHint(s, tier, lo, hi), role: role === 'smith' || role === 'sailor' ? role : name, cut: k }, role: name, cut: k, tier };
 }
 
 /**

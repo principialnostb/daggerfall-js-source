@@ -260,3 +260,26 @@ test('AUDIT 68 S16-sky-dead-uniforms / S16-classic-max-lights-dup / S16-facesbou
   assert.doesNotMatch(air, /this\._black = |this\._zeroWind = /, 'two fields nothing read');
   assert.match(air, /gl\.bindTexture\(gl\.TEXTURE_2D, this\.frame \? this\.frame\.prevDepth : null\);/, 'the contact unit: one binding, on or off');
 });
+
+test('the resolve compares this frame\'s depth before and after the field only when a snapshot was taken', () => {
+  const { calls, canvas } = recordingGl({ TEXTURE5: 1005, TEXTURE6: 1006 });
+  const r = new Renderer(canvas);
+  r.setLightingLane(EL_LANE);
+  r.setAir(true);
+  for (const snapshot of [true, false]) {
+    r.beginFrame(I, I, new Float32Array([0, 1, 0]), WORLD_FRAME);
+    if (snapshot) assert.equal(r.snapshotAoDepth(), true);
+    const frame = r.air.frame;
+    calls.length = 0;
+    r.drawScreenQuad({ id: 'hud' }, { x: 0, y: 0, w: 10, h: 10 });
+    const flag = calls.find(c => c[0] === 'uniform1i' && c[1] === 'uHasGrassDepth');
+    assert.equal(flag[2], Number(snapshot));
+    if (snapshot) {
+      for (const [unit, texture] of [[1005, frame.depth], [1006, frame.aoDepth]]) {
+        const bind = calls.findIndex((c, i) => c[0] === 'activeTexture' && c[1] === unit
+          && calls[i+1]?.[0] === 'bindTexture' && calls[i+1][2] === texture);
+        assert.ok(bind > calls.indexOf(flag));
+      }
+    }
+  }
+});

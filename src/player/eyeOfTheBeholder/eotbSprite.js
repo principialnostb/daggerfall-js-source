@@ -262,7 +262,7 @@ export function worldOrderLayered(image) {
  * fetches and decodes.
  */
 export async function decodeSprite(url, { own = true } = {}) {
-  if (isLayeredKey(url)) return worldOrderLayered(await decodeLayered(url, decodePng, { picture: decodeServedPng }));   // WORN-ARMOUR: composed from its strip
+  if (isLayeredKey(url)) return worldOrderLayered(await decodeLayered(url, decodePng, { picture: decodeServedPng, basePicture: decodeServedPng }));   // WORN-ARMOUR: composed from its strip
   // `own: false` - a horse that wears a mount look bought with Aurum - takes the game's picture, never the player's
   return worldOrderColors((own ? await replacedSprite(url) : null) ?? (await decodeServedPng(url)), { owned: true });   // PERF-PEERS5: the decode is this door's alone - turned in its own bytes
 }

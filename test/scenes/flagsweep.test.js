@@ -167,8 +167,8 @@ test('FS1: the melee/arrow clauses are retired, and the tree contradicts them', 
   // no cite could move) left the swing as watch -> civilians with the
   // shipped comment still claiming world.js:"proj, view, wxEye32, undefined".."renderer.markForeignPass();"'s order, green.
   for (const [file, foeTargets] of [
-    ['src/scenes/world.js', /foeTargets: \[\.\.\.\[\.\.\.exteriorFoes\.foes, \.\.\.cityGuards\.guards\]/],   // DUEL1: the pools, then my duel opponent's body
-    ['src/scenes/exterior.js', /foeTargets: exteriorFoePool\(\)\.filter\(\(t\) => !t\.dead && t\.ai\)/],
+    ['src/scenes/world.js', /foeTargets: \[\.\.\.arrowFoeTargets\(\[\.\.\.exteriorFoes\.foes, \.\.\.cityGuards\.guards\]\)/],   // DUEL1: the pools, then my duel opponent's body
+    ['src/scenes/exterior.js', /foeTargets: arrowFoeTargets\(exteriorFoePool\(\)\)/],
   ]) {
     const s = read(file);
     const at = s.indexOf('const guardHitSound = (g) =>');

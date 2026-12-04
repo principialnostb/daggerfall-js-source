@@ -85,16 +85,18 @@ test('back shield holds only covered cloak vertices at rest and preserves free h
   assert.equal(held, 3);
   for (let i = 0; i < 3; i++) {
     assert.equal(pos[i * 3], base[i * 3], 'covered vertex keeps fitted X');
-    assert.equal(pos[i * 3 + 1], base[i * 3 + 1] + 1.38, 'covered vertex is moved to the body side of the shield surface with clearance');
+    assert.equal(pos[i * 3 + 1], Math.fround(base[i * 3 + 1] + 1.38), 'covered vertex is moved to the body side of the shield surface with clearance');
     assert.equal(pos[i * 3 + 2], base[i * 3 + 2], 'covered vertex keeps fitted Z');
   }
   assert.deepEqual(Array.from(prev.slice(0, 9)), Array.from(pos.slice(0, 9)), 'covered vertices have no stale Verlet velocity');
+  assert.equal(pos[10], base[10] + 2, 'the uncovered hem keeps its position when the footprint is applied');
+  assert.equal(prev[10], base[10] + 1, 'the uncovered hem keeps its velocity when the footprint is applied');
   assert.equal(stepCloakPhysics(piece, 1 / 30, 0), true, 'the simulation continues while the shield is stowed');
   for (let i = 0; i < 3; i++) {
-    assert.equal(pos[i * 3 + 1], base[i * 3 + 1] + 1.38, 'the resolved shield clearance survives the next cloth step');
+    assert.equal(pos[i * 3 + 1], Math.fround(base[i * 3 + 1] + 1.38), 'the resolved shield clearance survives the next cloth step');
   }
-  assert.equal(pos[10], base[10] + 2, 'the uncovered hem remains dynamic');
-  assert.equal(prev[10], base[10] + 1, 'the uncovered hem keeps its Verlet history');
+  assert.notEqual(pos[10], base[10] + 2, 'the uncovered hem advances with the next cloth step');
+  assert.equal(prev[10], base[10] + 2, 'the free vertex remembers its previous position');
 });
 
 test('multiple back-sheathed gear surfaces keep the cloak wave from crossing weapon and scabbard', () => {
@@ -168,7 +170,15 @@ test('GPU skin stream restreams only the skinned cloak row after physics changes
   const updates = restreamMovedRows(layout, lanesOf);
   assert.equal(updates.length, 1, 'only the changed cloak row is uploaded');
   assert.equal(updates[0].offset, 0);
-  assert.notDeepEqual(Array.from(updates[0].data), Array.from(packed.stream), 'the GPU receives the simulated positions and normals');
+  assert.equal(layout.mutablePositions, true);
+  assert.equal(updates[0].positionsOnly, true);
+  assert.equal(updates[0].data.length, piece.indices.length * 6);
+  const expected = [];
+  for (const v of piece.indices) {
+    expected.push(...piece.batch.positions.subarray(v * 3, v * 3 + 3), ...piece.batch.normals.subarray(v * 3, v * 3 + 3));
+  }
+  assert.deepEqual(Array.from(updates[0].data), expected, 'only the solved positions and normals are streamed');
+  assert.ok(updates[0].data.byteLength < packed.stream.byteLength);
   assert.deepEqual(restreamMovedRows(layout, lanesOf), [], 'the same state is not uploaded twice');
 });
 

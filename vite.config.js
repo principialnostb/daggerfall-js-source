@@ -1,8 +1,10 @@
 import { defineConfig } from 'vite';
-import { execFileSync } from 'node:child_process';
+import { devAssetWatch } from './scripts/devAssetWatch.mjs';
+import { ensureWolfMantleAssets } from './scripts/wolfMantleAssets.mjs';
 import { createCosmeticsHost } from './app/lib/cosmeticsServer.mjs';
-import { createReadStream, readdirSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { landingHtml, readBuildSha } from './scripts/landingHtml.mjs';
 import { studioArtIndex } from './scripts/studioArtIndex.mjs';
 import { devLazyUrlGlobs } from './scripts/devLazyUrlGlobs.mjs';   // LOAD-STALL 3: the dev server's URL globs without a request per file   // STUDIO1: the studio's listing, served and built from the folder
@@ -19,7 +21,7 @@ function wolfMantleAssets() {
     name: 'wolf-mantle-assets',
     configResolved(config) {
       if (config.isWorker || config.isPreview) return;
-      execFileSync(process.execPath, ['tools/skyrim/importWolfCloak.mjs', '--from-source'], { cwd: config.root, stdio: 'inherit' });
+      ensureWolfMantleAssets(config.root, config.cacheDir);
     },
   };
 }
@@ -42,7 +44,10 @@ function floraPlaygroundAlias() {
 // Dev-only: serve ARENA2 game data at /arena2/*. The data is freeware but
 // never committed or bundled (Port-Doctrine); builds contain no game files.
 function arena2DevServer() {
-  const root = process.env.ARENA2_PATH || '/home/claude/dfdata/arena2';
+  const local = new URL('./ARENA2/', import.meta.url);
+  const root = process.env.ARENA2_PATH || (existsSync(new URL('ARCH3D.BSA', local))
+    ? fileURLToPath(local)
+    : '/home/claude/dfdata/arena2');
   // ARENA2 FOLDERS IN THE WILD ARE MIXED CASE. The retail data was
   // written on a filesystem that did not care, and real installs prove
   // it: the DaggerfallSetup build carries INVE00I0.img beside
@@ -207,7 +212,12 @@ function buildTagMeta() {
 // custom domain (daggerfalljs.dev, U64) without a rebuild.
 export default defineConfig({ worker: { format: "es" },
   base: './',
+  // Client modules use native ESM. Discover third-party imports on demand instead
+  // of crawling every production and art-tool entry before the first page response.
+  optimizeDeps: { entries: [] },
   server: {
+    // Scratch contains generated diagnostics, release outputs and nested worktrees.
+    watch: { ignored: ['**/.proving-ground/**', '**/.claude/worktrees/**', '**/.dream-*/**', '**/scratch/**'] },
     host: '0.0.0.0',
     allowedHosts: true,
   },
@@ -385,5 +395,5 @@ export default defineConfig({ worker: { format: "es" },
       },
     },
   },
-  plugins: [wolfMantleAssets(), devLazyUrlGlobs(), arena2DevServer(), localMorrowindDevServer(), cosmeticsDevHost(), buildTagMeta(), landingHtml(), studioArtIndex(), firstVisitPinsPlugin(), floraPlaygroundAlias(), noImportedTopLevelAwait()],
+  plugins: [wolfMantleAssets(), devAssetWatch(), devLazyUrlGlobs(), arena2DevServer(), localMorrowindDevServer(), cosmeticsDevHost(), buildTagMeta(), landingHtml(), studioArtIndex(), firstVisitPinsPlugin(), floraPlaygroundAlias(), noImportedTopLevelAwait()],
 });

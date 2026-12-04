@@ -62,6 +62,7 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { readFbx } from './fbxRead.mjs';
+import { rebuildNormals } from '../src/formats/morrowind/mwCloakPhysics.js';
 import { bakeMesh, objectMaterials } from './fbxMesh.mjs';
 import { mipChain, writeDds } from './meshTexture.mjs';
 import { skinnedMeshesToNif } from './nifWrite.mjs';
@@ -657,6 +658,117 @@ export function shapeWeights(mesh, bind) {
   return { weights, used };
 }
 
+const ramp = (value, start, span) => Math.max(0, Math.min(1, (value - start) / span));
+
+function fittedMesh(mesh, positions) {
+  const normals = mesh.normals.slice();
+  rebuildNormals(positions, mesh.indices, normals, mesh.normals);
+  for (let i = 0; i < positions.length; i += 3) {
+    if (positions[i] === mesh.positions[i] && positions[i + 1] === mesh.positions[i + 1] && positions[i + 2] === mesh.positions[i + 2]) {
+      normals[i] = mesh.normals[i];
+      normals[i + 1] = mesh.normals[i + 1];
+      normals[i + 2] = mesh.normals[i + 2];
+    }
+  }
+  return { ...mesh, positions, normals };
+}
+
+/** Clearance for the green Nord outfit on the Better Bodies shoulders and calves. */
+function fitNordGreenOutfit(mesh, paint) {
+  if (!['shoulders_nord3', 'tunic_nord3', 'skirt_redguard2'].includes(paint)) return mesh;
+  const positions = mesh.positions.slice();
+  for (let i = 0; i < positions.length; i += 3) {
+    const [x, y, z] = positions.slice(i, i + 3);
+    if (paint === 'shoulders_nord3' || paint === 'tunic_nord3') {
+      // The vest and shoulder panel touch at the seam, so both need the same offset there.
+      const shoulder = ramp(Math.abs(x), 6, 4) * ramp(z, 102, 10);
+      positions[i] += Math.sign(x) * (-1.6 + 2.5 * ramp(Math.abs(x), 8, 14)) * shoulder;
+      const backEase = y < 0 ? (0.24 + 0.16 * (1 - ramp(Math.abs(x), 3, 5))) * ramp(z, 99, 10) : 0;
+      const shoulderCap = shoulder * (1 - ramp(Math.abs(x), 17, 7));
+      positions[i + 1] = y * (1 + 0.31 * shoulder + 0.22 * shoulderCap + backEase * (1 - shoulder));
+      positions[i + 2] += 1.1 * shoulder + 2.4 * shoulderCap;
+    } else if (paint === 'skirt_redguard2' && z < 30) {
+      positions[i + 2] += 4 * ramp(z, 18, 11);
+    } else if (paint === 'skirt_redguard2' && z > 50 && z < 78) {
+      const ease = 1 + 0.09 * (1 - ramp(z, 52, 26));
+      positions[i] = x * ease;
+      positions[i + 1] = y * ease;
+    }
+    if (paint === 'skirt_redguard2' && z > 30 && z < 65) {
+      const lower = ramp(z, 30, 10) * (1 - ramp(z, 46, 19));
+      positions[i] *= 1 + 0.13 * lower;
+      positions[i + 1] *= 1 + 0.53 * lower;
+    }
+  }
+  return fittedMesh(mesh, positions);
+}
+
+/** Fit the close-cut panels in the authored bind, before they follow the wearer. */
+export function fitTownsfolkOutfit(mesh, archive, paint) {
+  if (archive === 387) return fitNordGreenOutfit(mesh, paint);
+  const fittedTunic = [385, 386, 388, 389, 390].includes(archive);
+  if (!fittedTunic && ![381, 382, 383, 398].includes(archive)) return mesh;
+  const positions = mesh.positions.slice();
+  let changed = false;
+  for (const island of islandsOf(mesh)) {
+    const cls = islandClass(island);
+    for (const v of island.verts) {
+      const at = v * 3;
+      const [x, y, z] = positions.slice(at, at + 3);
+      const ax = Math.abs(x);
+      if (archive <= 383 && cls.startsWith('leg:') && island.max[2] < 12) {
+        // Reprofile the flared ends as a band around the ankle.
+        const angle = Math.atan2((y - 1.7) / 1.28, ax - 6);
+        const lower = 1 - ramp(z, 5.4, 4.8);
+        positions[at] = Math.sign(x) * (6 + Math.cos(angle) * (3.15 + 0.28 * lower));
+        positions[at + 1] = 1.05 + 0.8 * lower + Math.sin(angle) * (3.55 + 0.45 * lower);
+      } else if ((archive === 381 || archive === 383) && (cls === 'skirt' || cls === 'torso' || cls.startsWith('arm:'))) {
+        const ribs = ramp(z, 94, 12) * ramp(ax, 4, 8);
+        positions[at] = x * (1 + 0.07 * ribs);
+        positions[at + 1] = y * (1 + 0.23 * ramp(z, 96, 14) + 0.12 * ribs);
+        // Bring the shoulder cap forward and up with the adjoining sleeve;
+        // the centre of the V stays at its painted neckline.
+        const shoulder = ramp(ax, 5, 5) * ramp(z, 99, 9) * (1 - ramp(ax, 17, 7));
+        positions[at + 1] += 0.25 * y * shoulder;
+        positions[at + 2] += 1.1 * ramp(ax, 7, 7) * ramp(z, 108, 7) + 1.1 * shoulder;
+      } else if (cls === 'hood' && (archive === 388 || archive === 389 || archive === 398)) {
+        // Leave the front opening intact. The back and sides need room for different heads.
+        const back = ramp(-y, 0, 7);
+        positions[at] = x * (1 + 0.16 * back);
+        positions[at + 1] = y - 2.8 * back;
+      } else if (fittedTunic && (cls === 'torso' || cls === 'skirt' || (archive === 385 && cls.startsWith('arm:')))) {
+        const sleeve = cls.startsWith('arm:') ? 1 - ramp(ax, 17, 7) : 1;
+        const shoulder = ramp(ax, 5, 9) * ramp(z, 99, 8) * sleeve;
+        const rim = ramp(ax, 13, 8);
+        // Bring the flared tips around the upper arm while leaving the collar in place.
+        const edge = rim * ramp(z, 101, 9) * sleeve;
+        positions[at] -= Math.sign(x) * 3.6 * edge;
+        positions[at + 1] = y * (1 + 0.46 * shoulder);
+        positions[at + 2] += (2.8 * ramp(z, 108, 10) - 1.0) * shoulder - 4.2 * edge;
+        if (cls === 'skirt') {
+          const armhole = ramp(ax, 9, 6) * ramp(z, 99, 10) * (1 - ramp(z, 115, 5));
+          positions[at] += Math.sign(x) * 1.3 * armhole;
+        }
+      } else if (archive === 398 && (cls === 'torso' || cls.startsWith('arm:'))) {
+        const panel = ramp(z, 93, 9) * (1 - ramp(z, 112, 8));
+        const shoulderSeam = ramp(ax, 4, 5) * ramp(z, 104, 9);
+        const outerSleeve = ramp(ax, 13, 6);
+        positions[at] += Math.sign(x) * 2.3 * shoulderSeam * (1 - outerSleeve);
+        positions[at + 1] = y * (1 + 0.25 * outerSleeve) + 4.0 * ramp(y, 0, 7) * panel * (1 - outerSleeve)
+          - 1.9 * ramp(-y, 0, 6) * (1 - outerSleeve)
+          + 3.2 * ramp(y, 0, 4) * shoulderSeam;
+      } else if (archive === 398 && cls === 'skirt') {
+        const hem = 1 - ramp(z, 25, 24);
+        const stride = ramp(z, 19, 17) * (1 - ramp(z, 45, 25));
+        positions[at] = x * (1 + 0.12 * hem + 0.17 * stride);
+        positions[at + 1] = y * (1 + 0.45 * stride) - 5.0 * ramp(-y, 0, 6) * hem;
+      }
+      if (positions[at] !== x || positions[at + 1] !== y || positions[at + 2] !== z) changed = true;
+    }
+  }
+  return changed ? fittedMesh(mesh, positions) : mesh;
+}
+
 /** Every bone any outfit rig names, in one order - the NIF's bones are these, at the outfits' bind. */
 const ALL_BONES = [...new Set(Object.values(RIGS).flatMap((r) => r.bones.map((b) => b.name)))];
 
@@ -683,7 +795,8 @@ export function bakeTownsfolk({ source, pngs, skeleton }) {
         );
       const mesh = meshOf(o.object, s.material);
       const { weights, used } = shapeWeights(mesh, bind);
-      return { mesh, texture: textureName(s.paint), name: `Tri Chest ${i}`, weights, used };
+      const fitted = fitTownsfolkOutfit(mesh, o.archive, s.paint);
+      return { mesh: fitted, texture: textureName(s.paint), name: `Tri Chest ${i}`, weights, used };
     });
     const bones = ALL_BONES.filter((n) => shapes.some((s) => s.used.has(n))).map((name) => ({
       name,

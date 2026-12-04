@@ -92,7 +92,7 @@
   {
     "name": "TESA8-template-no-interior",
     "file": "src/world/tamrielDungeons.js",
-    "old": "l.hasDungeon && l.dungeon?.blocks?.length && interiorCount(l) > 0",
+    "old": "l.hasDungeon && l.dungeon?.blocks?.length && l.dungeon.blocks.some((b) => !isBorder(b))",
     "new": "l.hasDungeon && l.dungeon?.blocks?.length",
     "tests": [
       "test/tesa8_lairs.test.js"
@@ -182,7 +182,7 @@
   {
     "name": "TESA8-pool-start-not-interior",
     "file": "src/world/tamrielDungeons.js",
-    "old": "      if (!isBorder(b) && b.isStartingBlock && !pool.seen.has(`i:${b.blockName}`)) {",
+    "old": "      if (!border && b.isStartingBlock && !pool.seen.has(`i:${b.blockName}`)) {",
     "new": "      if (false) {",
     "tests": [
       "test/tesa8_lairs.test.js"

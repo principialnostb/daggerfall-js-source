@@ -20,9 +20,10 @@ plays on every hit; this adds what is left behind. The player tunes it under Set
 - **Marks** (`src/combat/blood/bloodMarks.js`). A fixed ring of oriented quads laid on whatever surface the blood met,
   recycled oldest first: the gore tier sets how many exist before the oldest is reused, not a lifetime. Wall marks run
   down as drips; a walker who treads in blood leaves a few prints. The pool is the host's own binding, ended by name.
-- **The art** (`src/combat/blood/bloodArt.js`) is generated at boot from noise: an atlas of pool, spatter, streak,
-  drip and print shapes in four variants each. Fresh blood varies a little in colour and darkens to a dried brown
-  over `DRY_TIME` (180 s) in eight stages.
+- **Surface art** (`src/combat/blood/bloodSurface.js`). Eight pools, eight smears, twelve splatters and eight mixed
+  marks share one atlas. Its colour and alpha define the stain. Enhanced Lighting reads local density, roughness and
+  normal XY for the wet highlight. Surface and lens marks use 32-texel cells with nearest-neighbour sampling. Surface drips use a coarser 16-texel grid and a sharp silhouette. Drips and prints use the same dark surface material as pools. Fresh marks dry over 180 seconds in eight stages. Drips, footprints, lens drops
+  and the fallback sheet use the procedural art in `src/combat/blood/bloodArt.js`.
 - **Bleeding** (`src/combat/blood/bloodBleed.js`). A foe under half its health (`BLEED_THRESHOLD`) drips every 2 to 5
   seconds, more as it nears death; a dead foe with a corpse lies in a pool that spreads over 12 seconds.
 - **Settings** (`src/combat/blood/bloodSwitch.js`, rows in `src/systems/features.js`): `blood-marks` (marks stay, on),
@@ -34,7 +35,7 @@ plays on every hit; this adds what is left behind. The player tunes it under Set
 - DaggerBlood (Excoriated) is the reference for the feel only: there is no permission to integrate it, so none of
   its code, art or settings text ships, and it has no Mod-Registry row (Mac). Only behavioural facts (thresholds,
   counts, orderings) were read from it.
-- The port ships no blood picture: every pixel is generated at boot.
+- The surface atlas is loaded once per page. Player replacements for the marks sheet use its original UV layout.
 - A blood pool's cost is fixed when it is built and never grows during a fight.
 - Blood on the lens is the port's own; the reference has none.
 

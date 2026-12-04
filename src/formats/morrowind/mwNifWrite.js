@@ -523,6 +523,7 @@ export function skinnedMeshesToNif(shapes, { node, bones, keepV = false }) {
         texture: shape.texture ?? null,
         name: shape.name ?? '',
         alphaTest: shape.alphaTest ?? false,
+        material: shape.material ?? null,
         skin: { bones: shapeSkins[i].map((x) => boneAt.get(x.name)), data: shapeSkins[i].map((x) => x.data) },
       },
       keepV,

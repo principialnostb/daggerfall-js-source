@@ -14,3 +14,7 @@
 export const NPC_FLAT_ARCHIVES = Object.freeze([334, 346, 357, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184]);
 const NPC_FLAT_ARCHIVE_SET = new Set(NPC_FLAT_ARCHIVES);
 export const isNpcFlat = (archive) => NPC_FLAT_ARCHIVE_SET.has(archive);
+
+/** DFO renders the palace guard art in the existing watch uniform. */
+export const isGuardFlat = (archive, record) => (archive === 183 && (record === 2 || record === 3))
+  || (archive === 185 && (record === 2 || record === 3 || record === 4));

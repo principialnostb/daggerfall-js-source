@@ -9,10 +9,11 @@
 //
 // Protocol: in `{ id, url, maxSize }`; out `{ id, width, height, data }` (data transferred) or `{ id, error, unsupported }`
 // - `unsupported` when this browser has no OffscreenCanvas in a worker, and the page decodes on its own thread instead.
+import { prepareArmorBase } from '../../player/eyeOfTheBeholder/layeredArmorBase.js';
 import { resampleRgba, mipFitSize } from '../../formats/resample.js';
 
 globalThis.onmessage = async (ev) => {
-  const { id, url, maxSize = Infinity } = ev.data ?? {};
+  const { id, url, maxSize = Infinity, armorBase = null } = ev.data ?? {};
   try {
     if (typeof OffscreenCanvas !== 'function' || typeof createImageBitmap !== 'function') {
       globalThis.postMessage({ id, error: 'no OffscreenCanvas in a worker', unsupported: true });
@@ -31,6 +32,7 @@ globalThis.onmessage = async (ev) => {
       const s = resampleRgba(out, w, h);
       out = { width: s.width, height: s.height, data: new Uint8Array(s.data.buffer) };
     }
+    if (armorBase) out = prepareArmorBase(out, armorBase, true);
     globalThis.postMessage({ id, width: out.width, height: out.height, data: out.data }, [out.data.buffer]);
   } catch (e) {
     globalThis.postMessage({ id, error: String(e?.message ?? e), unsupported: false });

@@ -192,8 +192,8 @@
   {
     "name": "GPU-TRAIL-main-sender-unchecked",
     "file": "app/main.cjs",
-    "old": "  if (!gameWindow || gameWindow.isDestroyed() || e.sender !== gameWindow.webContents) return;\n",
-    "new": "",
+    "old": "ipcMain.on('dagger:gpu-trail', (e, trail) => {\n  if (!gameWindow || gameWindow.isDestroyed() || e.sender !== gameWindow.webContents) return;\n",
+    "new": "ipcMain.on('dagger:gpu-trail', (e, trail) => {\n",
     "tests": [
       "test/tooling/gputrail_crashlog.test.js"
     ],

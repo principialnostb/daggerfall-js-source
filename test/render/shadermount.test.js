@@ -136,9 +136,8 @@ test('SHADER-EASE MOUNT-START: each pass is listed by its host\'s own switch - t
   const noLighting = listed('?sky=enhanced', { ...ALL_ON, enhancedLighting: false });
   assert.ok(has(noLighting, 'wisps') && has(noLighting, 'haze'), 'the wisps ride the sky\'s lane, not the lighting lane');
   const classicSkin = listed('?sky=enhanced', { ...ALL_ON, skin: 'classic' });
-  for (const pass of ['ring', 'trees', 'enhancedSky', 'wisps', 'curtains']) assert.ok(lacks(classicSkin, pass), `classic skin: no ${pass}`);
-  const classicLane = passBuilds(null);   // the classic skin has no lighting lane: the ring's and the band's classic sources
-  for (const pass of ['ring', 'trees']) assert.ok(classicLane[pass].every((k) => !classicSkin.includes(k)), `classic skin: no ${pass}, either source`);
+  for (const pass of ['ring', 'trees', 'enhancedSky', 'wisps']) assert.ok(has(classicSkin, pass), 'Classic draws ' + pass);
+  assert.ok(lacks(classicSkin, 'curtains'));
   for (const pass of ['sky', 'duelWall', 'banner', 'flag', 'spoils', 'marks']) assert.ok(has(classicSkin, pass), `classic skin: ${pass} stands (every skin)`);
 });
 

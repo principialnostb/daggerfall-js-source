@@ -1,8 +1,10 @@
 import { withFixtureDepth } from './fixtureDepth.js';
-import { streetLanternCenter, streetLanternYaw } from '../world/streetLanternPlacement.js';
+import { streetLanternYaw, usesClassicStreetLantern } from '../world/streetLanternPlacement.js';
 // @ts-check
 import { canDrawCampfire, createCampfireVisual } from '../scenes/campfireVisual.js';
 import { FIRE_FLAT } from '../systems/survival/camp.js';
+import { prepareCampfireFlames } from '../world/campfireFlameCache.js';
+import { morrowindWorldVisualEnabled } from '../systems/dungeonDecor.js';
 
 import { multiply } from '../world/mat4.js';
 import { sphereInPlanes, spherePlanes } from './bounds.js';
@@ -10,14 +12,20 @@ import { fixtureRecord } from '../world/lightFixtureModel.js';
 import { fixtureCeilingGap, torchMountAt } from '../world/torchMount.js';
 import { isWallTorch, torchKind } from '../world/torchModel.js';
 import { createTorchVisual } from '../scenes/torchVisual.js';
+import { withFixturePixelTarget } from './worldPixelLayer.js';
 
 const entries = new WeakMap();
 
 // Keep the billboard as the light/interaction owner and classic fallback.
 export function rememberCampfireBatch(batch, centers) {
-  if ((batch.archive === FIRE_FLAT.archive && batch.record === FIRE_FLAT.record) || torchKind(batch.archive, batch.record) || fixtureRecord(batch.archive, batch.record) !== null) {
+  // Roadside NPC camps use an animated billboard key such as "1#0".
+  const fire = batch.archive === FIRE_FLAT.archive &&
+    (batch.record === FIRE_FLAT.record || (typeof batch.record === 'string' && batch.record.split('#', 1)[0] === String(FIRE_FLAT.record)));
+  if (fire && centers.length && morrowindWorldVisualEnabled('enhancedCampfire')) prepareCampfireFlames();
+  if (fire || torchKind(batch.archive, batch.record) || fixtureRecord(batch.archive, batch.record) !== null) {
     const previous = entries.get(batch);
-    entries.set(batch, { centers: centers.map(p => streetLanternCenter(p, [...p])), visual: previous?.visual ?? null });
+    const streetYaw = batch.archive === 210 && usesClassicStreetLantern(batch.record) ? centers.map(streetLanternYaw) : null;
+    entries.set(batch, { centers: centers.map(p => [...p]), streetYaw, visual: previous?.visual ?? null });
   }
   return batch;
 }
@@ -28,8 +36,8 @@ export function releaseCampfireBatch(batch) {
 }
 
 export function drawCampfireBillboards(renderer, batches, time = performance.now() / 1000) {
-  if (!canDrawCampfire(renderer)) return batches;
-  return withFixtureDepth(renderer, () => drawFixtures(renderer, batches, time));
+  if (!canDrawCampfire(renderer) || !batches.length) return batches;
+  return withFixturePixelTarget(renderer, () => withFixtureDepth(renderer, () => drawFixtures(renderer, batches, time)));
 }
 
 function drawFixtures(renderer, batches, time) {
@@ -62,7 +70,7 @@ function drawFixtures(renderer, batches, time) {
         if (!sphereInPlanes(fixturePlanes, x, y + height / 2, z, radius)) continue;
       }
       entry.visual ??= kind !== null ? createTorchVisual(renderer, kind) : createCampfireVisual(renderer);
-      if (kind !== null) entry.visual.draw(pos, height, time, mount, origin, gap, streetLanternYaw(entry.centers[n]));
+      if (kind !== null) entry.visual.draw(pos, height, time, mount, origin, gap, entry.streetYaw?.[n] != null, entry.streetYaw?.[n]);
       else entry.visual.draw({ rec: { pos, yaw: 0 } }, true, time);
     }
   }

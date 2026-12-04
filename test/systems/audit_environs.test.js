@@ -222,9 +222,25 @@ test('AUDIT ENVIRONS G1 + G3 + G4: the snow\'s GL owes the renderer its seam bef
   const surface = new SnowfallSurface(gl, renderer);
   log.length = 0;
   const rt = new SnowfallRuntime({ world: syntheticWorld(), coverage: coverage(), frameBudgetMs: Infinity });
+  rt.completeSession(900_000);
+  rt.frame({ winter: false, inside: false, player: { x: 10, z: 10 }, now: 0, gameSeconds: 900_000 });
+  surface.sync(rt, 0);
+  assert.equal(log.length, 0, 'dry ground has no snow GPU work, including a renderer state reset');
+  assert.deepEqual([rt.mid.pos, rt.mid.nextPos, rt.mid.history, rt.far.pixels], [null, null, null, null],
+    'a dry session keeps no ring geometry or distant track masks');
   walk(rt, { now: 0, sec: 1_000_000, x: 10, z: 10 }, 900, { step: 0 });
   assert.ok(rt.dirty.blanket.size > 0, 'a blanket tile to upload');
   surface.sync(rt, 1);
+  const M = rt.mid;
+  assert.equal(M.visible, true, 'the first upload is a visible, finished ring');
+  for (const channel of [M.pos, M.nrm, M.heights, M.bnrm, M.ctxA, M.ctxB, M.ctxC]) {
+    assert.equal(log.filter(([k, , data]) => k === 'bufferData' && data === channel).length, 1);
+    assert.ok(!log.some(([k, , , data]) => k === 'bufferSubData' && data === channel));
+  }
+  for (const pixels of [M.statics, M.context, M.history, rt.far.pixels]) {
+    assert.equal(log.filter((c) => c[0] === 'texImage2D' && c.at(-1) === pixels).length, 1);
+    assert.ok(!log.some((c) => c[0] === 'texSubImage2D' && c.at(-1) === pixels));
+  }
   assert.deepEqual(log.slice(0, 2).map((c) => c[0]), ['endUiRun', 'markForeignPass'], 'the seam first');
   const firstIndex = log.findIndex((c) => c[0] === 'bindBuffer' && c[1] === 'ELEMENT_ARRAY_BUFFER');
   assert.ok(firstIndex > 1, 'the index buffers bound after it');
@@ -234,6 +250,37 @@ test('AUDIT ENVIRONS G1 + G3 + G4: the snow\'s GL owes the renderer its seam bef
   assert.ok(!log.some((c) => c[0] === 'pixelStorei' && c[1] === 'UNPACK_FLIP_Y_WEBGL' && c[2] === true), 'no flip asked of an ImageBitmap');
   assert.ok(log.some((c) => c[0] === 'texParameteri' && c[2] === 'TEXTURE_MIN_FILTER' && c[3] === 'NEAREST_MIPMAP_NEAREST'), 'FilterMode.Point: the nearest level');
   assert.match(read('src/scenes/snowfallHost.js'), /createImageBitmap\(await r\.blob\(\), \{\n\s*imageOrientation: 'flipY',\n\s*premultiplyAlpha: 'none',\n\s*colorSpaceConversion: 'none',\n\s*\}\)/);
+});
+
+test('snow ring track texture keeps its upload interval after the visible ring moves off screen', () => {
+  const uploads = [];
+  const gl = new Proxy({}, { get: (_, key) => {
+    if (key === 'createTexture') return () => ({});
+    if (key === 'texSubImage2D') return (...args) => uploads.push(args);
+    return typeof key === 'string' && key === key.toUpperCase() ? key : () => {};
+  } });
+  const surface = new SnowfallSurface(gl, {});
+  const rt = new SnowfallRuntime({ world: syntheticWorld(), coverage: coverage() });
+  const history = new Uint8Array(641 * 641 * 4);
+  rt.mid.history = history;
+  surface.mid = { history: {} };
+  rt.dirty.mid = false;
+  rt.rects.mid.take();
+  rt.rects.mid.add(3, 4);
+  surface.nextHistoryUpload = 2;
+  surface.sync(rt, 1.99);
+  assert.equal(uploads.length, 0);
+  surface.sync(rt, 2);
+  assert.equal(uploads.length, 1);
+  assert.deepEqual(uploads[0].slice(2, 6), [3, 4, 1, 1]);
+  assert.equal(uploads[0].at(-1), history);
+  rt.mid.visible = true;
+  rt.rects.mid.add(5, 6);
+  surface.sync(rt, 2.05);
+  assert.equal(uploads.length, 1, 'reappearing holds the same history until the next scheduled upload');
+  surface.sync(rt, 2.11);
+  assert.equal(uploads.length, 2);
+  assert.deepEqual(uploads[1].slice(2, 6), [5, 6, 1, 1]);
 });
 
 test('AUDIT ENVIRONS G6: the blanket\'s tiles are culled to the frame\'s frustum by their bounds - the ground\'s span and the deepest snow over it - as each tile\'s renderer is culled in the mod (mutants: the cull ignored; the bounds without the snow; the span unread)', () => {

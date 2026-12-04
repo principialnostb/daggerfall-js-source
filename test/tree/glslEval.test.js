@@ -327,6 +327,22 @@ test('fp32 rounds every float result; the default is float64', () => {
   assert.deepEqual(f32.g([0.1, 1 / 3]), [Math.fround(Math.fround(0.1) * 3), Math.fround(Math.fround(1 / 3) * 3)]);
 });
 
+test('overloads of different arities select the same body inside GLSL and from JS', () => {
+  const fns = glslFunctions(`
+    float charge(float x);
+    float charge(float x, out float echo) { echo = x * 3.0; return x + 2.0; }
+    float charge(float x) { float echo; return charge(x, echo) + echo; }
+    float probe() { return charge(4.0); }
+  `, {}, { eager: true });
+  const echo = { value: 0 };
+  assert.equal(fns.charge(4, echo), 6);
+  assert.equal(echo.value, 12);
+  assert.equal(fns.charge(4), 18);
+  assert.equal(fns.probe(), 18);
+  assert.throws(() => fns.charge(), /no definition with 0 arguments/);
+  assert.throws(() => glslFunctions('float f(float x); float f(int x) { return float(x); }'), /same argument count/);
+});
+
 test('errors: duplicate names, type errors GLSL would reject, bad arguments', () => {
   assert.throws(() => glslFunctions('float f() { return 1.0; } float f() { return 2.0; }'), /defined twice/);
   assert.throws(() => glslFunctions('float f() { float x = 1; return x; }').f(), /cannot initialize float x with a int/);

@@ -20,8 +20,10 @@ import { composeArenaModel } from '../arena/arenaModel.js';
 import { vanillaTexels } from '../capitalModels.js';
 import { NAV_CELL } from '../city/cityNavigation.js';
 import { FABRIC_KIND, edgeRuns } from './townFabric.js';
-import { URBAN_STYLES, styleArt, urbanArt } from './urbanRecords.js';
-import { BARK } from './urbanArt.js';
+import { URBAN_STYLES, URBAN_ARCHIVE, URBAN_WOODPILE, styleArt } from './urbanRecords.js';
+import { buildTownYardProp, WOODPILE_PAINT } from '../townYardProps.js';
+import { localAabb } from '../../render/frustum.js';
+import { stonefallsBoundaryWallSteps } from '../tamriel/stonefallsBoundaryWall.js';
 
 /** Daggerfall's own pieces the fabric stands (its ARCH3D, the player's): the yard fence's rails and posts, and a crate. */
 export const FABRIC_PIECES = Object.freeze({ fence: 41206, crate: 41818 });
@@ -59,6 +61,26 @@ export const FABRIC_WALL = Object.freeze({ h: 1.5, t: 0.36, coping: 0.07, coping
 export const FABRIC_DEAD_WALL = Object.freeze({ h: 2.6, t: 0.5 });
 /** A woodpile's length along its fence, its height and its depth. */
 export const FABRIC_PILE = Object.freeze({ l: 1.5, h: 0.95, d: 0.62 });
+
+let fittedWoodpile;
+function yardWoodpile() {
+  if (fittedWoodpile) return fittedWoodpile;
+  const mesh = buildTownYardProp(URBAN_ARCHIVE, '212:11');
+  const a = localAabb(mesh.positions);
+  const size = [FABRIC_PILE.l, FABRIC_PILE.h, FABRIC_PILE.d].map((n, i) => n / (a[i + 3] - a[i]));
+  for (let i = 0; i < mesh.positions.length; i += 3) {
+    const normal = size.map((scale, axis) => mesh.normals[i + axis] / scale);
+    const length = Math.hypot(...normal) || 1;
+    for (let axis = 0; axis < 3; axis++) {
+      mesh.positions[i + axis] *= size[axis];
+      mesh.normals[i + axis] = normal[axis] / length;
+    }
+  }
+  const slots = new Map(Object.entries(WOODPILE_PAINT).map(([name, record]) => [record, URBAN_WOODPILE[name]]));
+  for (const part of mesh.subMeshes) part.textureRecord = slots.get(part.textureRecord);
+  fittedWoodpile = mesh;
+  return mesh;
+}
 
 const C = NAV_CELL;
 const UP = [0, 1, 0];
@@ -256,7 +278,7 @@ export const FABRIC_RUNS_A_BREATH = 64;
  * THE TOWN'S FABRIC MODEL (the header).
  * @param {ReturnType<typeof import('./townFabric.js').fabricPlan>} plan
  * @param {string} style an URBAN_STYLES key
- * @param {{ cobbles?: boolean, classicModel?: (id: number) => any, lift?: ?((bx: number, by: number) => number) }} [o] `cobbles`
+ * @param {{ cobbles?: boolean, classicModel?: (id: number) => any, lift?: ?((bx: number, by: number) => number), stonefallsFences?: boolean }} [o] `cobbles`
  *   whether its side streets are laid (a city's), `classicModel` Daggerfall's pieces (the model door's - null where it has
  *   none: the port's own alone), `lift` (SOLITUDE-RELIEF) a block's metres over the ground (capitalBlockLift), cut by block
  */
@@ -272,7 +294,7 @@ export function townFabricModel(plan, style, o = {}) {
  * customModels.js customModelBuilt: a city's fabric is a few hundred milliseconds of work on a slow machine, never one
  * frame's).
  * @param {ReturnType<typeof import('./townFabric.js').fabricPlan>} plan @param {string} style
- * @param {{ cobbles?: boolean, classicModel?: (id: number) => any }} o @param {() => any} breathe
+ * @param {{ cobbles?: boolean, classicModel?: (id: number) => any, stonefallsFences?: boolean }} o @param {() => any} breathe
  */
 export async function townFabricModelSliced(plan, style, o, breathe) {
   const steps = townFabricSteps(plan, style, o);
@@ -288,9 +310,13 @@ export async function townFabricModelSliced(plan, style, o, breathe) {
  * The model's steps: a yield after its streets, after every FABRIC_RUNS_A_BREATH runs of its yards' fences, after its
  * dead ends and woodpiles and after its own faces are mapped; its return the model.
  * @param {ReturnType<typeof import('./townFabric.js').fabricPlan>} plan @param {string} style
- * @param {{ cobbles?: boolean, classicModel?: (id: number) => any, lift?: ?((bx: number, by: number) => number) }} [o]
+ * @param {{ cobbles?: boolean, classicModel?: (id: number) => any, lift?: ?((bx: number, by: number) => number), stonefallsFences?: boolean }} [o]
  */
-export function* townFabricSteps(plan, style, { cobbles = false, classicModel = () => null, lift = null } = {}) {
+export function* townFabricSteps(
+  plan,
+  style,
+  { cobbles = false, classicModel = () => null, lift = null, stonefallsFences = false } = {},
+) {
   const st = URBAN_STYLES[style] ?? URBAN_STYLES.imperial,
     K = FABRIC_KIND,
     W = plan.W,
@@ -370,9 +396,23 @@ export function* townFabricSteps(plan, style, { cobbles = false, classicModel = 
   }
   yield 'streets';
   // the yards' fences or walls, and the pillars at their gates
+  const localWalls = stonefallsFences && st.yard === 'wall';
+  if (localWalls) {
+    const segments = (edges, dead = false) =>
+      runsOf(edges).map((run) => ({ segment: runSegment(run, W), y: runLift(run), dead }));
+    const local = yield* stonefallsBoundaryWallSteps(
+      segments(plan.fences),
+      segments(plan.gates),
+      segments(plan.walls, true),
+      FABRIC_WALL,
+      FABRIC_DEAD_WALL,
+      FABRIC_RUNS_A_BREATH,
+    );
+    if (local) parts.push(local); // Metric UVs are already fitted to the local masonry.
+  }
   const fenceModel = st.yard === 'fence' ? classicModel(FABRIC_PIECES.fence) : null;
   let laid = 0;
-  for (const run of runsOf(plan.fences)) {
+  for (const run of localWalls ? [] : runsOf(plan.fences)) {
     if (++laid % FABRIC_RUNS_A_BREATH === 0) yield 'fences';
     const s = runSegment(run, W),
       dir = [(s.b[0] - s.a[0]) / s.length, (s.b[1] - s.a[1]) / s.length],
@@ -400,7 +440,7 @@ export function* townFabricSteps(plan, style, { cobbles = false, classicModel = 
       );
     }
   }
-  if (!fenceModel) {
+  if (!localWalls && !fenceModel) {
     for (const run of runsOf(plan.gates)) {
       const s = runSegment(run, W),
         dy = runLift(run);
@@ -414,7 +454,7 @@ export function* townFabricSteps(plan, style, { cobbles = false, classicModel = 
   }
   yield 'yards';
   // the dead ends' walls
-  for (const run of runsOf(plan.walls))
+  for (const run of localWalls ? [] : runsOf(plan.walls))
     wallAlong(
       mb,
       wallTex,
@@ -441,51 +481,8 @@ export function* townFabricSteps(plan, style, { cobbles = false, classicModel = 
       (x + 0.5) * C + out[0] * (C / 2 - FABRIC_PILE.d / 2 - 0.2),
       (z + 0.5) * C + out[1] * (C / 2 - FABRIC_PILE.d / 2 - 0.2),
     ];
-    const L = FABRIC_PILE.l,
-      D = FABRIC_PILE.d,
-      Y = FABRIC_PILE.h;
-    const corner = (a, b, y) => [back[0] + along[0] * a + out[0] * b, y + dy, back[1] + along[1] * a + out[1] * b];
-    const ends = urbanArt('logEnds');
-    mb.quad(
-      ends,
-      corner(-L / 2, -D / 2, 0),
-      corner(L / 2, -D / 2, 0),
-      corner(L / 2, -D / 2, Y),
-      corner(-L / 2, -D / 2, Y),
-      [-out[0], 0, -out[1]],
-    );
-    mb.quad(
-      ends,
-      corner(L / 2, D / 2, 0),
-      corner(-L / 2, D / 2, 0),
-      corner(-L / 2, D / 2, Y),
-      corner(L / 2, D / 2, Y),
-      [out[0], 0, out[1]],
-    );
-    mb.quad(
-      BARK,
-      corner(-L / 2, -D / 2, Y),
-      corner(L / 2, -D / 2, Y),
-      corner(L / 2, D / 2, Y),
-      corner(-L / 2, D / 2, Y),
-      UP,
-    );
-    mb.quad(
-      BARK,
-      corner(L / 2, -D / 2, 0),
-      corner(L / 2, D / 2, 0),
-      corner(L / 2, D / 2, Y),
-      corner(L / 2, -D / 2, Y),
-      [along[0], 0, along[1]],
-    );
-    mb.quad(
-      BARK,
-      corner(-L / 2, D / 2, 0),
-      corner(-L / 2, -D / 2, 0),
-      corner(-L / 2, -D / 2, Y),
-      corner(-L / 2, D / 2, Y),
-      [-along[0], 0, -along[1]],
-    );
+    const L = FABRIC_PILE.l;
+    parts.push(raised(pieceAlong(yardWoodpile(), back, along, L), dy));
     if (crate)
       parts.push(
         raised(

@@ -584,7 +584,7 @@ test('ROAD-G G2 review: the encounter pool\'s frame seams - the tick, the draw, 
   const shafts = slice('    arrows.update(dt, {', '    arrows.draw(renderer, texRemap);');
   assert.match(shafts, /playerFeet: walkMode \? player\.pos : null,/,
     'the enemy shaft hunts the walking player');
-  assert.match(shafts, /foeTargets: exteriorFoePool\(\)\.filter\(\(t\) => !t\.dead && t\.ai\)/,
+  assert.match(shafts, /foeTargets: arrowFoeTargets\(exteriorFoePool\(\)\)/,
     'and the impact learns the live street pool');
 });
 

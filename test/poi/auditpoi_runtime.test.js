@@ -183,7 +183,7 @@ test('AUDIT POI R4, R14: the world draws a POI\'s glass after the grass, the ban
   const w = src('src/scenes/world.js');
   const at = (needle) => { const i = w.indexOf(needle); assert.ok(i > 0, needle); return i; };
   const glass = at('poiHost?.drawTranslucent(');
-  for (const before of ['    frameGrass();\n', '    frameBanners();\n', 'windfall.draw(proj, view', '    frameHaze();\n', '    renderer.drawHeld(camRight, bbUp);']) assert.ok(at(before) < glass, `${before.trim()} before the glass`);
+  for (const before of ['    renderer.withWorldFixtureDestination(frameGrass);\n', '    frameBanners();\n', 'windfall.draw(proj, view', '    frameHaze();\n', '    renderer.drawHeld(camRight, bbUp);']) assert.ok(at(before) < glass, `${before.trim()} before the glass`);
   assert.ok(glass < at('    drawFalling();'), 'and the rain after it, as before');
   assert.ok(w.includes('poiHost?.drawTranslucent(renderer, mwv.eye, yardCull);'), 'the view\'s own eye');
   assert.ok(at('if (poiEditor?.drawLines(proj, view)) renderer.markForeignPass();') > glass, 'the handles over the glass');

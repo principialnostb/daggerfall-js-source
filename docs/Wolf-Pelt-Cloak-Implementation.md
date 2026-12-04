@@ -46,11 +46,13 @@ Vanilla Animated enables createWolfPeltMotion/stepWolfPeltMotion in mwWolfPeltMo
 
 1. The existing cloth solver runs on a separate connected back-panel proxy. Nearest-four X/Z interpolation transfers deformation to back fur, attenuated for the heavy hide.
 2. Three damped spring controls add inertia; independent tuft-end springs increase flexibility toward the free ends. Supported upper roots remain anchored.
-3. Movement phase travels down/across the hide; energy ramps with movement and decays after stopping.
+3. Movement phase travels down and across the hide. Gait weight, turning speed and wrapped stride phase ease across clip transitions. Melee recoil uses the swing direction and the blow clock.
 4. A separate persistent wind clock adds slow gusts and broad travelling rolls even at rest. Tufts hinge about their roots with increasing bend toward tips, changing silhouette and normals visibly.
-5. A coarse shared envelope sampled from posed body/armour supplies bounded, eased rear contact correction. Normals, source generation and bounds are updated before CPU upload.
+5. A shared numeric grid covers the sampled pelt footprint and rasterizes only nearby posed body and armour triangles. Shallow contact eases, while deeper contact still pushes the shared hide and fur away from the body. Fur normals follow the contact bend without a second topology pass.
 
-Integration uses a fixed 120 Hz step and resets after tab suspension. ROOT=100 / HEM=22 are in the accepted asset's bind coordinates. This is not full cloth/self collision or a shader-only normal effect. Extreme poses, back-mounted shields and weapons can still clip; no zero-clipping guarantee is made.
+The CPU skin uses a single affine for batches whose one chest bone owns every vertex at full weight. The bind-space fur solver shares one hinge calculation across each row of a tuft and precomputes its bind-space weights. Third-person drawing skins the moving layers once, after deformation. The body and equipment stay on GPU skinning where supported. A separate stream updates only the posed pelt positions and normals, along with the usual bone-palette upload for the other meshes.
+
+Integration uses a fixed 120 Hz step and resets after tab suspension. ROOT=100 / HEM=22 are in the accepted asset's bind coordinates. Rear contact limits the change in depth between adjacent bands and lets the hem lift as the hide bends. Slung weapons and the stowed shield are fitted once against the body and follow their attachment bones. After body contact the live solve compresses the hide and fur inside the visible mounts' footprints. The shield uses the depth of its panel and allows its handles to nest in the fur. The contact fades across the footprint boundary and body clearance takes priority where the gap closes.
 
 ## Validation and limits
 

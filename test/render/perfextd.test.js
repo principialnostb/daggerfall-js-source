@@ -278,7 +278,7 @@ function airPasses() {
 function runPass(src, u, img) {
   const reads = [];
   const f = glslFunctions(src, {
-    uRect: [0, 0, 320, 200], uCanvas: [320, 200], uGrade: [0.6, 0.8, 0.25, 1.04], uAOMix: 0.9, uThreshold: 0.85, ...u,
+    uRect: [0, 0, 320, 200], uCanvas: [320, 200], uGrade: [0.6, 0.8, 0.25, 1.04], uAOMix: 0.9, uHasGrassDepth: 0, uThreshold: 0.85, ...u,
     texture: (name, uv) => { reads.push(name); return img(name, uv); },
   }, { fp32: true });
   f.main();
@@ -375,4 +375,20 @@ test('PERF-EXT31: the frame draws through the passes built for what it drew, cho
   assert.deepEqual([night.bright, night.resolve], [1, [1, 0]], 'no sun: the shafts\' image is black and not read, while the lanterns\' glow is');
   const menu = airFrame({ lights: [0, 2, -3, 12], fog: ['exp', 0.03, 60, 180], world: false });
   assert.deepEqual([menu.bright, menu.resolve], [null, [0, 0]], 'a frame the pass was not prepared for: black images, the bare resolve (LA-POST8: and no bright pass)');
+});
+
+test('the footing darkens under its own AO while a nearer opaque leaf keeps its colour', () => {
+  const shader = airPasses().resolve[0][0];
+  const at = { vUV: [.5,.5], gl_FragCoord: [160.5,100.5,0,1], uHasGrassDepth: 1 };
+  const fragment = (visible, footing, ao) => runPass(shader, at, name => {
+    if (name === 'uFrame') return [.32,.42,.18,1];
+    if (name === 'uVisibleDepth') return [visible,0,0,1];
+    if (name === 'uOccluderDepth') return [footing,0,0,1];
+    if (name === 'uAO') return [ao,0,0,1];
+    return [0,0,0,1];
+  }).out;
+  for (const offset of [.000001,.05]) {
+    assert.deepEqual(fragment(.9-offset,.9,.12),fragment(.9-offset,.9,1),'moving the shadow behind a leaf');
+  }
+  assert.ok(fragment(.9,.9,.12)[1] < fragment(.9,.9,1)[1],'shadow on the visible footing');
 });

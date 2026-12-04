@@ -39,6 +39,12 @@ export function scenario(value) {
   const extra = {};
   if (value.loadout != null) { if (!Object.hasOwn(LOADOUTS, value.loadout)) throw new Error(`Unknown loadout: ${value.loadout}`); extra.loadout = value.loadout; }
   if (value.body != null) { if (!['female', 'male'].includes(value.body)) throw new Error('body is female or male'); extra.body = value.body; }
+  if ('appearanceSet' in value) {
+    if (value.appearanceSet !== null && !['pixal-barbarian', 'pixal-barbarian-brown', 'pixal-barbarian-black'].includes(value.appearanceSet)) {
+      throw new Error('Invalid appearance set');
+    }
+    extra.appearanceSet = value.appearanceSet;
+  }
   if (value.swingMode != null) { if (![0, 1, 2].includes(value.swingMode)) throw new Error('swingMode is 0, 1 or 2'); if (value.swingMode) extra.swingMode = value.swingMode; }
   if (value.seed != null) { if (!Number.isInteger(value.seed) || value.seed < 0 || value.seed > 0x7fffffff) throw new Error('Invalid seed'); extra.seed = value.seed; }
   if (value.geometry != null) { if (!Number.isInteger(value.geometry) || value.geometry < 0 || value.geometry > 600) throw new Error('Invalid geometry interval'); if (value.geometry) extra.geometry = value.geometry; }

@@ -322,7 +322,7 @@ test('ECOTONE1: the switch - the row, the enhanced skin, ?ecotone=off; online th
     assert.equal(climateBlendOn(''), false, 'the row is the switch');
     assert.equal(climateBlendOn('?online=1'), true, 'online: the border moves the room\'s flats');
     setPref('climateBlend', true); setUiSkin('classic');
-    assert.equal(climateBlendOn(''), false, 'offline, the classic skin keeps DFU\'s straight edge');
+    assert.equal(climateBlendOn(''), true, 'the landscape setting applies on the Classic interface');
     assert.equal(climateBlendOn('?online=1&ecotone=off'), true);
   } finally { setUiSkin(skin); setPref('climateBlend', pref); }
   assert.equal(onlineForcedPref('climateBlend', '?online=1'), true);

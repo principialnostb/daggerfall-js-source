@@ -74,8 +74,8 @@
  {
   "name": "MWNPC2-tile-keeps-last-block",
   "file": "src/render/renderer.js",
-  "old": "        this._cFrameStamp = -1;   // LA-COST1: its own camera's block, as the lone pass sends it\n",
-  "new": "\n",
+  "old": "        this._cCameraDirty = true;\n        this.drawCharacter(it.mesh, it.model);",
+  "new": "        this.drawCharacter(it.mesh, it.model);",
   "tests": [
    "test/render/la_cost.test.js"
   ]
@@ -83,8 +83,8 @@
  {
   "name": "MWNPC2-street-unbatched",
   "file": "src/scenes/world.js",
-  "old": "    renderer.beginCharacterSpriteBatch?.();\n    const frameBodies = () => {   // PERF-V8",
-  "new": "    const frameBodies = () => {   // PERF-V8",
+  "old": "    renderer.withWorldBodyBatch(() => {",
+  "new": "    renderer.withWorldFixtureDestination(() => {",
   "tests": [
    "test/render/mwnpc2_onepass.test.js"
   ]

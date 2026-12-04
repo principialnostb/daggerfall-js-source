@@ -161,13 +161,21 @@ test('URBANIZER U3 the alleys and the dead ends: a lane between two houses no wi
   const lane = () => block({ ground: (r) => ((r >> 2) === 8 ? 46 : 1), rects: [[10, 31, 4, 30, 18], [10, 31, 33, 60, 18]] });
   const g = fabricGrid(1, 1, lane), W = g.W, open = Uint8Array.from(g.town, (t, i) => (t && !g.built[i] ? 1 : 0));
   const laneCell = cellOf(0, 0, 20, 31, W);
-  let walled = null, kept = null;
+  let walled = null, kept = null, wallSeed;
   for (let seed = 0; seed < 16 && !(walled && kept); seed++) {
     const p = fabricPlan(g, { mains: false, seed });
     assert.equal(p.kind[laneCell], K.alley);
-    if (p.walls.length) walled ??= p; else kept ??= p;
+    if (p.walls.length && !walled) { walled = p; wallSeed = seed; }
+    if (!p.walls.length) kept ??= p;
   }
   assert.ok(walled && kept, 'some seeds wall it, some keep it through');
+  for (const cell of [walled.walls[0].inner, walled.walls[0].outer]) {
+    const landing = fabricPlan(g, { mains: false, seed: wallSeed, landings: new Set([cell]) });
+    assert.equal(landing.walls.length, 0, 'an occupied landing keeps its alley mouth through');
+    assert.ok(walled.walls.every(e => !landing.shut[e.inner]), 'no invisible wall on the walk grid');
+  }
+  assert.deepEqual(fabricPlan(g,{ mains:false, seed:wallSeed, landings:new Set([laneCell]) }).walls,
+    walled.walls,'a landing away from the mouth preserves its wall');
   assert.deepEqual(cutOff(g, open, walled.shut), []);
   for (const e of walled.walls) assert.equal(walled.kind[e.inner], K.alley);
   // the middle is the grid's: the north mouth (rows 0-9's dirt) and the south (the road) - the wall at the one farther

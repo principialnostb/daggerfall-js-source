@@ -320,8 +320,8 @@
   {
     "name": "LR-backface-skip-after-shadow",
     "file": "src/render/enhancedLighting.js",
-    "old": "    if (dot(n, Ln) <= 0.0) continue;\n    int k = uCasterOf[i];   // EL8: the light's caster slot in one lookup",
-    "new": "    int k = uCasterOf[i];\n    if (dot(n, Ln) <= 0.0) continue;   // EL8: the light's caster slot in one lookup",
+    "old": "    if (facing <= 0.0 && twoSided == 0.0) continue;\n    vec3 biasNormal = twoSided > 0.0 && facing < 0.0 ? -n : n;\n    int k = uCasterOf[i];   // EL8: the light's caster slot in one lookup",
+    "new": "    vec3 biasNormal = twoSided > 0.0 && facing < 0.0 ? -n : n;\n    int k = uCasterOf[i];   // EL8: the light's caster slot in one lookup\n    if (facing <= 0.0 && twoSided == 0.0) continue;",
     "tests": [
       "test/render/lightreach.test.js"
     ]

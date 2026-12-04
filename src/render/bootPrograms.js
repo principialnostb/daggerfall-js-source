@@ -28,7 +28,6 @@ import { CLOUD_NOISE_PROGRAMS } from './cloudNoise.js';
 import { DYNAMIC_SKIES_PROGRAMS } from './dynamicSkiesRenderer.js';
 import { labGrassPrograms } from './labGrass.js';
 import { deepWatersOn } from '../scenes/deepWater/deepWatersSwitch.js';
-import { isEnhanced } from '../systems/uiSkin.js';
 import { getPref } from '../systems/uiPrefs.js';
 import { modSetting } from '../systems/modSettings.js';
 import { pageParam, pageHas } from '../systems/pageQuery.js';
@@ -45,17 +44,16 @@ export function outdoorPasses(search) {
   const indoorDoor = pageHas('interior', search) || pageHas('dungeon', search);
   if (indoorDoor)
     return { clouds: false, dynamicSky: false, grass: false, terrainClip: false, outdoors: false, enhancedSky: false };
-  // scenes/shared.js:"const enhancedLane = isEnhanced() && params.get('sky') !== 'classic' && getPref('enhancedEnvironments');"
+  // scenes/shared.js:"const enhancedLane = params.get('sky') !== 'classic' && getPref('enhancedEnvironments');"
   const skyDoor = pageParam('sky', search);
-  const enhancedSky = isEnhanced() && skyDoor !== 'classic' && !!getPref('enhancedEnvironments');
+  const enhancedSky = skyDoor !== 'classic' && !!getPref('enhancedEnvironments');
   // scenes/shared.js:"const dynamicOn = enhancedLane && (skyDoor === 'dynamic' || (skyDoor === null && modSetting('dynamic-skies', 'Enabled')));"
   const dynamicSky =
     enhancedSky && (skyDoor === 'dynamic' || (skyDoor === null && !!modSetting('dynamic-skies', 'Enabled')));
   // scenes/shared.js:"const cloudArrival = enhancedLane && cloudsDoor !== 'off'"
   const clouds = enhancedSky && pageParam('clouds', search) !== 'off';
-  // scenes/world.js:"const labGrass = isEnhanced() && getPref('enhancedEnvironments') && grassDensity > 0 && pageParam('grass') !== 'off'"
+  // scenes/world.js:"const labGrass = getPref('enhancedEnvironments') && grassDensity > 0 && pageParam('grass') !== 'off'"
   const grass =
-    isEnhanced() &&
     !!getPref('enhancedEnvironments') &&
     Number(getPref('grassDensity')) > 0 &&
     pageParam('grass', search) !== 'off';

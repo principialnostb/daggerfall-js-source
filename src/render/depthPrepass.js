@@ -67,10 +67,11 @@ function frameOf(renderer) {
 export function noteFrameMatrices(renderer, proj, view) {
   const frame = frameOf(renderer);
   frame.program = null;
-  if (proj?.length !== 16 || view?.length !== 16) return;
+  if (proj?.length !== 16 || view?.length !== 16) return null;
   frame.proj.set(proj);
   frame.view.set(view);
   frame.program = renderer.program;
+  return frame;
 }
 
 /** Whether the lit draw of `mesh` that follows can lose no fragment to a discard (the view out's pane, the automap's

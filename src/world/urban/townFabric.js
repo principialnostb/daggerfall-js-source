@@ -438,7 +438,7 @@ const edgeOf = (inner, outer, dir) => ({ inner, outer, dir });
  * from inner to outer), `gates` the fence edges left open; `dead` each dead end's dressed cells; `shut` the cells no
  * walker treads; `paths` each main street's walk; `ends` and `centre` the cells they run between; `counts`.
  * @param {ReturnType<typeof fabricGrid>} g
- * @param {{ ends?: Array<[number, number]>, centre?: [number, number], seed?: number, mains?: boolean, outWalls?: boolean }} [o]
+ * @param {{ ends?: Array<[number, number]>, centre?: [number, number], seed?: number, mains?: boolean, outWalls?: boolean, landings?: ReadonlySet<number> | null }} [o]
  *   `ends` the main streets' ends and `centre` the town's middle (cells, x east, z north; the grid's middle where none),
  *   `mains` whether the town has main streets at all (a village has none), `seed` its dice (its map id), `outWalls` whether
  *   an alley's end onto the cells past its blocks is walled (a capital's are its own plazas and grounds: never)
@@ -525,7 +525,7 @@ export function paveWalks(g, kind, walk = null, may = null) {
 
 /** fabricPlan's steps: it yields between them (a host breathes there - its fields, its main streets, its yards, its dead
  *  ends, its walkers) and returns the plan. @param {ReturnType<typeof fabricGrid>} g @param {Parameters<typeof fabricPlan>[1]} [o] */
-export function* planSteps(g, { ends = [], centre = null, seed = 0, mains = true, outWalls = true } = {}) {
+export function* planSteps(g, { ends = [], centre = null, seed = 0, mains = true, outWalls = true, landings = null } = {}) {
   const n = g.W * g.H,
     K = FABRIC_KIND;
   const open = new Uint8Array(n);
@@ -702,6 +702,9 @@ export function* planSteps(g, { ends = [], centre = null, seed = 0, mains = true
         Math.max(...run.map((e) => ((e.inner % g.W) - cx) ** 2 + ((e.inner - (e.inner % g.W)) / g.W - cz) ** 2));
       closed = mouthRuns.slice().sort((a, b) => far(b) - far(a) || a[0].inner - b[0].inner)[0];
     }
+    // Both the solid model and the walk grid are derived from this proposal.
+    // A front landing opening onto this mouth needs passage on either side.
+    if (landings && closed?.some(e => landings.has(e.inner) || landings.has(e.outer))) closed = null;
     if (closed) walls.push({ alley: k, edges: closed });
     if (closed || mouthRuns.length === 1) {
       // its end: the cells farthest from its open mouths, FABRIC.deadDress deep

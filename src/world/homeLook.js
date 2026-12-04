@@ -27,7 +27,7 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import { applyClimate, isExteriorWindow } from './climateSwaps.js';
-import { HOME_LOOK_CLIMATES, HOME_LOOK_SETS, HOME_LOOK_DOOR_KEPT, homeLookOf } from '../net/homeLaw.js';
+import { HOME_LOOK_CLIMATES, HOME_LOOK_SETS, HOME_LOOK_DOOR_KEPT, homeLookOf, homeLookSig } from '../net/homeLaw.js';
 
 /** How long a town's pixel waits for its homes before it merges its buildings, milliseconds - a moment; a town heard of
  *  later has its painted homes rebuilt (world.js refreshHomeLooks). */
@@ -109,6 +109,33 @@ export async function homeLookRemap(subMeshes, base, look, season, { getTexture,
     if (swapped) out.set(key, swapped);
   }
   return out;
+}
+
+/** The painter addresses native wall/roof/door records. An unpainted home
+ * draws its local street facade. Prepare the mesh and its table as one change. */
+export function homeFacadeAppearance(entry, look, base, season, pipeline) {
+  const gpu = (look ? entry._home.paintGpu : entry._home.streetGpu) ?? entry.gpu;
+  if (!look) return { gpu, texRemap: null };
+  return homeLookRemap(gpu.subMeshes, base, look, season, pipeline).then(texRemap => ({ gpu, texRemap }));
+}
+
+export async function refreshHomeFacade(entry, look, base, season, pipeline, force = false) {
+  const home = entry._home, sig = homeLookSig(look);
+  if (!force && home.sig === sig) return;
+  const seq = ++home.seq;
+  home.sig = sig;
+  const appearance = homeFacadeAppearance(entry, look, base, season, pipeline);
+  if (!look) {
+    Object.assign(entry, appearance);
+    return;
+  }
+  try {
+    const ready = await appearance;
+    if (home.seq === seq) Object.assign(entry, ready);
+  } catch (error) {
+    if (home.seq === seq) home.sig = undefined;
+    throw error;
+  }
 }
 
 /** The records a roof's or a door's family offers in a climate - its archive's count, bounded by the law. */

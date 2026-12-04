@@ -1,7 +1,14 @@
+import { SURFACE_MATERIAL_GLSL } from '../combat/blood/bloodSurface.js';
+import { drawFlyingCreatures, releaseFlyingPose } from './giantBat.js';
+import { groundRelief } from '../world/terrain/groundRelief.js';
+import { pondSoilLayer, MAX_GROUND_LAYERS } from './pondSoilTexture.js';
+import { groundFinishGlsl } from './groundFinishGlsl.js';
+import { FOUNTAIN_WATER_GLSL } from './fountainWaterGlsl.js';
 // @ts-check
 import { rememberCampfireBatch, releaseCampfireBatch, drawCampfireBillboards } from './campfireBillboards.js';
 import { acquireTreasureModel, drawTreasurePiles, releaseTreasureModel, releaseTreasurePile } from './treasurePiles.js';
 import { drawGroundLoot, releaseLootModel } from './groundLootModels.js';
+import { drawVillageShrubFlat, releaseVillageShrubFlat } from './villageShrubFlats.js';
 import { drawPlacedFurnishings, releasePlacedFurnishing } from './furnishingMorrowind.js';
 // WebGL2 renderer for world geometry. Presentation layer - ours, not DFU's
 // (Port-Doctrine). Semantics it must honor from the data side:
@@ -12,14 +19,17 @@ import { drawPlacedFurnishings, releasePlacedFurnishing } from './furnishingMorr
 //   - Alpha 0 texels are palette-index cutouts; the shader discards them.
 
 import {pixelWorldMesh} from './worldPixelLayer.js';
+import { worldPixelRows } from '../systems/worldPixel.js';
 import { billboardPixelShader, npcBillboardArchives } from './npcPixel.js';
+import { pixelViewport } from './pixelViewport.js';
 import { blockPixels, charPixelRows } from './charPixelLayer.js';
+import {knownPixelCullState, observePixelBlendState} from './pixelBlendState.js';
 import { CLOUD_SHADOW_GLSL, cloudFarOf } from './cloudShadow.js';   // EE5 / VC4: the cloud shadow's reader - VC6c's one home, shared with the air pass's shafts; OW-HORIZON: and the ground past its square
 import { BAYER_GLSL, DISSOLVE_GLSL } from './orderedDither.js';   // SHIP-FADE: the mesh shader's dissolve over the port's one bayer4
 import { pixelFadeShare } from './pixelFade.js';   // MID-RING: a just-built pixel's tint, eased out (a leaf)
 import { fitToTextureLimit } from '../formats/resample.js';   // a picture past the device's texture limit, shrunk to fit
 import { LPT_FS_HEAD, LPT_FS_KEEP, LPT_FS_TEXEL } from './lowPolyTreesGlsl.js';   // LPT1: a low-poly tree's fragment half, both lanes' billboard shaders
-import { LPT_IMPOSTOR_LIGHT } from '../world/lowPolyTrees.js';   // FLORA-GROUND: the sky's light a tree's faces take (a leaf: no imports of its own)
+import { LPT_IMPOSTOR_LIGHT, SPRUCE_LIGHT } from '../world/lowPolyTrees.js';   // FLORA-GROUND: the sky's light a tree's faces take (a leaf: no imports of its own)
 import { FOG_GLSL } from './fogGlsl.js';
 import { WINDFALL_SWAY_GLSL, windfallLawOn, swayShare } from './windfallSway.js';   // WINDFALL1: Windfall's vertex wind - the flora's lean while the mod is on
 import { COLUMN_GLSL } from './columnGlsl.js';   // DW-F: the water column's share - a foe under Iliac Puddle No More's sea is in the depth texture its top reads   // AUDIT 68 S17-fog-glsl-dup: fogFactorAt's one home, for all seven world programs
@@ -72,6 +82,7 @@ precision highp float;
 in vec3 vNormal;
 in vec2 vUV;
 in vec3 vWorldPos;
+${FOUNTAIN_WATER_GLSL}
 uniform sampler2D uTex;
 uniform sampler2D uEmissionTex;
 uniform vec3 uLightDir;
@@ -137,6 +148,7 @@ ${RW_MAIN_DERIVS}
   else if (vWorldPos.y > uClipY) discard;
   dissolveCut();   // SHIP-FADE: a ship sailing into the world or out of it, her share of her fragments (orderedDither.js)
   vec4 tex = texture(uTex, vUV);
+  if (uFountainFlow.x != 0.0) tex.rgb = fountainWater(vUV, uCamPos - vWorldPos, tex.rgb);
   // INCIDENT 2026-09-04: no alpha clip here - DaggerfallDefault.shader is
   // RenderType Opaque with no clip(); the mortar runs of a wall texture
   // are palette index 0 and were being discarded as cutouts.
@@ -420,9 +432,11 @@ uniform float uSkinFlip;
 uniform float uFrontCW;
 vec3 vNormal;
 uniform float uHairLight;
+uniform float uFiberScatter;
 float charDiffuse(vec3 n, vec3 light) {
   float facing = dot(n, light);
-  return mix(max(facing, 0.0), 0.24 + 0.76 * abs(facing), uHairLight);
+  float diffuse = mix(max(facing, 0.0), 0.24 + 0.76 * abs(facing), uHairLight);
+  return mix(diffuse, 0.38 + 0.22 * facing, uFiberScatter);
 }
 vec3 charFaceNormal() {
   vec3 d = cross(dFdx(vRel), dFdy(vRel));
@@ -599,6 +613,7 @@ layout(location=3) in vec4 aInst;
 layout(location=4) in float aScale;
 uniform float uMesh;
 uniform vec3 uMeshScale;
+uniform float uSpruceFoliage; // The spruce needle cards use the upper band of the atlas
 uniform vec3 uMeshColor;
 uniform float uMeshAlpha;
 uniform vec4 uLptCut;
@@ -609,6 +624,7 @@ out vec3 vBBWorld;
 out vec3 vBBBase;   // EL2: the flat's placement base, where the lane's shadow is read for the whole sprite (the classic FS declares it not, which GLSL allows)
 out vec3 vShade;    // LPT1: a tree's light on its own faces times its material's colour (1 on a flat)
 out float vAlpha;   // LPT1: what a texel's alpha is multiplied by (1 on a flat; 0 an opaque card, which no cut takes)
+out vec3 vTreeNormal;
 out float vFade;    // LPT1: the crossfade - 1 whole; below 1 a far picture's share; 2..3 a tree's, 2 plus its share
 void main() {
   // Bottom-anchored: centre sits half a height above the placement base.
@@ -678,6 +694,7 @@ void main() {
   vShade = vec3(1.0);
   vAlpha = 1.0;
   vFade = 1.0;
+  vTreeNormal = vec3(0.0);
   bool gone = false;
   // LPT1: A FAR PICTURE NEAR THE EYE GIVES WAY to its 3D tree: none inside the radius, crossfading across the band
   if (uLptCut.w > 0.0 && uMesh < 0.5) {
@@ -689,6 +706,7 @@ void main() {
     float tc = cos(aInst.w), tsn = sin(aInst.w);
     vec3 p = aCenter * uMeshScale * aScale;
     vec3 nm = normalize(aNormal / uMeshScale);
+
     world = vec3(tc * p.x + tsn * p.z, p.y, -tsn * p.x + tc * p.z) + aInst.xyz;
     vec3 wn = vec3(tc * nm.x + tsn * nm.z, nm.y, -tsn * nm.x + tc * nm.z);
     if (uSway > 0.0 && windfallLaw()) {   // WINDFALL1: the mod's lean, as the tree's far picture takes it - up the tree linearly, as up its quad
@@ -703,6 +721,7 @@ void main() {
       float lean = clamp(p.y / max(uSize.y * aScale, 1e-3), 0.0, 1.0);   // AUDIT LPT A3: up THIS tree's height, as its far picture's quad
       world.xz += wdir * wl * (0.55 + gust * 0.75) * 0.0015 * uSway * lean * lean * uSize.y * aScale;
     }
+    vTreeNormal = wn;
     vBBBase = aInst.xyz;
     vUV = aCorner;
     // its faces' light (AUDIT LPT A2): the far picture's own - FLORA-GROUND: the sky's, from straight above
@@ -712,6 +731,13 @@ void main() {
     // light following the player round every 3D tree, bush and stump - a reflective sheen on the flora by night
     float faceSky = clamp(0.72 + 0.28 * dot(wn, vec3(${LPT_IMPOSTOR_LIGHT.map((v) => v.toFixed(4)).join(', ')})), 0.5, 1.0);
     float faceSun = clamp(0.72 + 0.28 * dot(wn, uLptSun.xyz), 0.5, 1.0);
+    // Needle sprays take diffuse light on both sides. Keep the bark's solid face response.
+    bool needles = uSpruceFoliage > 0.5 && aCorner.y >= 0.75;
+    if (needles) {
+      float facing = dot(wn, uLptSun.xyz);
+      faceSky = ${SPRUCE_LIGHT.sky} + ${SPRUCE_LIGHT.skyFacing} * abs(wn.y);
+      faceSun = ${SPRUCE_LIGHT.sun} + ${SPRUCE_LIGHT.sunFacing} * abs(facing) + ${SPRUCE_LIGHT.sunFront.toFixed(2)} * max(facing, 0.0);
+    }
     vShade = uMeshColor * mix(faceSky, faceSun, uLptSun.w);
     vAlpha = uMeshAlpha;
     vFade = uLptCut.w > 0.0 ? 3.0 - clamp((distance(aInst.xz, uLptCut.xz) - uLptCut.w) / max(uLptBand, 1e-3), 0.0, 1.0) : 3.0;
@@ -736,7 +762,9 @@ export function bbVertexShader(ext = null) {
 
 import { createClusterSpace, buildLightClusters, CLUSTER_GRID_W, CLUSTER_GRID_H, CLUSTER_LIST_W, CLUSTER_LIST_ROWS, CLUSTER_X, CLUSTER_Y, CLUSTER_NEAR, CLUSTER_Z_SCALE, CLUSTER_GRID_UNIT, CLUSTER_LIST_UNIT, CLUSTER_BANDS } from './lightClusters.js';   // LC1: the lantern loop's grid
 import { ShadowPass, SHADOW_GLSL, SHADOW_VIEW_SCALE } from './shadowPass.js';   // EL7: the receiver block, for the water surface's lane program
-import { boundsOf, spherePlanes, sphereInPlanes, batchVisible, batchSphere, ZERO_ORIGIN, placementGrid, quadHalfDiagonal } from './bounds.js';   // PERF-EXT1: and a batch's placement grid; the review: and the half-diagonal's one home
+import { boundsOf, spherePlanes, sphereInPlanes, townMaterialPlanes, batchVisible, batchSphere, ZERO_ORIGIN, placementGrid, quadHalfDiagonal } from './bounds.js';   // PERF-EXT1: and a batch's placement grid; the review: and the half-diagonal's one home
+import { drawCharacterTriangles, drawCharacterInstances, fiberScatter, lastCharacterRange } from './characterTriangles.js';
+import { farTreeFrame, farTreeRanges, farTreeSpan } from './farTreeRanges.js';
 import { billboardKey, sortByKey } from './billboardKey.js';   // AUDIT 68 S16-bbkey-stale-shadow-reach: the batch's texture key - one home with the two replays; LA-COST2: and the cutout pass's sort by it
 import { cullDisabled } from './frustum.js';   // PERF-CROWD2: the billboard pass culls for every host, so no host can forget to
 import { getPref } from '../systems/uiPrefs.js';   // GRAIN2: the ground-sharpness dial, read where the tile array is built
@@ -903,7 +931,7 @@ ${LPT_FS_TEXEL}  // Spectral flats keep their 180-alpha translucency (blended pa
     if (i >= uPointCount) break;
     float d = length(uPointLights[i].xyz - vBBWorld);
     float att = clamp(1.0 - d / uPointLights[i].w, 0.0, 1.0);
-    pointAcc += att * att * uPointColors[i];
+    pointAcc += att * att * uPointColors[i] * treeLightFacing(uPointLights[i].xyz - vBBWorld);
   }
   pointAcc += winLit(vBBWorld, vec3(0.0), 1.0, 1.0);   // WL1: by attenuation alone, as a lantern lights a flat
   // spectral eyes/body glow, or an auto-emissive flat's own albedo (black
@@ -919,7 +947,7 @@ ${LPT_FS_TEXEL}  // Spectral flats keep their 180-alpha translucency (blended pa
   // (billboards have no normal).
   float iD = length(uIndirect.xyz - vBBWorld);
   float iAtt = clamp(1.0 - iD / max(uIndirect.w, 1e-4), 0.0, 1.0);
-  vec3 lit = albedo * (uTint + uBBSun * cloudShadowAt(vBBWorld) + pointAcc + iAtt * iAtt * uIndirectColor) + emission;   // VC4
+  vec3 lit = albedo * (uTint + uBBSun * cloudShadowAt(vBBWorld) + treeLightColor(pointAcc + iAtt * iAtt * uIndirectColor * treeLightFacing(uIndirect.xyz - vBBWorld))) + emission;   // VC4
   // ARENA5: the batch's wash, multiplied in after both maps were sampled above the cut (SPRITE-GRAD's law) and once the
   // flat is lit - white leaves every other flat as it was
   float undyed = dot(lit, vec3(0.299, 0.587, 0.114));   // VEIN-HUE: the lit flat's brightness, before its wash
@@ -993,6 +1021,11 @@ void main() {
 const TERRAIN_VS = `#version 300 es
 layout(location=0) in vec3 aPos;
 layout(location=1) in vec3 aNormal;
+layout(location=2) in vec2 aBank;
+out float vBankDepth;
+out float vBankFinish;
+layout(location=3) in vec3 aEarthFinish;
+out vec3 vEarthFinish;
 uniform mat4 uProj;
 uniform mat4 uView;
 uniform mat4 uModel;
@@ -1000,6 +1033,9 @@ out vec3 vNormal;
 out vec3 vWorldPos;
 out vec2 vLocalXZ;
 void main() {
+  vBankDepth = aBank.x;
+  vBankFinish = aBank.y;
+  vEarthFinish = aEarthFinish;
   vNormal = mat3(uModel) * aNormal;
   vec4 world = uModel * vec4(aPos, 1.0);
   vWorldPos = world.xyz;
@@ -1024,6 +1060,7 @@ precision highp sampler2DArray;
 in vec3 vNormal;
 in vec3 vWorldPos;
 in vec2 vLocalXZ;
+in vec3 vEarthFinish;
 uniform sampler2DArray uTileArr;
 uniform usampler2D uTilemap;
 uniform float uTileSize; // world units per tile (6.4)
@@ -1103,6 +1140,7 @@ void main() {
   if (ge) tex = mix(ecotone(geBase(geA, tileUV, dux, duy), ew, vec3(tileUV, float(geA)), dux, duy), ecotone(geBase(geB, tileUV, dux, duy), ew, vec3(tileUV, float(geB)), dux, duy), geS);
   tex = roadEdge(tex, data, unwrapped, gx, gy, t);   // ROAD-LOOK: a road's edge blended into its ground (render/roadEdgeGlsl.js)
   if (!ge) tex = ecotone(tex, ew, vec3(tuv, float(layer)), gx, gy);   // ECOTONE1: a border's ground, its neighbours' share
+${groundFinishGlsl}
   float snowC = snowCover(vLocalXZ, vWorldPos.y, gx, gy);   // PRECIP4: the snow the ground keeps (the bed below reads it too)
   snowC = snowFace(tex, snowC, vLocalXZ, vWorldPos.y, normalize(vNormal), tuv, gx, gy);   // PEAKS1: a steep face over the cap's line is bare rock (render/snowCapGlsl.js)
   tex = ge ? mix(snowGround(tex, ew, snowC, vec3(tileUV, float(geA)), dux, duy), snowGround(tex, ew, snowC, vec3(tileUV, float(geB)), dux, duy), geS) : snowGround(tex, ew, snowC, vec3(tuv, float(layer)), gx, gy);
@@ -1283,8 +1321,9 @@ void main() { vUV = aUV; vColor = aColor; vWorld = aPos; vWet = aWet; gl_Positio
  *  same display-space light it does. */
 const DECAL_FS = `#version 300 es
 precision highp float;
-in vec2 vUV; in vec4 vColor; in vec3 vWorld;
+in float vWet; in vec2 vUV; in vec4 vColor; in vec3 vWorld;
 uniform sampler2D uTex;
+${SURFACE_MATERIAL_GLSL}
 uniform vec3 uTint;
 // MAC-BUG W4: the SAME terms the billboard pass gives a flat, and
 // spelled the same way on purpose - a mark on a floor and a chunk in
@@ -1313,7 +1352,8 @@ ${WL_CLASSIC_GLSL}
 out vec4 outColor;
 ${FOG_GLSL}
 void main() {
-  vec4 t = texture(uTex, vUV);
+  vec2 uv = surfaceUV(vUV);
+  vec4 t = texture(uTex, uv);
   // A DEGENERATE SLOT still rasterises nothing, but a live one whose
   // texel is fully clear must not draw a black square either.
   if (t.a < 0.01) discard;
@@ -1388,6 +1428,7 @@ void main() {
   // WEAPON-MOUNT (2026-09-26, Mac: "weapons dont show in houses properly"): a picture's colour IS its texel. The
   // film above reads the texel's red as a blood thickness and paints the tint through it, so a hung sword came out
   // a pale lit silhouette of itself - the pack's picture with its colours thrown away.
+  if (uBloodSurface) rgb = surfaceBloodColour(t.rgb, vWet, vColor.rgb) * lightAcc;
   if (uPicture > 0.5) rgb = t.rgb * vColor.rgb * lightAcc;
   float a = t.a * vColor.a;
   float f = fogFactorAt(vWorld);
@@ -1556,7 +1597,7 @@ const BED_MASK = packWaterMask(WATER_DRAW_MASK_TABLE);
 export const BB_SURFACE_UNIT = 6;
 /** @type {Readonly<Record<string, WebGLUniformLocation | null>>} */
 const NO_COLUMN_LOCS = Object.freeze({});
-const NO_LPT_LOCS = Object.freeze({ uMesh: null, uMeshScale: null, uMeshColor: null, uMeshAlpha: null, uLptCut: null, uLptBand: null, uLptSun: null, uSunLift: null });   // LPT1: a set bound before the trees declares none
+const NO_LPT_LOCS = Object.freeze({ uMesh: null, uSpruceFoliage: null, uMeshScale: null, uMeshColor: null, uMeshAlpha: null, uLptCut: null, uLptBand: null, uLptSun: null, uSunLift: null });   // LPT1: a set bound before the trees declares none
 /** LPT1 (AUDIT LPT A2): the sun scale at which a 3D tree's faces take the sun's light whole - below it they cross to the
  *  far picture's own light, which is all they take at night. */
 export const LPT_SUN_FULL = 0.25;
@@ -1608,7 +1649,7 @@ export const PANEL_CLEAR_RGBA = Object.freeze([49 / 255, 77 / 255, 121 / 255, 5 
 // c2/S6: the automap's water tint is UnderwaterFog's, not the shader's -
 // see AUTOMAP_WATER_COLOR below for the seam DFU reads it across.
 import { WATER_MAP_COLOR } from './underwaterFog.js';
-import { WATER_SURFACE_VS, waterSurfaceFs } from './waterSurface.js';   // WATER1: the enhanced water pass over the terrain grid
+import { WATER_SURFACE_VS, waterSurfaceFs, waterUniforms } from './waterSurface.js';   // WATER1: the enhanced water pass over the terrain grid
 import { WATER_LAYER_UNITS, WATER_SCENE_UNIT, WATER_SCENE_DEPTH_UNIT, NO_BED_DEPTH, WATER_RIPPLE_UNIT, AURORA_SKY_UNIT } from './waterSurface.js';   // FIELD BUGS 2026-09-29 (the sea) #4: WATER1's offset is the sea's surface film's
 import { waterRowsReach, waterReachHolds, waterSheetBox } from './waterSurface.js';   // the part of the frame a list of water rows can read, the only part copied for it
 import { WATER_BED_GLSL, waterBedMix } from './waterBedGlsl.js';   // WATER-NEXT 2: the ground under the water is a bed
@@ -1730,6 +1771,17 @@ const CLASSIC_SET = Object.freeze({ key: 'classic', meshFs: FS, bbFs: BB_FS, ter
  *  @returns {Array<[string, string]>} */
 export const worldSetPrograms = (src) => [[VS, src.meshFs], [CHAR_SKIN_VS, skinFaceFs(src.charFs)], [bbVertexShader(src.bbVs), billboardPixelShader(src.bbFs)], [TERRAIN_VS, src.terrainFs], [DECAL_VS, src.decalFs ?? DECAL_FS]];
 
+function copySkinPositions(stream, floats) {
+  const result = new Float32Array(stream.length / floats * 6);
+  for (let i = 0, o = 0; i < stream.length; i += floats, o += 6) {
+    for (let k = 0; k < 3; k++) {
+      result[o + k] = stream[i + k];
+      result[o + 3 + k] = stream[i + 6 + k];
+    }
+  }
+  return result;
+}
+
 export class Renderer {
   // HARD3: two fields this class mints LAZILY, with `??=` at their point
   // of use, and so never declares anywhere a reader or a checker can see
@@ -1741,6 +1793,11 @@ export class Renderer {
   /** @type {Array<any>|null} */ _bbOpaque = null;
   /** _warnMissingMesh's one-warning-per-shape memory */
   /** @type {Set<string>|null} */ _missingMeshes = null;
+  /** Destination and blend state borrowed by the current synchronous fixture pass. */
+  /** @type {{viewport?: ArrayLike<number>, framebuffer?: WebGLFramebuffer|null,
+   * blendState?: {enabled:boolean, depthMask:boolean, factors:number[]}|null,
+   * paneState?: {enabled:boolean, depthMask:boolean, factors:number[]}}|null} */
+  _fixturePixelTarget = null;
 
   constructor(canvas) {
     this.canvas = canvas;
@@ -1751,6 +1808,7 @@ export class Renderer {
     if (!gl) throw new Error('WebGL2 required');
     this.gl = gl;
     this._textureLimit = 0;   // MAX_TEXTURE_SIZE, read on the first upload (textureLimit)
+    observePixelBlendState(gl);
     this._shadowCacheWanted = true;   // SC1: the static shadow cache's door (setShadowCache - the lane's install reads the page's, shadowPass.js shadowCacheOn); CACHE-COPY: on, as SC1 built it
 
     // EL1: THE WORLD PROGRAM SET - mesh, character, billboard, terrain -
@@ -1932,6 +1990,7 @@ export class Renderer {
     this._bbFrameStamp = -1;
     this._dFrameStamp = -1;
     this._cFrameStamp = -1;
+    this._cCameraDirty = true;
     // LA-COST1: the decoded point colours' memo - `_pointColorDec` holds the first `_pointColorDecCount` lights'
     // colours decoded under lane `_pointColorDecLane` while `_pointColorDecGen` is `_pointColorGen`, which every writer
     // of the colours bumps (setPointLights, setFlashLight, setLightingLane)
@@ -2234,6 +2293,26 @@ export class Renderer {
     else gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
   }
 
+  // Only the exterior host's main scene draw opts in. A panel, a reflection
+  // or an independent render target must read its own destination.
+  withWorldBodyBatch(draw) {
+    return this.withWorldFixtureDestination(() => {
+      this.beginCharacterSpriteBatch();
+      try { return draw(); }
+      finally { this.flushCharacterSpriteBatch(); }
+    });
+  }
+
+  withWorldFixtureDestination(draw) {
+    const previous = this._worldFixtureDestination;
+    this._worldFixtureDestination = {
+      viewport: this._worldViewportPx ?? [0, 0, this.canvas.width, this.canvas.height],
+      framebuffer: this._frameFbo ?? null
+    };
+    try { return draw(); }
+    finally { this._worldFixtureDestination = previous; }
+  }
+
   /**
    * The 2D passes need the FULL canvas back: drawScreenQuad lays out
    * in canvas pixels, so a reduced viewport would squash the HUD into
@@ -2411,6 +2490,7 @@ export class Renderer {
   _buildWorldSet(src) {
     return {
       key: src.key,
+      preservesBillboardPosition: !src.bbVs || src.bbVs.preservesBillboardPosition === true,
       mesh: this._buildProgram(VS, src.meshFs),
       char: this._charSkinProgram(src.charFs),   // MWNPC1: the skin in the world's character program
       bb: this._buildProgram(bbVertexShader(src.bbVs), billboardPixelShader(src.bbFs)),   // LA-COST3: a lane may add to the billboard VS (its flat's sun, once a quad)
@@ -2526,6 +2606,10 @@ export class Renderer {
     this.uLight3Scale = gl.getUniformLocation(this.program, 'uLight3Scale');
     this.uLight3Color = gl.getUniformLocation(this.program, 'uLight3Color');
     this.uTex = gl.getUniformLocation(this.program, 'uTex');
+    this.uFountainFlow = gl.getUniformLocation(this.program, 'uFountainFlow');
+    this.uBasinZenith = gl.getUniformLocation(this.program, 'uBasinZenith');
+    this.uBasinHorizon = gl.getUniformLocation(this.program, 'uBasinHorizon');
+    this.uBasinWind = gl.getUniformLocation(this.program, 'uBasinWind');
     this.uEmissionTex = gl.getUniformLocation(this.program, 'uEmissionTex');
     this.uEmissionColor = gl.getUniformLocation(this.program, 'uEmissionColor');
     this.uPointCount = gl.getUniformLocation(this.program, 'uPointCount');
@@ -2567,6 +2651,7 @@ export class Renderer {
       useTex: gl.getUniformLocation(cp, 'uUseTex'),
       alphaCut: gl.getUniformLocation(cp, 'uAlphaCut'),
       hairLight: gl.getUniformLocation(cp, 'uHairLight'),
+      fiberScatter: gl.getUniformLocation(cp, 'uFiberScatter'),
       skin: gl.getUniformLocation(cp, 'uSkin'),   // MWNPC1: the GPU skin's three a draw (the palette's unit and the front face are the program's, _charSkinProgram)
       skinNrm: gl.getUniformLocation(cp, 'uSkinNrm'),
       skinFlip: gl.getUniformLocation(cp, 'uSkinFlip'),
@@ -2591,6 +2676,7 @@ export class Renderer {
     this.tUTileArr = gl.getUniformLocation(this.terrainProgram, 'uTileArr');
     this.tUTilemap = gl.getUniformLocation(this.terrainProgram, 'uTilemap');
     this.tUTileSize = gl.getUniformLocation(this.terrainProgram, 'uTileSize');
+    this.tUVillageTurf = gl.getUniformLocation(this.terrainProgram, 'uVillageTurf');
     this.tUWaterBed = gl.getUniformLocation(this.terrainProgram, 'uWaterBed');   // WATER-NEXT 2: the bed under the water
     this.tUBedMask = gl.getUniformLocation(this.terrainProgram, 'uBedMask');
     this.tURoadEdge = gl.getUniformLocation(this.terrainProgram, 'uRoadEdge');   // ROAD-LOOK: the road's edge blended (render/roadEdgeGlsl.js)
@@ -2634,6 +2720,7 @@ export class Renderer {
     this.bbUEmissionTex = gl.getUniformLocation(this.bbProgram, 'uEmissionTex');
     this.bbUSpectral = gl.getUniformLocation(this.bbProgram, 'uSpectral');
     this.bbUPixelBlock = gl.getUniformLocation(this.bbProgram, 'uNpcPixelBlock');
+    this.bbUTreeLighting = gl.getUniformLocation(this.bbProgram, 'uTreeLighting');
     this.bbUConceal = gl.getUniformLocation(this.bbProgram, 'uConceal');   // ECV1
     this.bbUHitFlash = gl.getUniformLocation(this.bbProgram, 'uHitFlash');   // HITFLASH1
     this.bbUDissolve = gl.getUniformLocation(this.bbProgram, 'uDissolve');   // DISSOLVE
@@ -2657,7 +2744,7 @@ export class Renderer {
     this.bbUWindfallAxis = gl.getUniformLocation(this.bbProgram, 'uWindfallAxis');   // WINDFALL1
     this.bbUTip = gl.getUniformLocation(this.bbProgram, 'uTip');   // PROF4: a felled tree's fall
     // LPT1: a low-poly tree's mesh mode and the far pictures' handover (BB_VS)
-    this.bbLpt = Object.fromEntries(['uMesh', 'uMeshScale', 'uMeshColor', 'uMeshAlpha', 'uLptCut', 'uLptBand', 'uLptSun', 'uSunLift'].map((n) => [n, gl.getUniformLocation(this.bbProgram, n)]));   // AUDIT BANTHA1 TREE-2: uSunLift, the lane's (null on the classic set)
+    this.bbLpt = Object.fromEntries(['uMesh', 'uSpruceFoliage', 'uMeshScale', 'uMeshColor', 'uMeshAlpha', 'uLptCut', 'uLptBand', 'uLptSun', 'uSunLift'].map((n) => [n, gl.getUniformLocation(this.bbProgram, n)]));   // AUDIT BANTHA1 TREE-2: uSunLift, the lane's (null on the classic set)
     // DW-F: COLUMN_GLSL's (both lanes' flats declare it)
     this.bbColumn = Object.fromEntries(['uColumnOn', 'uSurfaceTex', 'uDwCamFwd', 'uSeaY', 'uTopColor', 'uTopVision', 'uSurfaceScroll', 'uPixelOrigin'].map((n) => [n, gl.getUniformLocation(this.bbProgram, n)]));
     // EL1: the lane's own uniforms, per program (null on the classic set, which never declares them)
@@ -2724,7 +2811,7 @@ export class Renderer {
         };
       }
     } else {
-      this._shadows?.discard();
+      this._shadows?.discard(true);
       this._shadows = null;
     }
     this._syncAir();
@@ -2851,22 +2938,30 @@ export class Renderer {
     const count = this._pointLights.length >> 2;
     const ok = buildLightClusters(this._pointLights, count, view, proj, this._clusters);
     if (!ok) return false;
-    const gl = this.gl, sp = this._clusters;
-    this._activeTexture(gl.TEXTURE0 + CLUSTER_GRID_UNIT);
-    gl.bindTexture(gl.TEXTURE_2D, this._clusterTex.grid);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, CLUSTER_GRID_W, CLUSTER_GRID_H, gl.RG_INTEGER, gl.UNSIGNED_SHORT, sp.grid);
-    if (sp.rows > 0) {
-      this._activeTexture(gl.TEXTURE0 + CLUSTER_LIST_UNIT);
-      gl.bindTexture(gl.TEXTURE_2D, this._clusterTex.list);
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, CLUSTER_LIST_W, sp.rows, gl.RED_INTEGER, gl.UNSIGNED_BYTE, sp.list.subarray(0, sp.rows * CLUSTER_LIST_W));
-    }
-    this._activeTexture(gl.TEXTURE0);
+    this._uploadClusterBand(this._clusters, 0, 0);
+    this._activeTexture(this.gl.TEXTURE0);
     const vp = this._worldViewportPx ?? [0, 0, this.canvas.width, this.canvas.height];
     this._clusterRect[0] = vp[0]; this._clusterRect[1] = vp[1];
     this._clusterRect[2] = CLUSTER_X / Math.max(vp[2], 1); this._clusterRect[3] = CLUSTER_Y / Math.max(vp[3], 1);
     // a point's view depth is -(view row 2 . p + view[14]): the row negated, so the shader's dot() + w is the depth
     this._camFwd[0] = -view[2]; this._camFwd[1] = -view[6]; this._camFwd[2] = -view[10]; this._camFwd[3] = -view[14];
     return true;
+  }
+  /** Each band owns disjoint rows of the two cluster textures. Its last upload survives intervening draws. */
+  _uploadClusterBand(sp, row, base) {
+    const textures = this._clusterTex;
+    if (sp.uploadedTo === textures && sp.uploadedRevision === sp.revision) return;
+    const gl = this.gl;
+    this._activeTexture(gl.TEXTURE0 + CLUSTER_GRID_UNIT);
+    gl.bindTexture(gl.TEXTURE_2D, textures.grid);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, row, CLUSTER_GRID_W, CLUSTER_GRID_H, gl.RG_INTEGER, gl.UNSIGNED_SHORT, sp.grid);
+    if (sp.rows > 0) {
+      this._activeTexture(gl.TEXTURE0 + CLUSTER_LIST_UNIT);
+      gl.bindTexture(gl.TEXTURE_2D, textures.list);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, base / CLUSTER_LIST_W, CLUSTER_LIST_W, sp.rows, gl.RED_INTEGER, gl.UNSIGNED_BYTE, sp.list.subarray(0, sp.rows * CLUSTER_LIST_W));
+    }
+    sp.uploadedTo = textures;
+    sp.uploadedRevision = sp.revision;
   }
   /** LC1: one program's cluster uniforms and the two textures on their units - part of _uploadEl. `on` is the
    *  frame's word (the grid built, and this a world draw): 0 walks every light. */
@@ -2930,16 +3025,8 @@ export class Renderer {
     });
     if (!n) return false;
     const gl = this.gl;
-    for (const { sp, row, base } of [{ sp: this._wl.space, row: WL_GRID_ROW, base: WL_LIST_BASE }, { sp: this._wl.farSpace, row: WL_FAR_GRID_ROW, base: WL_FAR_LIST_BASE }]) {   // LIGHT-REACH: and the far rows' band
-      this._activeTexture(gl.TEXTURE0 + CLUSTER_GRID_UNIT);
-      gl.bindTexture(gl.TEXTURE_2D, this._clusterTex.grid);
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, row, CLUSTER_GRID_W, CLUSTER_GRID_H, gl.RG_INTEGER, gl.UNSIGNED_SHORT, sp.grid);
-      if (sp.rows > 0) {
-        this._activeTexture(gl.TEXTURE0 + CLUSTER_LIST_UNIT);
-        gl.bindTexture(gl.TEXTURE_2D, this._clusterTex.list);
-        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, base / CLUSTER_LIST_W, CLUSTER_LIST_W, sp.rows, gl.RED_INTEGER, gl.UNSIGNED_BYTE, sp.list.subarray(0, sp.rows * CLUSTER_LIST_W));
-      }
-    }
+    const bands = this._wlBands ??= [{ sp: this._wl.space, row: WL_GRID_ROW, base: WL_LIST_BASE }, { sp: this._wl.farSpace, row: WL_FAR_GRID_ROW, base: WL_FAR_LIST_BASE }];
+    for (const { sp, row, base } of bands) this._uploadClusterBand(sp, row, base);
     this._activeTexture(gl.TEXTURE0);
     const vp = this._wlViewport ?? this._worldViewportPx ?? [0, 0, this.canvas.width, this.canvas.height];
     this._clusterRect[0] = vp[0]; this._clusterRect[1] = vp[1];
@@ -3305,7 +3392,7 @@ export class Renderer {
     // unshadowed, once), and the room's own, recorded below, are replayed from the next frame on.
     const everyLight = this._everyLightNow;
     const cut = this._everyLightNow !== this._everyLightPrev;   // EMPTY-HOLD: a door crossed is a cut - nothing of the other side is held over it
-    if (cut) sp.discard();   // AUDIT FLICKER R4: a door crossed EITHER way - the street's first frame replayed the room's records into its cascades (the room stands in world coordinates at its building), and the far cascade held them a frame more
+    if (cut) sp.discard(true);   // AUDIT FLICKER R4: a door crossed EITHER way - the street's first frame replayed the room's records into its cascades (the room stands in world coordinates at its building), and the far cascade held them a frame more
     if (this._everyLightNow !== this._everyLightPrev) { this._air?.invalidatePrev(); } this._everyLightPrev = this._everyLightNow; this._everyLightNow = false;   // LA-POST6: a door crossed either way is a cut - the air's contact march has no previous frame of this room (its prepare is below)
     sp.render({
       eye: this._shadowEye(), lightDir, sunScale: this._sunScale, pointLights: this._pointLights, carried: this._pointCarried,   // MAC-T1; TV1: the cascades about the focus
@@ -3669,6 +3756,8 @@ export class Renderer {
     return { vao, count: packed.length / floats, buffers: [vbo], vbo, floats, bounds: opts.bounds === false ? null : boundsOf(packed, null, 0, -1, floats) };
   }
 
+  get indexedCharacterMeshes() { return true; }
+
   /**
    * MWNPC1: A GPU-SKINNED CHARACTER MESH - formats/morrowind/mwGpuSkin.js packSkinStream's static stream, uploaded ONCE, and
    * its palette texture (RGBA32F, `width` x `height`, three texels an entry). A pose re-uploads the palette alone
@@ -3676,7 +3765,7 @@ export class Renderer {
    * carries (1 or 2). No sphere: the body is drawn only through the sprite target, which never casts (MW-CROWD) - an NPC's
    * body casts through recordShadowBody, under the sphere of its posed box (MWNPC16).
    */
-  createSkinnedCharacterMesh(stream, { floats, pairs, width, height }) {
+  createSkinnedCharacterMesh(stream, { floats, pairs, width, height, mutablePositions = false, indices = null }) {
     const gl = this.gl;
     const vao = gl.createVertexArray();
     this._bindVao(vao);
@@ -3696,8 +3785,23 @@ export class Renderer {
       gl.enableVertexAttribArray(8); gl.vertexAttribPointer(8, 4, gl.FLOAT, false, stride, 104);
     }
     gl.enableVertexAttribArray(9); gl.vertexAttribPointer(9, 1, gl.FLOAT, false, stride, (floats - 1) * 4);   // the post
+    let poseVbo = null;
+    if (mutablePositions) {
+      poseVbo = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, poseVbo);
+      gl.bufferData(gl.ARRAY_BUFFER, copySkinPositions(stream, floats), gl.DYNAMIC_DRAW);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+      gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 24, 12);
+    }
+    const buffers = poseVbo ? [vbo, poseVbo] : [vbo];
+    if (indices) {
+      const elements = gl.createBuffer();
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, elements);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+      buffers.push(elements);
+    }
     this._bindVao(null);
-    return { vao, count: stream.length / floats, buffers: [vbo], vbo, floats, bounds: null,
+    return { vao, count: indices?.length ?? stream.length / floats, skinIndexed: !!indices, buffers, vbo, poseVbo, floats, bounds: null,
       skin: this.createSkinPalette({ pairs, width, height }) };
   }
 
@@ -3722,11 +3826,18 @@ export class Renderer {
 
   /** MW-BOW1 x MWNPC1: a part that moved on its own clock - its corners alone put back into the static stream at
    *  `offset` floats (formats/morrowind/mwGpuSkin.js restreamMovedRows). Nothing else of the body is re-sent. */
-  updateSkinStream(mesh, offset, data) {
+  updateSkinStream(mesh, offset, data, positionsOnly = false) {
     const gl = this.gl;
     if (!mesh || !mesh.skin || !mesh.vbo) return;
-    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vbo);
-    gl.bufferSubData(gl.ARRAY_BUFFER, offset * 4, data);
+    if (mesh.poseVbo) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, mesh.poseVbo);
+      const corner = positionsOnly ? offset : offset / mesh.floats;
+      gl.bufferSubData(gl.ARRAY_BUFFER, corner * 24, positionsOnly ? data : copySkinPositions(data, mesh.floats));
+    }
+    if (!positionsOnly) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vbo);
+      gl.bufferSubData(gl.ARRAY_BUFFER, offset * 4, data);
+    }
     mesh._poseGen = (mesh._poseGen ?? 0) + 1;   // AUDIT MWNPC16-18 A2: a new shape - the shadow pass's body look (shadowPass.js recordCharacter)
   }
 
@@ -3785,9 +3896,19 @@ export class Renderer {
     const tex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, tex);
     this._tex0Bound = null;   // PERF-TEX3: this path owns unit 0 - the shadow may not speak for it
-    for (let i = 0; i < mips.length; i++) {
-      const m = mips[i];
-      gl.texImage2D(gl.TEXTURE_2D, i, gl.RGBA, m.width, m.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, m.rgba);
+    // A CPU effect may have edited any level (including alpha). WebGL requires
+    // one internal format for the entire chain, so upload mixed chains as RGBA.
+    const rgb = mips[0]?.rgb && mips.every(level => level.rgb);
+    const format = rgb ? gl.RGB : gl.RGBA;
+    const alignment = rgb ? gl.getParameter(gl.UNPACK_ALIGNMENT) : 1;
+    if (alignment !== 1) gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    try {
+      for (let i = 0; i < mips.length; i++) {
+        const m = mips[i];
+        gl.texImage2D(gl.TEXTURE_2D, i, format, m.width, m.height, 0, format, gl.UNSIGNED_BYTE, rgb ? m.rgb : m.rgba);
+      }
+    } finally {
+      if (alignment !== 1) gl.pixelStorei(gl.UNPACK_ALIGNMENT, alignment);
     }
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, mips.length - 1);
     // NEAREST magnification: Morrowind's textures are small and the port
@@ -3938,6 +4059,47 @@ export class Renderer {
     }
   }
 
+  /** CPU-posed NIFs share the same vertex shader as the interleaved character VAO.
+   * Positions and normals change at pose cadence. Colours, UV and emission change with the outfit. */
+  createPosedCharacterMesh(pose, bounds) {
+    const gl = this.gl;
+    const vao = gl.createVertexArray();
+    this._bindVao(vao);
+    const vbo = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    gl.bufferData(gl.ARRAY_BUFFER, pose.packed, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 24, 12);
+    const materialBuffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, materialBuffer);
+    const count = pose.packed.length / 6;
+    gl.bufferData(gl.ARRAY_BUFFER, count * 32, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 32, 0);
+    gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 2, gl.FLOAT, false, 32, 12);
+    gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 3, gl.FLOAT, false, 32, 20);
+    this._bindVao(null);
+    const mesh = { vao, vbo, buffers: [vbo, materialBuffer], materialBuffer, materialLanes: [], count, floats: 6,
+      bounds: bounds ? boundsOf(pose.packed, null, 0, -1, 6) : null };
+    this._uploadPoseMaterials(mesh, pose.ranges);
+    return mesh;
+  }
+
+  _uploadPoseMaterials(mesh, ranges) {
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.materialBuffer);
+    for (let i = 0; i < ranges.length; i++) {
+      const range = ranges[i];
+      if (mesh.materialLanes[i] === range.lanes) continue;
+      gl.bufferSubData(gl.ARRAY_BUFFER, range.first * 32, range.lanes);
+      mesh.materialLanes[i] = range.lanes;
+    }
+  }
+
+  updatePosedCharacterMesh(mesh, pose) {
+    if (pose.materialsChanged) this._uploadPoseMaterials(mesh, pose.ranges);
+    this.updateCharacterMesh(mesh, pose.packed);
+  }
+
   updateCharacterMesh(mesh, packed) {
     const gl = this.gl;
     gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vbo);
@@ -3968,10 +4130,13 @@ export class Renderer {
     // eye, the contact block, the grid) - about sixty calls a body, the model matrix the only one that is the body's.
     // A sprite pass (_renderCharacterSprite) draws this program under its own camera and light, so it forgets the
     // block on the way in and on the way out.
-    if (this._cFrameStamp !== this._frameStamp) {
-      this._cFrameStamp = this._frameStamp;
+    if (this._cCameraDirty || this._cFrameStamp !== this._frameStamp) {
+      this._cCameraDirty = false;
       gl.uniformMatrix4fv(c.proj, false, this._proj);
       gl.uniformMatrix4fv(c.view, false, this._view);
+    }
+    if (this._cFrameStamp !== this._frameStamp) {
+      this._cFrameStamp = this._frameStamp;
       gl.uniform3fv(c.lightDir, this._lightDir);
       gl.uniform3fv(c.ambient, this._c3(this._ambient));
       gl.uniform1f(c.sunScale, this._sunScale);
@@ -4028,27 +4193,47 @@ export class Renderer {
     const glow = !!(mesh.weaponGlow || mesh.offWeaponGlow || mesh.handGlow) && this._spriteDepth > 0 && this._studioDepth === 0 && this._glowVpH > 0 && !!mesh.ranges;
     if (glow) this._drawWeaponGlows(mesh, modelMatrix, skin, false);
     if (mesh.ranges && mesh.ranges.length) {
-      for (const r of mesh.ranges) {
+      // Shared only inside this draw. A glow, sprite pass or another body can set its own material state.
+      let lastFlip, lastUseTex, lastAlphaCut, lastHairLight, lastScatter, lastTexture;
+      for (let index = 0; index < mesh.ranges.length; index++) {
+        const r = mesh.ranges[index];
         // MW-D12: a HIDDEN range still owns its vertices and its texture
         // - Morrowind's showWeapons hides the node, it does not delete it
         // (rule 57), and a sheathed weapon has to come back without a
         // repack.
         if (r.hidden) continue;
-        if (skin) gl.uniform1f(c.skinFlip, r.piece && r.piece.mirrored ? -1 : 1);   // MWNPC1: packFpArm's flip, per piece
-        gl.uniform1f(c.useTex, r.tex ? 1 : 0);
-        gl.uniform1f(c.alphaCut, r.alphaCut || 0);
-        gl.uniform1f(c.hairLight, !this._studioDepth && r.slot === 'hair' ? 1 : 0);
-        gl.bindTexture(gl.TEXTURE_2D, r.tex || this._blackTex);
-        this._tex0Bound = null;   // PERF-TEX3: this path owns unit 0 - the shadow may not speak for it
-        gl.drawArrays(gl.TRIANGLES, r.first, r.count);
-        this.stats.texBinds++; this.stats.draws++;
+        if (skin) {
+          const flip = r.piece?.mirrored ? -1 : 1;
+          if (lastFlip !== flip) { gl.uniform1f(c.skinFlip, flip); lastFlip = flip; }
+        }
+        const useTex = r.tex ? 1 : 0;
+        const alphaCut = r.alphaCut || 0;
+        const hairLight = r.twoSidedLight ?? (!this._studioDepth && r.slot === 'hair' ? 1 : 0);
+        const scatter = fiberScatter(r.slot, this._studioDepth);
+        if (lastScatter !== scatter) { gl.uniform1f(c.fiberScatter, scatter); lastScatter = scatter; }
+        if (lastUseTex !== useTex) { gl.uniform1f(c.useTex, useTex); lastUseTex = useTex; }
+        if (lastAlphaCut !== alphaCut) { gl.uniform1f(c.alphaCut, alphaCut); lastAlphaCut = alphaCut; }
+        if (lastHairLight !== hairLight) { gl.uniform1f(c.hairLight, hairLight); lastHairLight = hairLight; }
+        const texture = r.tex || this._blackTex;
+        if (lastTexture !== texture) {
+          gl.bindTexture(gl.TEXTURE_2D, texture);
+          this._tex0Bound = null;
+          lastTexture = texture;
+          this.stats.texBinds++;
+        }
+        const last = lastCharacterRange(mesh, index, this._studioDepth);
+        const end = mesh.ranges[last];
+        drawCharacterTriangles(gl, mesh, r.first, last === index ? r.count : end.first + end.count - r.first);
+        index = last;
+        this.stats.draws++;
       }
+      if (lastScatter) gl.uniform1f(c.fiberScatter, 0);
     } else {
       gl.uniform1f(c.useTex, 0);
       gl.uniform1f(c.alphaCut, 0);
       gl.bindTexture(gl.TEXTURE_2D, this._blackTex);
       this._tex0Bound = null;   // PERF-TEX3: this path owns unit 0 - the shadow may not speak for it
-      gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+      drawCharacterTriangles(gl, mesh, 0, mesh.count);
       this.stats.texBinds++; this.stats.draws++;
     }
     if (glow) this._drawWeaponGlows(mesh, modelMatrix, skin, true);
@@ -4142,8 +4327,8 @@ export class Renderer {
       gl.uniform1f(u.alphaCut, r.alphaCut || 0);
       gl.bindTexture(gl.TEXTURE_2D, r.tex || this._blackTex);
       this._tex0Bound = null;   // PERF-TEX3: this path owns unit 0 - the shadow may not speak for it
-      if (charge) { gl.drawArrays(gl.TRIANGLES, r.first, r.count); this.stats.draws++; }
-      else { gl.drawArraysInstanced(gl.TRIANGLES, r.first, r.count, n); this.stats.draws++; }   // every ring and ember, one draw
+      if (charge) { drawCharacterTriangles(gl, mesh, r.first, r.count); this.stats.draws++; }
+      else { drawCharacterInstances(gl, mesh, r.first, r.count, n); this.stats.draws++; }   // every ring and ember, one draw
     }
     if (charge) {
       gl.depthFunc(gl.LESS);
@@ -4495,6 +4680,8 @@ export class Renderer {
     const sw = this._dwFog[0], sh = this._haze[4];   // BANTHA1: the haze borrowed off with the fogs
     this._fogMode = 0; this._dwFog[0] = 0; this._haze[4] = 0;
     this._spriteDepth++;
+    // All tiles share the lighting and fog of this pass. Each body supplies its own camera.
+    this._cFrameStamp = -1;
     try {
       for (let i = from; i < to; i++) {
         const it = items[i];
@@ -4503,8 +4690,8 @@ export class Renderer {
         gl.clearBufferfv(gl.COLOR, 0, SPRITE_CLEAR);   // transparent, by value: the clear colour (AUDIT 26 F034's borrow) is never touched
         gl.clear(gl.DEPTH_BUFFER_BIT);
         this._proj = it.proj; this._view = it.view;
-        this._cFrameStamp = -1;   // LA-COST1: its own camera's block, as the lone pass sends it
         this._glowVpW = it.pw; this._glowVpH = it.ph; this._glowOx = it.tx; this._glowOy = it.ty;   // WEAPON-GLOW1: the tile's pixels and its corner
+        this._cCameraDirty = true;
         this.drawCharacter(it.mesh, it.model);
         if (it.also) for (const o of it.also) this.drawCharacter(o.mesh, o.model);   // COATS3D: a rider's horse, in the rider's picture
       }
@@ -4913,6 +5100,7 @@ void main() {
     this._uploadCloudShadow('decal');   // MAC-BUG W6 / BLOOD1 AUDIT 3: the mark takes the cloud's shadow as the flat beside it does, on both programs
     const d = this._decal;
     this._bindTex0(tex);   // PERF-TEX3
+    gl.uniform1i(d.bloodSurface, batch.bloodSurface ? 1 : 0);
     gl.uniform1f(d.picture, this._decalPicture ? 1 : 0);   // WEAPON-MOUNT: a mount is a picture (drawDecalPicture); every mark is a film - the CALL's, beside the atlas (LA-COST1's block below is the frame's)
     // LA-COST1 (2026-09-27, Mac: "performance improvements"): THE FRAME BLOCK, ONCE A STAMP (PERF3's law). Every call
     // re-sent the camera, the fog, the scene's light, forty-eight lights and their colours and the lane's block - and
@@ -5032,6 +5220,7 @@ void main() {
       pointColors: gl.getUniformLocation(P, 'uPointColors'),
       indirect: gl.getUniformLocation(P, 'uIndirect'),
       indirectColor: gl.getUniformLocation(P, 'uIndirectColor'),
+      bloodSurface: gl.getUniformLocation(P, 'uBloodSurface'),
       picture: gl.getUniformLocation(P, 'uPicture'),              // WEAPON-MOUNT: a hung picture, not a blood film
       ...this._fogLocs(P),   // MAC-BUG W6: the lane's decal wants the whole fog set too, and _fogLocs is the one table that knows it
     };
@@ -5900,7 +6089,8 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
     // bundle built without it simply cannot be wireframed (drawMeshWire
     // draws nothing), which is the honest answer for a hand-built one.
     const bundle = /** @type {any} */ ({ pixelKind: model.pixelKind ?? 'environment', vao, subMeshes, buffers, triIndices: model.indices, bounds, cullWorldSubMeshes: model.cullWorldSubMeshes });
-    if (shadowVao) { bundle.shadowVao = shadowVao; bundle.shadowCells = shadowCells; }   // LA-AUDIT A1
+    if (model.cullTownMaterials) bundle.cullTownMaterials = true;
+    if (shadowVao) { bundle.shadowVao = shadowVao; bundle.shadowCells = shadowCells; bundle.staticShadowBounds = true; }   // LA-AUDIT A1
     if (shadowVao && prepass) bundle.prepass = true;   // drawn depth first from its cells (depthPrepass.js), asked at upload
     const wl = this._wlApertures(model);
     if (wl) bundle.wl = wl;   // WL1: its glass, tile by tile, for the windows' light
@@ -5944,6 +6134,7 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
    *  (EL5) follow them. */
   updateMeshVertices(mesh, positions, normals) {
     if (!mesh?.buffers || mesh._dead) return;
+    mesh.staticShadowBounds = false;
     const gl = this.gl;
     gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffers[0]);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, positions);
@@ -5973,6 +6164,7 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
   }
 
   beginFrame(proj, view, lightDir, opts = null) {
+    this._basinWeather = null;
     this._close2D();   // PERF-2D: the baseline back, before anything that needs it
     this._afterFlats = null;   // AUDIT RED-MOUNTAIN N2: an armed draw is its frame's
     const s = this.stats;
@@ -6079,7 +6271,7 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
     this._activeTexture(gl.TEXTURE0);
     this._proj = proj;
     this._view = view;
-    noteFrameMatrices(this, proj, view);   // what uProj and uView were given above: a depth-first draw is placed by these values
+    this._meshFrameMatrices = noteFrameMatrices(this, proj, view);   // what uProj and uView were given above: a depth-first draw is placed by these values
     // FIELD BUGS 2026-10-12g BATCH-SHUT: a body batch no pass flushed is let go as the frame begins - its pictures are one
     // frame's loss. Left open, every later pass's begin joined it and its flush only stepped the depth down: no
     // Morrowind body drew again until a reload
@@ -6147,6 +6339,7 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
       haze: Float32Array.from(this._haze),   // BANTHA1: the jungle's haze - the panel's own beginFrame clears it
       seaHaze: Float32Array.from(this._seaHaze),   // AUDIT FAR-SEA1 H1: the panel's own beginFrame clears it, and the open sea draws after a decorator's preview
       ambient: this._ambient,
+      basinSky: this._basinSky,
       // AUDIT-AMAP H5: setLighting's fourth argument defaults to null and
       // forwards to setAmbientTrilight, so a restore that forgot the
       // trilight dropped the dungeon's BA1 sky/ground pair on every pass
@@ -6241,7 +6434,7 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
     this._dwFog.set(s.dwFog);   // DW-C
     this._haze.set(s.haze);   // BANTHA1
     this._seaHaze.set(s.seaHaze);   // AUDIT FAR-SEA1 H1
-    this.setLighting(s.ambient, s.sunScale, s.sunColor);
+    this.setLighting(s.ambient, s.sunScale, s.sunColor, null, s.basinSky);
     this.setAmbientTrilight(s.ambientTri);   // AUDIT-AMAP H5
     this._clockLit = s.clockLit;
     this.setMoonlight(s.moonScale ? { scale: s.moonScale, dir: s.moonDir, color: s.moonColor } : null);
@@ -6453,6 +6646,7 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
     const was = this._rwOutside = {
       lane: this._lane, air: this._air, shadows: this._shadows, frameFbo: this._frameFbo, frameTarget: frameTarget(),
       ambient: this._ambient, ambientTri: this._ambientTri, sunScale: this._sunScale, sunColor: this._sunColor, clockLit: this._clockLit,
+      basinSky: this._basinSky,
       moonScale: this._moonScale, moonDir: [...this._moonDir], moonColor: [...this._moonColor],
       fogMode: this._fogMode, fogDensity: this._fogDensity, fogRange: [this._fogRange[0], this._fogRange[1]], fogColor: this._fogColor,
       windowEmission: this._windowEmission, pointLights: this._pointLights, pointCarried: this._pointCarried, pointColor: this._pointColor, pointColors: this._pointColors,
@@ -6533,7 +6727,7 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
       this._air = was.air; this._shadows = was.shadows;
       if (was.lane) { this._lane = was.lane; this._installWorldSet(this._laneSet); }
       this.setFog(FOG_MODE_NAMES[was.fogMode] ?? 'off', was.fogDensity, was.fogRange[0], was.fogRange[1], was.fogColor);
-      this.setLighting(was.ambient, was.sunScale, was.sunColor);
+      this.setLighting(was.ambient, was.sunScale, was.sunColor, null, was.basinSky);
       this.setAmbientTrilight(was.ambientTri);
       this._clockLit = was.clockLit;
       this.setMoonlight(was.moonScale ? { scale: was.moonScale, dir: was.moonDir, color: was.moonColor } : null);
@@ -6818,7 +7012,9 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
   }
 
   /** Time-of-day lighting: ambient color, sun scale, sun color. LA-AUDIT C2: kept, not copied (setPointLights'). */
-  setLighting(ambient, sunScale, sunColor, trilight = null) {
+  setLighting(ambient, sunScale, sunColor, trilight = null, basinSky = null) {
+    this._basinSky = basinSky;
+    this._basinWeather = null;
     this._ambient = ambient;
     this._sunScale = sunScale;
     if (sunColor) this._sunColor = sunColor;
@@ -7456,10 +7652,11 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
     return rememberCampfireBatch({
       vao, indexCount: count * 6, archive, record, size, buffers, origin: null, frame: null, bounds, _quads: count, _dyn: !!dynamic,
       _arena: arena, _q0: q0, _ibOff: q0 * BB_QUAD_INDEX_BYTES,
+      _treeRanges: scales && !dynamic ? farTreeRanges(verts, count) : null,
       _scales: scales ?? null, lptProto: undefined, farH: undefined, sunLift: undefined,
       _place: count > 1 && !dynamic ? placementGrid(centers) : null,
-      _box: undefined, sway: undefined, windfall: undefined, tip: undefined, conceal: undefined, hitFlash: undefined, eliteGlow: undefined, eliteTime: undefined, elitePad: undefined, glint: undefined, dissolve: undefined, crack: undefined, tint: undefined, dye: undefined, noShadow: undefined, ghost: undefined, selfCard: undefined, _dead: undefined, _moveScratch: undefined, dwColumn: undefined,
-      castOnly: undefined,
+      _box: undefined, sway: undefined, windfall: undefined, tip: undefined, conceal: undefined, hitFlash: undefined, eliteGlow: undefined, eliteTime: undefined, elitePad: undefined, glint: undefined, dissolve: undefined, crack: undefined, tint: undefined, dye: undefined, noShadow: undefined, ghost: undefined, selfCard: undefined, pondRack: false, _dead: undefined, _moveScratch: undefined, dwColumn: undefined,
+      castOnly: undefined, villageShrubs: null,
       _bbKey: undefined, _bbKeyId: undefined, _bbKeyRecord: undefined, _bbKeyFrame: undefined, _bbKeyArchive: undefined,
       _shGen: undefined, _shAx: NaN, _shAy: NaN, _shAz: NaN, _shSeen: undefined, _shOx: NaN, _shOy: NaN, _shOz: NaN, _shFrame: undefined,
       _shRec: undefined, _shFlip: undefined, _shDyn: undefined, _shSway: undefined, _shMovedAt: undefined, _shId: undefined,
@@ -7489,6 +7686,7 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
     if (!batch?.vao || !centers) return false;
     const count = Math.min(centers.length, batch._quads ?? 0);
     if (!count) return false;
+    batch._treeRanges = null;   // A partial VBO move can leave an old tail behind.
     rememberCampfireBatch(batch, centers.slice(0, count));
     const verts = (batch._moveScratch && batch._moveScratch.length >= count * 20)
       ? batch._moveScratch
@@ -7545,6 +7743,8 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
   destroyBillboardBatch(batch) {
     const gl = this.gl;
     if (!batch) return;
+    if (batch.villageShrubs) releaseVillageShrubFlat(this,batch);
+    releaseFlyingPose(this,batch);
     releaseCampfireBatch(batch);
     releaseTreasurePile(this, batch);
     releasePlacedFurnishing(this, batch, releaseTreasureModel);
@@ -7580,6 +7780,16 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
   /** Release a createMesh bundle's GPU resources. */
   destroyMesh(mesh) {
     const gl = this.gl;
+    if (mesh.pondShore) releaseTreasureModel(this, mesh);
+    if (mesh.sharedTerrainIndices) {
+      const indices = mesh.sharedTerrainIndices;
+      const entry = this._terrainIndexSets.get(indices);
+      if (--entry.users === 0) {
+        this._terrainIndexSets.delete(indices);
+        gl.deleteBuffer(entry.buffer);
+      }
+      mesh.sharedTerrainIndices = null;
+    }
     mesh._dead = true;   // EL2: a shadow record from the last frame may still hold it
     this._wl?.forget(mesh);   // WL1: none of its windows lights
     for (const b of mesh.buffers) gl.deleteBuffer(b);
@@ -7595,6 +7805,8 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
 
   /** Release a billboard batch's GPU resources. */
   destroyBatch(batch) {
+    if (batch.villageShrubs) releaseVillageShrubFlat(this,batch);
+    releaseFlyingPose(this,batch);
     releaseCampfireBatch(batch);
     releaseTreasurePile(this, batch);
     releasePlacedFurnishing(this, batch, releaseTreasureModel);
@@ -7610,7 +7822,7 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
   /** Lazily create the shared 129x129 terrain index buffer. */
   _terrainIndices(indices) {
     let entry = this._terrainIndexSets.get(indices);
-    if (entry) return entry;
+    if (entry) { entry.users++; return entry; }
     const gl = this.gl;
     // EV6: this element bind happens OUTSIDE any VAO of its own, and a
     // drawn VAO may still be bound (drawMesh no longer unbinds) - an
@@ -7620,32 +7832,56 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffer);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
-    entry = { buffer, count: indices.length };
+    entry = { buffer, count: indices.length, users: 1, indexType: indices instanceof Uint16Array ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT };
     this._terrainIndexSets.set(indices, entry);
     return entry;
   }
 
   /** Create one pixel's terrain surface (positions + normals grid). */
-  createTerrainSurface(positions, normals, indices) {
+  createTerrainSurface(positions, normals, indices, bankDepth = null, shore = null, land = null, bankFinish = null) {
     const gl = this.gl;
-    const indexSet = this._terrainIndices(indices);
+    const bankStart = bankFinish ? positions.length / 3 - bankFinish.length : 0;
+    const relief = land && pageParam('groundrelief') !== 'off' ? groundRelief(positions, normals, indices, bankDepth, land) : null;
+    if (relief) ({ positions, normals, indices, bankDepth } = relief);
+    const ownIndices = relief || bankFinish;
+    const indexSet = ownIndices ? { buffer: gl.createBuffer(), count: indices.length,
+      indexType: indices instanceof Uint16Array ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT } : this._terrainIndices(indices);
     const vao = gl.createVertexArray();
     this._bindVao(vao);
     const buffers = [];
-    const buf = (data, loc) => {
+    const buf = (data, loc, size = 3) => {
       const b = gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, b);
       gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
       gl.enableVertexAttribArray(loc);
-      gl.vertexAttribPointer(loc, 3, gl.FLOAT, false, 12, 0);
+      gl.vertexAttribPointer(loc, size, gl.FLOAT, false, size * 4, 0);
       buffers.push(b);
       return b;
     };
     buf(positions, 0);
     buf(normals, 1);
+    if (bankFinish && bankDepth) {
+      // The pond grid follows the base grid. Relief may have appended more
+      // vertices after it. Both neighbours have zero shore-detail weight.
+      const bank = new Float32Array(bankDepth.length * 2);
+      for (let i = 0; i < bankFinish.length; i++) {
+        const vertex = bankStart + i;
+        bank[2 * vertex] = bankDepth[vertex];
+        bank[2 * vertex + 1] = bankFinish[i];
+      }
+      buf(bank, 2, 2);
+    } else if (bankDepth) buf(bankDepth, 2, 1);
+    if (relief) buf(relief.finish, 3, 3);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indexSet.buffer);
+    if (ownIndices) {
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+      buffers.push(indexSet.buffer);
+    }
     this._bindVao(null);
-    return { vao, buffers, indexCount: indexSet.count, bounds: boundsOf(positions) };   // EL5: the replays cull by it
+    const surface = { vao, buffers, indexCount: indexSet.count, indexType: indexSet.indexType, bounds: boundsOf(positions) };
+    if (!ownIndices) surface.sharedTerrainIndices = indices;
+    if (shore) surface.pondShore = acquireTreasureModel(this, surface, null, shore);
+    return surface;   // EL5: the replays cull by it
   }
 
   /** WATER-AUDIT (M4): a second surface over a terrain surface's OWN
@@ -7676,7 +7912,9 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
    *  the water quads (`indices`). Without a bed (`positions` null: no vertex of the grid is under water - a one-tile
    *  stream) it rides the terrain's own position buffer and attribute 1 is the constant NO_BED_DEPTH: the water lies
    *  on the ground as WATER1's did, shallow. destroyWaterSurface frees what it owns. */
-  createWaterSheet(indices, { terrain = null, positions = null, depths = null } = {}) {
+  createWaterSheet(indices, { terrain = null, positions = null, depths = null, pond = false, splitSheet = null } = {}) {
+    const split = splitSheet?.(indices);
+    if (split) ({ indices, positions, depths } = split);
     const gl = this.gl;
     const vao = gl.createVertexArray();
     this._bindVao(vao);
@@ -7701,7 +7939,7 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ebo);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
     this._bindVao(null);
-    return { vao, ebo, buffers: owned, indexCount: indices.length, box: waterSheetBox(indices, positions, terrain?.bounds ?? null) };   // the box: what the copy under the water is taken for
+    return { vao, ebo, buffers: owned, pond, indexCount: indices.length, box: waterSheetBox(indices, positions, terrain?.bounds ?? null) };   // the box: what the copy under the water is taken for
   }
 
   destroyWaterSurface(water) {
@@ -7819,13 +8057,14 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
   }
 
   /** Upload a 128x128 tilemap byte texture (R8UI, NEAREST). */
-  uploadTilemapTexture(bytes, dim) {
+  uploadTilemapTexture(bytes, dim, rootMap = null) {
     const gl = this.gl;
     const tex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, tex);
     this._tex0Bound = null;   // PERF-TEX3: this path owns unit 0 - the shadow may not speak for it
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8UI, dim, dim, 0, gl.RED_INTEGER, gl.UNSIGNED_BYTE, bytes);
+    if (rootMap) (this._rootMaps ??= new WeakMap()).set(tex, rootMap);
+    gl.texImage2D(gl.TEXTURE_2D, 0, rootMap ? gl.RGBA8UI : gl.R8UI, dim, dim, 0, rootMap ? gl.RGBA_INTEGER : gl.RED_INTEGER, gl.UNSIGNED_BYTE, rootMap ?? bytes);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -7841,7 +8080,9 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
     gl.bindTexture(gl.TEXTURE_2D, tex);
     this._tex0Bound = null;   // PERF-TEX3: this path owns unit 0 - the shadow may not speak for it
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, dim, dim, gl.RED_INTEGER, gl.UNSIGNED_BYTE, bytes);
+    const roots = this._rootMaps?.get(tex);
+    if (roots) for (let i = 0; i < bytes.length; i++) roots[i * 4] = bytes[i];
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, dim, dim, roots ? gl.RGBA_INTEGER : gl.RED_INTEGER, gl.UNSIGNED_BYTE, roots ?? bytes);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
   }
   /** Upload/cache a ground archive as a 64x64 TEXTURE_2D_ARRAY. */
@@ -7855,18 +8096,22 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
    *  scenes/groundSets.js), the array registered only once every layer and its mips stand, so nothing draws a half
    *  array. A Vanilla Enhanced twin is 112 layers of 256 texels, 29 MB, that went up inside one build. Each step binds
    *  the array again: a frame between two steps binds what it draws. uploadTileArray runs it to its end. */
-  *uploadTileArraySteps(archive, layers) {
+  *uploadTileArraySteps(archive, layers, landscapeTurf = false) {
     if (this.tileArrays.has(archive)) return this.tileArrays.get(archive);
     const gl = this.gl;
     const tex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
     const w = layers[0].width;
     const h = layers[0].height;
-    gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA, w, h, layers.length, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    // A converted tile byte addresses 64 records. Even a full summer/winter
+    // pair leaves room for one material layer beyond every addressable record.
+    const addSoil = layers.length <= MAX_GROUND_LAYERS;
+    gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA, w, h, layers.length + Number(addSoil), 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
     for (let i = 0; i < layers.length; i++) {
       gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, w, h, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(layers[i].colors.buffer, layers[i].colors.byteOffset, w * h * 4));
       if ((i + 1) % TILE_LAYERS_A_STEP === 0 && i + 1 < layers.length) { yield; gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex); }
     }
+    if (addSoil) gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, layers.length, w, h, 1, gl.RGBA, gl.UNSIGNED_BYTE, pondSoilLayer(w, h));
     if (this.tileArrays.has(archive)) { gl.deleteTexture(tex); return this.tileArrays.get(archive); }   // another upload of the key finished first (a caller that did not wait on this one)
     // GRAIN1 (2026-09-19, Mac: "distance terrian has a weird grain look"):
     // THE MIPMAP, AND WHY THE MAGNIFIER DOES NOT MOVE.
@@ -7914,6 +8159,7 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
     gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     if (!this._retroMips) gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAX_LEVEL, 0);   // RETRO1: loaded under retro mode without mip maps (_applyRetroMips)
+    if (addSoil && landscapeTurf) (this._villageTurfArrays ??= new WeakSet()).add(tex);
     this.tileArrays.set(archive, tex);
     this._tileDims.set(archive, [w, h, layers.length]);   // PRECIP4
     this._arrLayers.set(tex, layers.length);   // AUDIT PRECIP GROUND-1: a twin's winter half is the texture's own fact
@@ -8266,6 +8512,7 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
   drawTerrain(surface, modelMatrix, arrayTex, tilemapTex, tileSize, clip = false, eco = null, snow = null) {
     this._close2D();   // PERF-2D: the baseline back, before anything that needs it
     const gl = this.gl;
+    if (surface.pondShore) this.drawMesh(surface.pondShore, modelMatrix);
     if (!!clip !== this._terrainClip) this._terrainVariant(!!clip);   // FAR-CLIP1
     this._use(this.terrainProgram);
     if (this._casting) this._shadows.recordTerrain(surface, modelMatrix, arrayTex, tilemapTex, tileSize);   // EL2
@@ -8330,6 +8577,7 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
     if (this._tArrayTex !== arrayTex) {
       this._activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D_ARRAY, arrayTex);
+      gl.uniform1i(this.tUVillageTurf, this._villageTurfArrays?.has(arrayTex) ? 1 : 0);
       this._tArrayTex = arrayTex;
       this.stats.texBinds++;
     }
@@ -8378,7 +8626,7 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
     this._activeTexture(gl.TEXTURE0);
     this.stats.texBinds++;
     this._bindVao(surface.vao);
-    gl.drawElements(gl.TRIANGLES, surface.indexCount, gl.UNSIGNED_INT, 0);
+    gl.drawElements(gl.TRIANGLES, surface.indexCount, surface.indexType ?? gl.UNSIGNED_INT, 0);
     this.stats.draws++;
     this._bindVao(null);
     // prefer the chunk under the eye so the proxy's roadGate matches the stones in view
@@ -8453,7 +8701,7 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
       time: u('uTime'), windDir: u('uWindDir'), windStrength: u('uWindStrength'), rain: u('uRain'),
       lightDir: u('uLightDir'), ambient: u('uAmbient'), sunScale: u('uSunScale'), sunColor: u('uSunColor'),
       moonDir: u('uMoonDir'), moonScale: u('uMoonScale'), moonColor: u('uMoonColor'),
-      zenith: u('uSkyZenith'), horizon: u('uSkyHorizon'), tint: u('uTint'), f0: u('uF0'), shoreSoft: u('uShoreSoft'), groundEdge: u('uGroundEdge'),
+      zenith: u('uSkyZenith'), horizon: u('uSkyHorizon'), tint: u('uTint'), f0: u('uF0'), shoreSoft: u('uShoreSoft'), pondBlock: u('uPondBlock'), groundEdge: u('uGroundEdge'),
       swell: u('uSwell'), absorb: u('uAbsorb'), open: u('uOpen'), openColor: u('uOpenColor'),   // WATER-NEXT 2
       sceneOn: u('uSceneOn'), scene: u('uScene'), sceneDepth: u('uSceneDepth'), sceneSize: u('uSceneSize'),
       rippleOn: u('uRippleOn'), ripple: u('uRipple'), rippleRect: u('uRippleRect'),   // WATER-NEXT 4
@@ -8478,7 +8726,7 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
    *  that draw the enhanced water set it; the classic skin never does */
   waterBed = false;
   /** ROAD-LOOK: whether a road's edge is blended into its ground (render/roadEdgeGlsl.js) - the page's, taken as the renderer
-   *  is made (roadEdgesOn: the enhanced skin, `?roadedges=off` the kill door); off, every tile is its own, as DFU draws it */
+   *  is made (roadEdgesOn: `?roadedges=off` the kill door); off, every tile is its own, as DFU draws it */
   roadEdges = roadEdgesOn();
   /** COAST-LOOK: whether the ground's kinds are blended and the sea cut on their line (render/groundEdgeGlsl.js) - the
    *  page's, taken as the renderer is made (coastEdgesOn: the enhanced skin, `?coastedges=off` the kill door); off, every
@@ -8630,6 +8878,14 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
     let bound = null;
     for (let i = 0; i < n; i++) {
       const row = rows[i], surface = row[0], arrayTex = row[2], tilemapTex = row[3], snow = row[4] && this._snowFrame && this._snowTex ? row[4] : null;
+      if (surface.pond) {
+        const height = this._worldViewportPx?.[3] ?? gl.drawingBufferHeight;
+        const block = blockPixels(height, worldPixelRows('pond'));
+        if (block !== L.lastPondBlock) {
+          gl.uniform1f(L.pondBlock, block);
+          L.lastPondBlock = block;
+        }
+      }
       gl.uniformMatrix4fv(L.model, false, row[1]);
       // the row's snow: its first world tile its own; the switch, the altitude and its array's winter half shadowed
       if (snow) {
@@ -8655,7 +8911,7 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
         this.stats.texBinds++;
       }
       this._bindVao(surface.vao);
-      gl.drawElements(gl.TRIANGLES, surface.indexCount, gl.UNSIGNED_INT, 0);
+      gl.drawElements(gl.TRIANGLES, surface.indexCount, surface.indexType ?? gl.UNSIGNED_INT, 0);
       this.stats.draws++;
     }
     this._activeTexture(gl.TEXTURE0);
@@ -8742,35 +8998,52 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
   }
 
   /** LPT1: the handover's uniform - on (a slot's frame: its eye and its radius) or off (null). */
-  _uploadLptCut(f) {
+  _uploadLptCut(f, range = f) {
     const gl = this.gl;
     const L = this.bbLpt ?? NO_LPT_LOCS;   // a set bound before LPT1 (a test's stub) declares none
-    if (f) gl.uniform4f(L.uLptCut, f.eye[0], f.eye[1], f.eye[2], f.radius);
+    if (f) gl.uniform4f(L.uLptCut, f.eye[0], f.eye[1], f.eye[2], range.radius);
     else gl.uniform4f(L.uLptCut, 0, 0, 0, 0);
-    if (f) gl.uniform1f(L.uLptBand, f.band);
+    if (f) gl.uniform1f(L.uLptBand, range.band);
   }
 
   /** LPT1: the trees' instanced draws - one a prototype's submesh, its visible instances - and the program left in flat
    *  mode. A submesh brings its material: its atlas, its colour, its cut, and its faces (a front-only material culls
    *  its back faces as the world's meshes do - AUDIT LPT A6). */
-  _drawLowPolyTrees(f) {
+  _drawLowPolyTrees(f, treeBlock = 1) {
     this._close2D();   // PERF-2D: a draw closes the 2D run first (drawBillboards has; this says so of itself)
     const gl = this.gl, L = this.bbLpt ?? NO_LPT_LOCS;
     gl.uniform1f(L.uMesh, 1);
     this._uploadLptCut(f);   // BANTHA1: this slot's eye, radius and band
-    const sl = f.sunLift ?? 0;   // AUDIT BANTHA1 TREE-2: and where its trees read their sun - the jungle's at their crowns, as their far pictures
-    if (sl !== this._bbSunLiftOn) { if (L.uSunLift) gl.uniform1f(L.uSunLift, sl); this._bbSunLiftOn = sl; }
     const ld = this._lightDir;   // the sun's direction, toward it (the mesh path's uLightDir); its share by its scale (AUDIT LPT A2)
     const sun = this._clockLit ? Math.min(1, Math.max(0, (this._sunScale ?? 0) / LPT_SUN_FULL)) : 0;
     gl.uniform4f(L.uLptSun, ld?.[0] ?? 0, ld?.[1] ?? 1, ld?.[2] ?? 0, sun);
     gl.uniform3f(this.bbUOrigin, 0, 0, 0);
     if (this._bbTipOn) { gl.uniform3f(this.bbUTip, 0, 0, 0); this._bbTipOn = false; }
-    this._bindVao(f.gpu.vao);
+    const treeIndexType = f.gpu.indexType ?? gl.UNSIGNED_INT;
     this._bindEmission(this._blackTex);   // a tree glows nowhere
     let lastAlpha = -1, lastCull = 0, lr = -1, lg = -1, lb = -1;
+    let treeStyle = -1;
+    let cutRange = f;
     for (const run of f.runs) {
       if (!run.drawCount) continue;
+      this._bindVao(run.vao ?? f.gpu.vao);
       f.gpu.pointInstances(run.drawStart);
+      const proto = run.run?.handle?.proto;
+      const nextRange = proto?.cutRange ?? f;
+      if (nextRange !== cutRange) {
+        this._uploadLptCut(f, nextRange);
+        cutRange = nextRange;
+      }
+      const style = proto?.key?.endsWith('_helbenar') ? 2 : 0;
+      if (style !== treeStyle) {
+        if (this.bbUTreeLighting) gl.uniform1f(this.bbUTreeLighting, style);
+        gl.uniform1f(this.bbUPixelBlock, style ? treeBlock : 1);
+        treeStyle = style;
+      }
+      const spruce = proto?.spruceFoliage ?? 0;
+      if (L.uSpruceFoliage) gl.uniform1f(L.uSpruceFoliage, spruce);
+      const sl = spruce ? SPRUCE_LIGHT.height : f.sunLift ?? 0;
+      if (sl !== this._bbSunLiftOn) { if (L.uSunLift) gl.uniform1f(L.uSunLift, sl); this._bbSunLiftOn = sl; }
       gl.uniform3f(L.uMeshScale, run.scale[0], run.scale[1], run.scale[2]);
       gl.uniform2f(this.bbUSize, run.size[0], run.size[1]);
       gl.uniform1f(this.bbUSway, swayShare(run, windfallLawOn(this._windfall)));   // WINDFALL1: the mod's mask under its law (the far picture's)
@@ -8781,7 +9054,7 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
         const [r, g, b] = sub.color;
         if (r !== lr || g !== lg || b !== lb) { gl.uniform3f(L.uMeshColor, r, g, b); lr = r; lg = g; lb = b; }
         if (sub.cull !== lastCull) { if (sub.cull === 2) gl.enable(gl.CULL_FACE); else gl.disable(gl.CULL_FACE); lastCull = sub.cull; }
-        gl.drawElementsInstanced(gl.TRIANGLES, sub.count, gl.UNSIGNED_INT, sub.offset, run.drawCount);
+        gl.drawElementsInstanced(gl.TRIANGLES, sub.count, treeIndexType, sub.offset, run.drawCount);
         this.stats.draws++;
       }
     }
@@ -8906,10 +9179,22 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
     return true;
   }
 
+  // Opaque timbers belong in the colour and depth the water will refract.
+  // Ordinary flats, disabled replacements and shadow-only batches keep their queue.
+  queueExteriorFlat(queue, batch, shadowOnly = false) {
+    if (batch.villageShrubs && drawVillageShrubFlat(this,batch,shadowOnly)) return;
+    if (!shadowOnly && batch.pondRack && batch.pondRack()) {
+      const left = drawPlacedFurnishings(this, [batch], acquireTreasureModel, releaseTreasureModel);
+      if (!left.length) return;
+    }
+    queue.push(batch);
+  }
+
   drawBillboards(batches, camRight, camUp) {
     this._close2D();   // PERF-2D: the baseline back, before anything that needs it
+    batches = drawFlyingCreatures(this, batches);
     batches = drawTreasurePiles(this, drawCampfireBillboards(this, batches));
-    batches = drawPlacedFurnishings(this, drawGroundLoot(this, batches), acquireTreasureModel);
+    batches = drawPlacedFurnishings(this, drawGroundLoot(this, batches), acquireTreasureModel, releaseTreasureModel);
     const gl = this.gl;
     // PERF-ARENA: the still flats share their arena's VAO, so consecutive flats skip the bind on the shadow's word - and
     // a pass that bound an array of its own behind the shadow's back (a foreign pass that forgot markForeignPass) would
@@ -9024,6 +9309,7 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
       gl.uniform1f((this.bbLpt ?? NO_LPT_LOCS).uMesh, 0);   // LPT1: flat mode, the handover off (a test's stub set declares neither)
       gl.uniform4f((this.bbLpt ?? NO_LPT_LOCS).uLptCut, 0, 0, 0, 0);
       this._bbLptCutOn = null;   // BANTHA1: the slot's frame whose handover is uploaded (null: none)
+      this._bbLptRangeOn = null;
       if (this.bbLpt?.uSunLift) gl.uniform1f(this.bbLpt.uSunLift, 0);   // AUDIT BANTHA1 TREE-2: every flat's sun at its root until a jungle batch says otherwise (the lane's alone)
       this._bbSunLiftOn = 0;
       if (this._dwColumn && bc.uColumnOn) {
@@ -9061,6 +9347,8 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
     // LA-COST2: order-free but for an exact depth TIE, where the first
     // drawn keeps the pixel - so the sort is by bucket now and gives the
     // very order the string sort gave (billboardKey.js sortByKey).
+    this._tex0Bound = null;
+    this._tex1Bound = null;
     let lastKey = null;
     let lastDark = false;   // CSA-B: the last flat's emissionOff
     let lastSway = null;   // WIND3
@@ -9081,11 +9369,20 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
     // sign of `w`, compared by value like the rest.
     let lastW = NaN, lastH = NaN, lastOx = NaN, lastOy = NaN, lastOz = NaN;
     const npcRows = this._spriteDepth > 0 || this._panelSaved ? 0 : charPixelRows('npc');
-    const block = npcRows > 0 ? blockPixels(gl.getParameter(gl.VIEWPORT)[3], npcRows) : 1;
+    const block = npcRows > 0 ? blockPixels(pixelViewport(gl)[3], npcRows) : 1;
     const npcArchives = block > 1 ? npcBillboardArchives() : null;
-    let lastPixelBlock = NaN;
+    const treeRows = this._spriteDepth > 0 || this._panelSaved || this._studioDepth ? 0 : worldPixelRows('landscape');
+    const treeBlock = treeRows > 0 ? blockPixels(pixelViewport(gl)[3], treeRows) : 1;
+    let lastPixelBlock = NaN, lastTreeStyle = NaN;
+    const trimTreeRanges = bbCull && !this._treeRangeCullOff && this._worldSet?.preservesBillboardPosition;
+    let treeFrame = null;   // Calculated only for a pass which submits a static far-tree batch.
     const drawOne = (b) => {
-      const pixelBlock = npcArchives?.has(b.archive) ? block : 1;
+      const style = b.lptProto?.proto?.key?.endsWith('_helbenar') ? 1 : 0;
+      if (style !== lastTreeStyle) {
+        if (this.bbUTreeLighting) gl.uniform1f(this.bbUTreeLighting, style);
+        lastTreeStyle = style;
+      }
+      const pixelBlock = style ? treeBlock : npcArchives?.has(b.archive) ? block : 1;
       if (pixelBlock !== lastPixelBlock) {
         gl.uniform1f(this.bbUPixelBlock, pixelBlock);
         lastPixelBlock = pixelBlock;
@@ -9098,13 +9395,8 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
       // one record never share a bind (and a pass with no such flat never rebinds for it)
       if (!!b.emissionOff !== lastDark) { lastDark = !!b.emissionOff; lastKey = null; }
       if (key !== lastKey) {
-        this._activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, tex);
-        this._activeTexture(gl.TEXTURE1);
-        gl.bindTexture(gl.TEXTURE_2D, (!b.emissionOff && this.emissionTextures.get(key)) || this._blackTex);
-        this._tex0Bound = null;   // PERF-TEX3: and unit 0 with it - this path binds its own and keeps its own `lastKey` skip
-        this._tex1Bound = null;   // PERF-TEX: this path has skipped on `lastKey` since it was written, so it needs no shadow of its own - but it OWNS unit 1 while it runs, and the mesh loop's shadow cannot speak for it afterwards
-        this.stats.texBinds += 2;
+        this._bindTex0(tex);
+        this._bindEmission((!b.emissionOff && this.emissionTextures.get(key)) || this._blackTex);
         lastKey = key;
       }
       const w = b.size.w, h = b.size.h;
@@ -9132,12 +9424,26 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
       if (ck || this._bbCrackOn) { gl.uniform2f(this.bbUCrack, ck ? ck[0] : 0, ck ? ck[1] : 0); this._bbCrackOn = !!ck; }
       const tn = b.tint;   // ARENA5: a batch's wash ([r, g, b]); every other batch white - sent when a washed batch comes or goes
       if (tn || this._bbTintOn) { gl.uniform3f(this.bbUBatchTint, tn ? tn[0] : 1, tn ? tn[1] : 1, tn ? tn[2] : 1); gl.uniform1f(this.bbUBatchDye, tn ? b.dye ?? 0 : 0); this._bbTintOn = !!tn; }   // VEIN-HUE: its dye with it
-      const sl = b.sunLift ?? 0;   // AUDIT BANTHA1 TREE-2: a jungle far picture's sun at its crown
+      const sl = b.lptProto?.proto?.spruceFoliage ? SPRUCE_LIGHT.height : b.sunLift ?? 0;
       if (sl !== this._bbSunLiftOn) { if (this.bbLpt?.uSunLift) gl.uniform1f(this.bbLpt.uSunLift, sl); this._bbSunLiftOn = sl; }
       const lc = b.lptProto ? this._lptFrameOf(b.lptProto) : null;   // LPT1: a far picture gives way to its 3D tree near the eye - sent when that changes between batches; BANTHA1: its own slot's
-      if (lc !== this._bbLptCutOn) { this._uploadLptCut(lc); this._bbLptCutOn = lc; }
+      const range = lc ? b.lptProto?.proto?.cutRange ?? lc : null;
+      if (lc !== this._bbLptCutOn || range !== this._bbLptRangeOn) {
+        this._uploadLptCut(lc, range);
+        this._bbLptCutOn = lc;
+        this._bbLptRangeOn = range;
+      }
+      let count = b.indexCount, offset = b._ibOff | 0;
+      const ranges = b._treeRanges;
+      if (trimTreeRanges && ranges && b.lptProto && !tp && !ep && count === ranges.count * 6) {
+        treeFrame ??= farTreeFrame(camRight, camUp, this._flatWind, this._windfall, this._view, this._treeFrame ??= new Float64Array(4));
+        const span = farTreeSpan(ranges, this._bbPlanes, o, w, h, sw, treeFrame, this._treeSpan ??= new Uint32Array(2));
+        if (span[0] === span[1]) return;
+        count = (span[1] - span[0]) * 6;
+        offset += span[0] * BB_QUAD_INDEX_BYTES;
+      }
       this._bindVao(b.vao);
-      gl.drawElements(gl.TRIANGLES, b.indexCount, gl.UNSIGNED_INT, b._ibOff | 0);   // PERF-ARENA: a still batch's range of its arena's indices
+      gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, offset);
       this.stats.draws++;
     };
     gl.uniform1i(this.bbUSpectral, 0);
@@ -9177,10 +9483,12 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
       if (this._bbCrackOn) { gl.uniform2f(this.bbUCrack, 0, 0); this._bbCrackOn = false; }   // VEIN-CRACKS: the trees take no vein's seams
       if (this._bbTintOn) { gl.uniform3f(this.bbUBatchTint, 1, 1, 1); gl.uniform1f(this.bbUBatchDye, 0); this._bbTintOn = false; }
       if (this._bbColumnOn) { gl.uniform1f(bc.uColumnOn, 0); this._bbColumnOn = 0; }
-      for (let i = 0; i < slots.length; i++) if (slots[i]?.runs.length) this._drawLowPolyTrees(slots[i]);   // BANTHA1: every slot's trees
+      for (let i = 0; i < slots.length; i++) if (slots[i]?.runs.length) this._drawLowPolyTrees(slots[i], treeBlock);   // BANTHA1: every slot's trees
       const drawn = this._lptDrawn ??= [null, null];
       for (let i = 0; i < slots.length; i++) drawn[i] = slots[i]?.runs.length ? slots[i] : null;   // NODE-OUTLINE: what this frame drew, for the nodes' glint
       lastKey = null; lastW = NaN; lastH = NaN; lastOx = NaN; lastOy = NaN; lastOz = NaN; lastSway = null;
+      lastTreeStyle = NaN;
+      lastPixelBlock = NaN;
       this._bbLptCutOn = undefined;   // whatever the next batch's slot, it is sent
     }
     if (slots) slots.fill(null);
@@ -9215,7 +9523,8 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
       gl.depthMask(true);
       gl.disable(gl.BLEND);
     }
-    if (lastPixelBlock > 1) gl.uniform1f(this.bbUPixelBlock, 1);
+    if (this.bbUTreeLighting) gl.uniform1f(this.bbUTreeLighting, 0);
+    if (!(lastPixelBlock <= 1)) gl.uniform1f(this.bbUPixelBlock, 1);
     this._activeTexture(gl.TEXTURE0);
     this._bindVao(null);
     gl.enable(gl.CULL_FACE);
@@ -9314,7 +9623,12 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
     if (this._rwOutside && this._rwSkips(mesh)) return;   // RW1: the view out leaves out what a context asked it to (outsideViewSkip)
     // POI-2 (render/meshAlpha.js): A TRANSLUCENT DRAW - its texels' alpha times `translucent` over what is drawn, depth
     // tested and never written, no shadow cast; the caller draws it after the opaque world, back to front
-    if (translucent > 0) { this._drawTranslucent(mesh, modelMatrix, texRemap, Math.min(translucent, 1)); return; }
+    if (translucent > 0) {
+      const opacity = Math.min(translucent, 1);
+      if (mesh?.pixelTranslucent && pixelWorldMesh(this, mesh, modelMatrix, texRemap, { noShadow: true, translucent: opacity })) return;
+      this._drawTranslucent(mesh, modelMatrix, texRemap, opacity);
+      return;
+    }
     if (pixelWorldMesh(this,mesh,modelMatrix,texRemap,{noShadow,translucent})) return;
     if (mesh?.prepass) drawDepthFirst(this, mesh, modelMatrix, texRemap, VS);   // its depth first, when no lit fragment can be discarded
     this._drawMeshBundle(mesh, modelMatrix, texRemap, false, noShadow);
@@ -9325,6 +9639,8 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
    *  so no draw after it inherits any of it. */
   _drawTranslucent(mesh, modelMatrix, texRemap, alpha) {
     const gl = this.gl;
+    // The pane establishes its own blend factors and leaves them installed.
+    if (this._fixturePixelTarget) this._fixturePixelTarget.blendState = null;
     this._use(this.program);
     gl.enable(gl.BLEND);
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
@@ -9337,6 +9653,8 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
       gl.uniform1f(this.uMeshAlpha, 0);
       gl.depthMask(true);
       gl.disable(gl.BLEND);
+      const target = this._fixturePixelTarget;
+      if (target?.paneState) target.blendState = target.paneState;
     }
   }
 
@@ -9382,6 +9700,10 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
     this._bindVao(wire ? wireMesh.vao : mesh.vao);
     const worldPlanes = !wire && mesh.cullWorldSubMeshes && this._proj && this._view
       ? spherePlanes(mat4Multiply(this._proj, this._view)) : null;
+    const camera = this._meshFrameMatrices;
+    const townPlanes = !wire && !this._bbCullOff && mesh.staticShadowBounds && mesh.cullTownMaterials && camera && camera.program === this.program
+      ? townMaterialPlanes(camera.proj, camera.view, modelMatrix, mesh.bounds,
+        this._townPv ??= new Float32Array(16), this._townPlanes ??= new Float32Array(24)) : null;
     for (let smi = 0; smi < mesh.subMeshes.length; smi++) {
       const sm = mesh.subMeshes[smi];
       if (worldPlanes && !sphereInPlanes(worldPlanes, sm._bounds[0], sm._bounds[1], sm._bounds[2], sm._bounds[3])) continue;
@@ -9424,6 +9746,11 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
         }
       }
       if (!tex) continue;
+      // Resolve even an invisible material: the shadow and window replays need
+      // its cutout/glass classification. Keep watched glass, cutouts and
+      // fountain effects on their full path; only omit rigid colour triangles.
+      if (townPlanes && sm._bounds && !sm.fountainWater && !(this._rw?.watch && (sm._evWin || sm._evCut)) &&
+          !sphereInPlanes(townPlanes, sm._bounds[0], sm._bounds[1], sm._bounds[2], sm._bounds[3])) continue;
       // F49: an auto-emissive record's mask is its own albedo and wears
       // Color.white; only a window mask wears the window style.
       const emisColor = sm._evEmisWhite ? EMISSION_WHITE : this._windowEmission;
@@ -9439,7 +9766,24 @@ void main() { vec4 t = texture(uTex, vUV); if (t.a < 0.5) discard; outColor = ve
         gl.drawElements(gl.LINES, range.count, gl.UNSIGNED_INT, range.start * 4);
         this.stats.draws++;   // F50: every gl.draw* site carries its own count
       } else {
+        if (sm.fountainWater) {
+          const impact = sm.fountainImpact;
+          if (sm.fountainWater > 0) {
+            const sky = this._basinSky;
+            const weather = this._basinWeather ??= waterUniforms({ sky: sky?.waterSky(), wind: sky?.wind() });
+            gl.uniform3fv(this.uBasinZenith, weather.zenith);
+            gl.uniform3fv(this.uBasinHorizon, weather.horizon);
+            gl.uniform3f(this.uBasinWind, weather.windDir[0], weather.windDir[1], weather.windStrength);
+          }
+          gl.uniform4f(this.uFountainFlow, sm.fountainWater * (1 + this._wlNow * .001),
+            impact?.[0] ?? 0, impact?.[1] ?? 0, sm.fountainShelter ?? 0);
+        }
+        // Two-sided foliage carries one copy of each triangle. Shadows already replay it without culling.
+        const restoreCull = sm.twoSided && (knownPixelCullState(gl) ?? gl.isEnabled(gl.CULL_FACE));
+        if (restoreCull) gl.disable(gl.CULL_FACE);
         gl.drawElements(gl.TRIANGLES, sm.primitiveCount * 3, gl.UNSIGNED_INT, sm.startIndex * 4);
+        if (restoreCull) gl.enable(gl.CULL_FACE);
+        if (sm.fountainWater) gl.uniform4f(this.uFountainFlow, 0, 0, 0, 0);
         this.stats.draws++;
       }
     }

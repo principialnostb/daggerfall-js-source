@@ -363,6 +363,21 @@ test('WS1: the vendored archive duck and its canonical paths; the bone-source li
   assert.equal(mwLoosePath('Data Files/Animations/xbase_anim/xbase_anim_sh.nif'), 'animations/xbase_anim/xbase_anim_sh.nif');
 });
 
+test('mounted animation directories are reused until remount; live providers and archive order stay observable', () => {
+  let reads = 0, files = ['Animations\\xbase_anim\\A.NIF', 'animations/xbase_anim/sub/b.nif', 'meshes/a.nif'];
+  const mounted = { immutableEntryOwner: {}, list() { reads++; return files; } };
+  const live = { names: ['animations/XBASE_ANIM/a.nif','animations/xbase_anim_female/c.nif'] };
+  const sources = (...archives) => boneSourcesFor(TP_BASE_MODEL, 'meshes/xbase_anim_female.nif', archives);
+  assert.deepEqual(sources(mounted, live), ['animations/xbase_anim/a.nif','animations/xbase_anim/sub/b.nif','animations/xbase_anim_female/c.nif']);
+  live.names[0] = 'animations/xbase_anim/d.nif';
+  assert.deepEqual(sources(live, mounted), ['animations/xbase_anim/d.nif','animations/xbase_anim/a.nif','animations/xbase_anim/sub/b.nif','animations/xbase_anim_female/c.nif']);
+  assert.equal(reads, 1);
+  files = ['Animations\\xbase_anim\\E.NIF', 'custom/sub/a.nif'];
+  mounted.immutableEntryOwner = {};
+  assert.deepEqual(sources(mounted), ['animations/xbase_anim/e.nif']);
+  assert.deepEqual(boneSourcesFor('custom.nif','custom.nif',[mounted]), ['custom/sub/a.nif']);
+});
+
 test('WS1: the wiring, by source - the third-person build takes the addons and the holster, the swap re-resolves it, the three hide sites, the options, the pref, the card, the data path, the build', () => {
   const fp = rd('src/combat/fpArm.js');
   assert.match(fp, /const boneSourcePaths = werewolf \? \[\] : boneSourcesFor\(TP_BASE_MODEL, skeletonPath, archives\);/);
@@ -370,13 +385,17 @@ test('WS1: the wiring, by source - the third-person build takes the addons and t
   // PIN MOVED (TWO-HANDS AUDIT): and asks for the left hand's weapon bone - made by the mirror after the addons, where the
   // skeleton (with them) has none
   assert.match(fp, /let arm = await assembleFirstPersonArm\(\{ skeletonBytes, parts: partBytes, boneSources, parseNif: parseNifOnce, offWeaponBone: true \}\);/);   // PIN MOVED (HEAD-HELD, FIELD BUGS 2026-10-12b): `let` - a helm that bound nothing assembles it again
-  assert.match(fp, /hasBone: boneProbe\(skeletonBytes, boneSources\), parseNif: parseNifOnce,/);
+  assert.match(fp, /const hasSheathingBone = boneProbe\(skeletonBytes, boneSources\);/);
+  assert.match(fp, /hasBone: hasSheathingBone, parseNif: parseNifOnce,/);
+  assert.match(fp, /resolveHipLanternPart\([^\n]+hasBone: hasSheathingBone \}\)/);
   assert.match(fp, /ammoCount: ammoCount \?\? \(hasAmmo \? Number\.MAX_SAFE_INTEGER : 0\),/g);
   assert.equal((fp.match(/ammoCount: ammoCount \?\? \(hasAmmo \? Number\.MAX_SAFE_INTEGER : 0\),/g) || []).length, 2, 'the build and the swap');
   assert.match(fp, /const swapped = new Set\(\['weapon', 'arrow', \.\.\.HOLSTER_SLOTS\]\);/);
   assert.match(fp, /bindPartsInto\(t\.arm, \[\.\.\.tResolved\.parts, \.\.\.tHolster\.parts\]\);/);
   assert.equal((fp.match(/else if \(HOLSTER_SLOTS\.includes\(r\.slot\)\) r\.hidden = holsterHidden\(r\.slot, weaponShown, \{ arrowShown, tag: r\.piece\?\.tag \}\);/g) || []).length, 1, 'the world draw, with the round on the string');
-  assert.equal((fp.match(/else if \(HOLSTER_SLOTS\.includes\(r\.slot\)\) r\.hidden = holsterHidden\(r\.slot, true, \{ arrowShown, tag: r\.piece\?\.tag \}\);/g) || []).length, 1, 'the portrait: the weapon is in the hand');
+  const portraitHolster = /else if \(HOLSTER_SLOTS\.includes\(r\.slot\)\) r\.hidden = holsterHidden\(r\.slot, true, \{ arrowShown, tag: r\.piece\?\.tag \}\);/;
+  assert.match(fp.slice(fp.indexOf("    figure({ yaw"), fp.indexOf("      const win = figureFraming")), portraitHolster);
+  assert.match(fp.slice(fp.indexOf("  function posePortrait()"), fp.indexOf("  function portraitModel(")), portraitHolster);
   assert.match(rd('src/systems/weaponSheathingAssets.js'), /\{\n\s*eager: true,\n\s*query: '\?url',\n\s*import: 'default',\n\s*\}/, 'AUDIT-WS: the table is eager - no chunk per file');
   assert.match(fp, /sheathing = true, ammoCount = null,/);
   const rig = rd('src/combat/weapon/weaponRig.js');

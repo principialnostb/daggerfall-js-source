@@ -28,6 +28,7 @@
 import { rangeLift } from './tamrielGeography.js';
 import { provinceKeyAt, coastDistanceAt, coastDepthAt, tamrielTrace } from './tamrielLand.js';   // TAMRIEL3: the picture's own land where it is traced, the authored shape else; SMOOTH-LAND: its smooth law and waterline
 import { bayToPicture, inBay, BAY_W, BAY_H, tamrielFrameInBay, tamrielFit } from './tamrielFrame.js';
+import { WoodsFile } from '../../formats/woodsFile.js';
 import { CLIMATES, regionOfTheatre } from '../../formats/mapsTables.js';
 import { tamrielBiomeAt } from './tamrielBiomes.js';   // TESA-BIOME: each province's zones, each its own climate and air
 import { reliefStands, reliefAt, RELIEF_COAST_REACH, RELIEF_FLOOR } from './tamrielRelief.js';   // TAMRIEL-RELIEF: the owner's heightmap on the trace
@@ -115,7 +116,8 @@ const _bytes = new Map();
 const cacheKey = (x, y) => (x + 8192) * 32768 + (y + 8192);
 /** For the pins: the cache's size, and a way to drop it. */
 export const groundCacheSize = () => _bytes.size;
-export const dropGroundCache = () => { _bytes.clear(); _large.clear(); };   // TAMRIEL-DEEP: the large map reads the land too
+export let groundCacheEpoch = 0;
+export const dropGroundCache = () => { _bytes.clear(); _large.clear(); groundCacheEpoch++; };   // TAMRIEL-DEEP: the large map reads the land too
 
 /** THE AUTHORED HEIGHT at a Bay-coordinate pixel beyond the Bay (integers), with the lattice noise, cached. Asked of
  *  a pixel on the Bay it still answers the authored law - the composition below is what chooses. RUMARE-WATER
@@ -242,6 +244,46 @@ export function groundBefore(woods) {
   return before;
 }
 
+// A reader may certify its two complete interpolation windows are zero. Register the actual source,
+// never its prototype: another mod or an older ground-frame reader can override either map.
+const zeroSeaWindows = new WeakMap();
+const smallRange = WoodsFile.prototype.getHeightMapValuesRange1Dim;
+const largeRange = WoodsFile.prototype.getLargeHeightMapValuesRange;
+function registerZeroSeaWindow(reader, checkWindow) {
+  const small = reader.getHeightMapValue, large = reader.getLargeMapData;
+  zeroSeaWindows.set(reader, (px, py) =>
+    reader.getHeightMapValue === small && reader.getLargeMapData === large
+    && reader.getHeightMapValuesRange1Dim === smallRange
+    && reader.getLargeHeightMapValuesRange === largeRange
+    && checkWindow(px, py));
+}
+
+export const zeroSeaWindowOf = reader => zeroSeaWindows.get(reader);
+
+// The client calls this immediately after composing its Ether reader. A 4x4 window entering
+// the Ether rectangle retains its own large map, which carries detail even on water.
+export function registerEtherSeaWindow(reader) {
+  const underlying = zeroSeaWindowOf(reader.under);
+  if (!underlying) return;
+  registerZeroSeaWindow(reader, (px, py) =>
+    !inEtherLaw(px - 2, py - 2) && !inEtherLaw(px + 1, py - 2)
+    && !inEtherLaw(px - 2, py + 1) && !inEtherLaw(px + 1, py + 1)
+    && underlying(px, py));
+}
+
+function zeroTamrielSeaWindow(px, py) {
+  // The full window must be outside both the clamped Bay and the blend with its independently stored large map.
+  if (bayEdgeDistance(px, py) < SEAM_PX + BLEND_PX + 2) return false;
+  for (let y = py - 2; y <= py + 1; y++) {
+    for (let x = px - 2; x <= px + 1; x++) {
+      if (tamrielHeightByte(x, y) !== 0) return false;
+    }
+  }
+  // All sixteen small controls are zero. Each of the nine large-map blocks is centred on one
+  // of those same pixels; tamrielLargeMap returns an all-zero block at a zero byte.
+  return true;
+}
+
 /**
  * THE COMPOSITION: a WoodsFile with the continent round it. A prototype child of the Bay's own reader, so every
  * read WoodsFile builds on these two (the range reads call them through `this`) answers the continent too, and
@@ -275,6 +317,7 @@ export function groundWoods(woods) {
     }
     return out;
   };
+  registerZeroSeaWindow(ground, zeroTamrielSeaWindow);
   ground.isTamrielGround = true;
   ground.bay = woods;
   return ground;

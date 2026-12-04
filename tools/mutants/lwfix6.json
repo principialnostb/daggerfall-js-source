@@ -167,7 +167,7 @@
   {
     "name": "LW-FIX6-ways-in-unpassed",
     "file": "src/scenes/livingWorld/livingIndoors.js",
-    "old": "...beds.map((x) => x.feet)], deps.waysIn?.() ?? []) : [];",
+    "old": "...beds.map((x) => x.feet)], doors) : [];",
     "new": "...beds.map((x) => x.feet)], []) : [];",
     "tests": [
       "test/systems/livingWorld/lwfix6_rooms.test.js"

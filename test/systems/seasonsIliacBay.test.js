@@ -586,7 +586,7 @@ test('SIB1: both climate hosts take the cache\'s answer for a flat, and the stre
     assert.match(src, /new SeasonHelper\(\{/, `${name} builds the helper`);
     // AUDIT 05b A12: through the one choice every host makes (world/naturePicture.js - test/world/naturepicture.test.js)
     assert.match(src, /await naturePicture\(\{ door: lowPolyTrees, seasons[^}]*\}, t, archive, record\)/, `${name} asks the cache per flat, through the one choice`);
-    assert.match(src, /renderer\.createBillboardBatch\(archive, rkey, sib\.size, centers\)/, `${name} draws the seasonal record at the mod's size`);
+    assert.match(src, name === 'world.js' ? /renderer\.createBillboardBatch\(archive, rkey, sib\.size, shown\)/ : /renderer\.createBillboardBatch\(archive, rkey, sib\.size, centers\)/, `${name} draws the seasonal record at the mod's size`);
     assert.match(src, /modSetting\('seasons-iliac-bay', 'Enabled'\)/, `${name} honours the switch`);
     assert.match(src, /await seasonsInstalled\(\)/, `${name} is inert without the player's copy`);
     assert.match(src, /seasonValue\(dateFromClassicMinutes\(/, `${name} reads DFU's four-valued season`);

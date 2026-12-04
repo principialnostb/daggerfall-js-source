@@ -1,3 +1,4 @@
+import { modDiagnostics } from './modDiagnostics.js';
 import { appStorage } from './appStorage.js';
 import { MOD_PACKS, packForPath } from './enhancedModCatalog.js';
 const DB = 'dfo-enhanced-resources-v1';
@@ -7,6 +8,35 @@ const bundled = new Map();
 const registeredPatterns = new Map();
 let database, pending;
 const desktopPack = new Map();
+// Manifests are immutable after mount. Each list shares its path strings with desktopPack
+// and keeps manifest order, including distinct spellings of the same file.
+const desktopFolders = new Map();
+function indexDesktopPath(path) {
+  const categoryEnd = path.indexOf('/', 'Mods/'.length);
+  const folderEnd = categoryEnd < 0 ? -1 : path.indexOf('/', categoryEnd + 1);
+  if (folderEnd < 0) return;
+  const key = path.slice('Mods/'.length, folderEnd).toLowerCase();
+  let paths = desktopFolders.get(key);
+  if (!paths) desktopFolders.set(key, paths = []);
+  paths.push(path);
+}
+
+// Narrow the scan only when every alternative requires the same literal ASCII package
+// folder. Broad globs, mixed packages and custom alternations use the full manifest.
+const packageGlob = /^Mods\/([a-z0-9 .'_()-]+\/[a-z0-9 .'_()-]+)\/(?:[^,{}]|\{[^{}]*\})*$/i;
+function desktopGlobPaths(patterns, prefix) {
+  if (!/^(?:\.\.\/)*$/.test(prefix)) return desktopPack.keys();
+  let key;
+  for (const pattern of patterns) {
+    if (!pattern.startsWith(prefix)) return desktopPack.keys();
+    const match = packageGlob.exec(pattern.slice(prefix.length));
+    if (!match) return desktopPack.keys();
+    const next = match[1].toLowerCase();
+    if (key !== undefined && key !== next) return desktopPack.keys();
+    key = next;
+  }
+  return desktopFolders.get(key) ?? [];
+}
 export const desktopEmcResource = (path) => desktopPack.get(path);
 export let resourceError = '';
 export let resourcesChanged = false;
@@ -21,13 +51,25 @@ export const modResourceAllowed = path => {
   const pack=packForPath(path);
   return !pack || (modGroupEnabled(pack.group) && removed[pack.id] !== true);
 };
+// The manifest is immutable after mounting. Keep its identity out of every per-actor cache key.
+let desktopManifestKey = '';
+async function manifestKey(paths) {
+  const json = JSON.stringify(paths);
+  if (!globalThis.crypto?.subtle) return json;
+  try {
+    const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(json));
+    return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+  } catch {
+    return json;
+  }
+}
 let presentationRevision = 0;
 export const noteModPresentationChanged = () => { presentationRevision++; };
 export const modResourceSignature = () => JSON.stringify([
   presentationRevision,
   Object.entries(disabled).filter(([,value])=>value===false).sort(),
   Object.entries(removed).filter(([,value])=>value===true).sort(),
-  [...desktopPack.keys()],
+  desktopManifestKey,
   [...records.values()].map(pack=>[pack.id,pack.revision||0]).sort(),
 ]);
 
@@ -41,11 +83,21 @@ export function initEnhancedModResources() {
     if (globalThis.daggerShell?.testEmc) {
       try {
         const manifest = await fetch('dagger://game/test-emc', { cache: 'no-store' });
-        if (manifest.ok) {
+        if (!manifest.ok) throw new Error('EMC manifest HTTP ' + manifest.status);
+        {
           const payload = await manifest.json();
-          payload.forEach((name, index) => desktopPack.set(name, 'dagger://game/test-emc/' + index));
+          if (!Array.isArray(payload) || payload.some(name => typeof name !== 'string' || !name.startsWith('Mods/'))) throw new Error('Invalid EMC resource list');
+          const stablePaths = manifest.headers?.get('X-DFO-EMC-Paths') === '1';
+          const keyForManifest = await manifestKey(payload);
+          payload.forEach((name, index) => {
+            const key = stablePaths ? 'file/' + name.split('/').map(encodeURIComponent).join('/') : index;
+            if (!desktopPack.has(name)) indexDesktopPath(name);
+            desktopPack.set(name, 'dagger://game/test-emc/' + key);
+          });
+          desktopManifestKey = keyForManifest;
+          modDiagnostics.record({ level: payload.length ? 'info' : 'warn', phase: 'emc', action: 'emc-mounted', details: { files: payload.length, stablePaths } });
         }
-      } catch { /* Desktop resources are optional. */ }
+      } catch (error) { modDiagnostics.record({ level: 'error', phase: 'emc', action: 'emc-mount-failed', message: String(error) }); }
     }
     if (!globalThis.indexedDB) return;
     database=await new Promise((resolve,reject)=>{
@@ -86,19 +138,25 @@ export function modResourceGlob(patterns, original) {
     registeredPatterns.set(pattern, globPattern(pattern.slice(pattern.indexOf('Mods/'))));
   }
   const prefix=list[0].slice(0,list[0].indexOf('Mods/'));
-  for(const path of Object.keys(original)){
+  const originalKeys = Object.keys(original);
+  for(const path of originalKeys){
     const pack=packForPath(path);
     if(pack){
       if(!bundled.has(pack.id))bundled.set(pack.id,new Set());
       bundled.get(pack.id).add(path.slice(path.toLowerCase().indexOf('/mods/')+1).toLowerCase());
     }
   }
-  const result={...original};
-  for(const [path,url] of [...desktopPack, ...urls]){
-    const full=prefix+path;
-    if(matchers.some(re=>re.test(full))){
-      for(const key of Object.keys(result))if(key.toLowerCase()===full.toLowerCase())delete result[key];
-      result[full]=url;
+  // Overrides compare paths case-insensitively. Preserve the old delete-and-append
+  // order (the last spelling wins) without scanning the entire result for every file.
+  const overrides = new Map();
+  for (const source of [urls, desktopPack]) {
+    const paths = source === desktopPack ? desktopGlobPaths(list, prefix) : source.keys();
+    for (const path of paths) {
+      const full = prefix + path;
+      if (!matchers.some(re => re.test(full))) continue;
+      const folded = full.toLowerCase();
+      overrides.delete(folded);
+      overrides.set(folded, [full, source.get(path)]);
       const pack = desktopPack.has(path) ? packForPath(full) : null;
       if (pack) {
         if (!bundled.has(pack.id)) bundled.set(pack.id, new Set());
@@ -106,9 +164,16 @@ export function modResourceGlob(patterns, original) {
       }
     }
   }
-  for(const path of Object.keys(result)){
-    const pack=packForPath(path);
-    if(pack && removed[pack.id] === true)delete result[path];
+  const result = { ...original };
+  if (overrides.size) {
+    for (const key of originalKeys) if (overrides.has(key.toLowerCase())) delete result[key];
+    for (const [path, url] of overrides.values()) result[path] = url;
+  }
+  if (Object.values(removed).includes(true)) {
+    for (const path of Object.keys(result)) {
+      const pack = packForPath(path);
+      if (pack && removed[pack.id] === true) delete result[path];
+    }
   }
   return result;
 }

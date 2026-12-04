@@ -56,8 +56,8 @@
   {
     "name": "BOWCLOCK-a-shot-while-the-bow-comes-up",
     "file": "src/combat/fpArm.js",
-    "old": "return upper === UPPER_BODY.Equipping || ",
-    "new": "return ",
+    "old": "shotBusy() {\n      if (!built || !built.ok) return false;\n      return upper === UPPER_BODY.Equipping || ",
+    "new": "shotBusy() {\n      if (!built || !built.ok) return false;\n      return ",
     "tests": [
       "test/systems/fb1009g_bowclock.test.js"
     ]
@@ -65,8 +65,8 @@
   {
     "name": "BOWCLOCK-a-shot-during-the-release",
     "file": "src/combat/fpArm.js",
-    "old": " || upper === UPPER_BODY.AttackRelease;\n",
-    "new": ";\n",
+    "old": "shotBusy() {\n      if (!built || !built.ok) return false;\n      return upper === UPPER_BODY.Equipping || upper === UPPER_BODY.AttackWindUp || upper === UPPER_BODY.AttackRelease;\n",
+    "new": "shotBusy() {\n      if (!built || !built.ok) return false;\n      return upper === UPPER_BODY.Equipping || upper === UPPER_BODY.AttackWindUp;\n",
     "tests": [
       "test/systems/fb1009g_bowclock.test.js"
     ]
@@ -74,8 +74,8 @@
   {
     "name": "BOWCLOCK-a-shot-during-the-draw",
     "file": "src/combat/fpArm.js",
-    "old": "upper === UPPER_BODY.Equipping || upper === UPPER_BODY.AttackWindUp || ",
-    "new": "upper === UPPER_BODY.Equipping || ",
+    "old": "shotBusy() {\n      if (!built || !built.ok) return false;\n      return upper === UPPER_BODY.Equipping || upper === UPPER_BODY.AttackWindUp || ",
+    "new": "shotBusy() {\n      if (!built || !built.ok) return false;\n      return upper === UPPER_BODY.Equipping || ",
     "tests": [
       "test/systems/fb1009g_bowclock.test.js"
     ]

@@ -72,6 +72,19 @@ export const SHIELD_LOOKS = Object.freeze([
     source: 'armor/daedric/daedricshield.nif',
   },
 ]);
+let localFiles = new Set();
+export function setLocalShieldFiles(files) {
+  localFiles = new Set(files.filter(path => /^(meshes|textures|looks)\/shield_sky_[a-z0-9_]+\.(nif|dds|png)$/.test(path)));
+}
+export function hasLocalShield(model) {
+  const stem = model.replace(/\.nif$/, '');
+  return localFiles.has('meshes/' + model) && localFiles.has('textures/' + stem + '_0.dds');
+}
+export function localShieldThumb(model) {
+  const thumb = 'looks/' + model.replace(/\.nif$/, '.png');
+  return localFiles.has(thumb) ? 'dagger://game/local-morrowind-loose/' + thumb : null;
+}
+
 export const shieldLooksFor = (item) =>
   SHIELD_LOOKS.filter((look) => look.templateIndex === item?.templateIndex && look.material === (item?.material ?? 0));
 export const selectedShieldLook = (item, looks) =>

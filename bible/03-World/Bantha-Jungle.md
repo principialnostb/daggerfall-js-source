@@ -43,7 +43,7 @@ through those lands.
   performance, no band aids (the owner). The jungle is the area the owner painted, with a floor of grass, ferns and broad
   leaves and no earth showing (the owner).
 - Cyrodiil receives the jungle (the owner; `Tamriel-Biomes.md`). Valenwood's forest stands it under the graht-oaks.
-- Offline, the Features row `bantha-jungle` on the enhanced skin, on by default; the classic skin keeps DFU's woods.
+- Offline, the Features row `bantha-jungle` is on by default in either interface. Turning it off restores the original woods.
   `?jungle=off` and `?junglehaze=off` are the kill doors. Online it is forced on, since Logging's trees stand in it. The
   floor carpet follows each player's grass row.
 - Only the world host is wired: the bench, interiors and dungeons stand no wilderness, and each clears the haze.

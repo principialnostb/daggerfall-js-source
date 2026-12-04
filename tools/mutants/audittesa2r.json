@@ -74,8 +74,8 @@
   {
     "name": "AUDITTESA2R-R6-the-heights-a-stride",
     "file": "src/world/tamrielRoads.js",
-    "old": "  for (let i = 0; i < heights.length; i++) mix(heights[i]);",
-    "new": "  for (let i = 0; i < heights.length; i += 7) mix(heights[i]);",
+    "old": "return fnv1a(heights, Math.imul(2166136261 ^ woodsBytes.length, 16777619));",
+    "new": "return fnv1a(heights.filter((_, i) => i % 7 === 0), Math.imul(2166136261 ^ woodsBytes.length, 16777619));",
     "tests": [
       "test/world/audittesa2r_roads.test.js",
       "test/tesa14_roads.test.js"
@@ -84,8 +84,8 @@
   {
     "name": "AUDITTESA2R-R6-the-file-not-its-map",
     "file": "src/world/tamrielRoads.js",
-    "old": "  const heights = woods.load(woodsBytes) ? woods.heightMapBuffer : woodsBytes;",
-    "new": "  const heights = woodsBytes.subarray(0, 4096);",
+    "old": "heights = woods.load(woodsBytes) ? woods.heightMapBuffer : woodsBytes;",
+    "new": "heights = woodsBytes.subarray(0, 4096);",
     "tests": [
       "test/world/audittesa2r_roads.test.js",
       "test/tesa14_roads.test.js"

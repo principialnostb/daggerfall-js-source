@@ -6,10 +6,9 @@
 > "я хотел сделать буквально шлем довакина стальной из скайрим 5 и так медленно по частям аккуратно переносить сеты
 > брони по частям и материалу ... как пилотный проект"
 
-The owner's personal, non-commercial fork wears Skyrim's iron armour - helmet, heavy cuirass, pauldrons, gauntlets,
-greaves, boots - as a second LOOK of Daggerfall's Steel pieces (`iron`, beside Mac's `plate`; the helm's `horned`),
-picked per piece in the pack's look row. Every mesh and painting is read out of the owner's own Skyrim Special Edition
-install and adapted here; nothing of Bethesda's is committed.
+The import tools adapt Skyrim's iron helmet, cuirass, pauldrons, gauntlets, greaves and boots from the owner's
+Skyrim Special Edition installation. The current 13.11 steel equipment catalogue uses the shipped steel plate
+models. The imported iron set remains available for local asset work.
 
 ## 1. The rule - Skyrim's data is the player's
 
@@ -24,9 +23,8 @@ Port-Doctrine's own-art line), the owner's, for his fork, and bounded the way AR
 - **only from the player's own install** - asked to find the models "somewhere", the work refused rips from the web
   (third-party copies of Bethesda's files); the install was the owner's to make (`D:\Steam\steamapps\common\Skyrim
   Special Edition`, `SKYRIM_PATH` overrides);
-- a fresh checkout has no iron look and no horned helm: `PLAYER_MADE_STYLES` (`ownArmorModels.js`) marks them, the look
-  row offers them only where their meshes are (`lookVariants.js:"const available = "`), and `ownArmorModelPaths` - the
-  coverage walk's "every path ships" - leaves them out;
+- the steel helm offers the catalogue's closed and open models (`ownArmorModels.js:"styles: { closed: helmClosed, open: helmOpen }"`).
+  The iron and horned models are outside this catalogue;
 - not for DFO's own releases. The owner was told so when he asked; keep the fork's artefacts out of anything pushed
   upstream.
 
@@ -202,6 +200,10 @@ The local fork adds cosmetic inventory faces, independent 2D helmet art, the acc
 
 ## 9. Steel double-bladed battleaxe (MW-SKY-AXE, 2026-10-29)
 
+The current client resolves a saved Skyrim axe through the standard War Axe appearance. The regression in
+`test/systems/skyrimBattleaxe.test.js` checks `ownWeaponModelFor` and `lookChoices`. The following records
+describe the retired Skyrim skin and its fit.
+
 The owner requested Skyrim's double axe for third and first person and clarified: the STEEL double-bladed axe. `node tools/skyrim/importBattleaxe.mjs`
 reads `meshes/weapons/steel/1stpersonsteelbattleaxe.nif` from the same local Skyrim SE install. Its detailed
 1351-vertex, 1734-triangle shape is used in BOTH views; blood decal overlays are excluded. The diffuse and normal
@@ -213,7 +215,7 @@ DFU reference: `ItemEnums.Weapons.War_Axe` (128), `WeaponMaterialTypes.Steel` (1
 https://github.com/Interkarma/daggerfall-unity/blob/master/Assets/Scripts/Game/Items/DaggerfallUnityItem.cs
 The departure is presentation only: the existing Skyrim local-asset rule now covers this requested weapon;
 combat, material and equip laws stay intact. Daggerfall's War Axe is the TWO-handed item; Battle Axe is one-handed.
-`localWeaponModels.js` offers this as an OPT-IN skin for War Axes of every material, only when BOTH local files
+The retired skin table offered this as an OPT-IN skin for War Axes of every material, only when BOTH local files
 are present. The inventory card offers Original and Skyrim · Steel Battleaxe, including unequipped axes.
 Original is the default; selection is stored in `mwWeaponLooks` by template and material, separate from item data.
 Choosing Original restores normal Morrowind resolution. A clean checkout has no Skyrim option. No generated Skyrim data is committed or added to the required asset census.
@@ -221,7 +223,9 @@ Choosing Original restores normal Morrowind resolution. A clean checkout has no 
 The handle axis stays +Y in Weapon Bone space. The initial size pass (superseded by MW-SKY-AXE-FIT below) gave the axe
 100 MW units (~1.43m) overall, close to Skyrim's original 98.70 units. The previous retail Morrowind length of
 56.24 units was too short. The pommel stays at -20.130182 (the measured MW lower-hand reach), with the head
-extending to +79.869818; both the shaft and head retain Skyrim's proportions. Relative-size check against retail
+extending to +79.869818; both the shaft and head retain Skyrim's proportions.
+
+Relative-size check against retail
 Morrowind's actual meshes: iron claymore 115.22, iron longsword 69.10, steel battleaxe 56.73 units. The skin's
 100 units are 0.868 of the claymore and 1.447 of the longsword: deliberately shorter than the largest sword,
 with the much broader head of a battleaxe. The owner's worn comparison screenshots (2026-10-29) guide acceptance;
@@ -240,7 +244,7 @@ in-game visual acceptance; measured dimensions and offline renders alone do not 
 ### First-person framing correction (MW-SKY-AXE-FP, 2026-10-29) — superseded by MW-SKY-AXE-FIT
 
 The owner's live report confirmed that the full-size axe leaves only its handle in the first-person frame.
-`localWeaponModels.js` now supplies a separate firstPersonAttitude: scale 0.55, a ten-degree inward/forward
+The retired skin table supplied a separate firstPersonAttitude: scale 0.55, a ten-degree inward/forward
 turn (Rz(-10) * Rx(10)), and 12 units along the rotated handle toward the pommel. This preserves the shaft's
 intersection with the grip origin. It is presentation for the close camera, not a physical-size change.
 `resolveWeaponParts` applies it ONLY with firstPerson: true; both the first-person build and live weapon swap
@@ -265,6 +269,7 @@ First person keeps that SAME scale and orientation. Slide along the handle by -2
 has the retail axe's +37.18434 reach. Both fists remain on the straight wooden shaft; the extra handle continues
 below the frame. This is a deliberate close-camera grip change, not a claim that both views grasp the same marked
 point on the handle. It replaces the 0.55 scale, ten-degree turns and twelve-unit slide above.
+
 At 60-degree vertical FOV the head's projected edges are compared with the retail steel axe on the SAME rig/clip,
 over three idle phases and 4:3, 16:9 and 21:9, for retail and locally installed ReAnimation idle2c.
 Some head clipping is inherited from the reference framing; forcing every head vertex on screen is not the criterion.
@@ -281,6 +286,7 @@ rigidly places the whole first-person arm pass in lens space: X -20, Y -11, Z -2
 rig units. These are presentation judgements from the retail rig's projected hands/head, not physical dimensions.
 Existing meshes, gauntlets, shaft dimensions, relative grip, clips, clocks and FOV are retained. Third person,
 icons and holsters are untouched. The arm pass's recorded view includes the placement for projection/picking.
+
 The placement eases in/out over game time (0.12 s), only for the local Skyrim battleaxe while held; stone,
 sheet, death, spell, seat and saddle release it. Changing to another weapon clears it immediately.
 DFU reference: FPSWeapon.GetWeaponRect moves the weapon sprite; this is the established 3D lane's presentation
@@ -313,6 +319,7 @@ walk/run in four directions. The prior fixed eye-relative wrist target suppresse
 the extra 15-unit camera separation exposed arms behind the hands. Remove that camera separation entirely:
 the first-person lens is now the same lens as the other weapons. Ready-grip placement adds the source clip's
 eye-relative right-wrist delta from its selected idle source; rotations already follow the posed clip.
+
 Reference sampling uses built.tracks/built.clip, independently of the moving frame, and retains it across steps.
 Upper wrist baseline is eye+[7,28,-16], retaining the lower cuff position from ARMS, with the accepted 24-unit grip and edge-facing attitude.
 This supersedes the preceding camera offset and fixed wrist target. No custom walk/run oscillator is added.

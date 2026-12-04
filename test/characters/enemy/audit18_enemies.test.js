@@ -337,3 +337,24 @@ test('audit18 enemies: the Spell one-shot is a plain frame run from SpellAnimFra
   assert.deepEqual(collect({ hasIdle: true, spellAnimFrames: [0, 0, 0, 0, 0, 0], primaryAttackAnimFrames: [0] }, 4, 18),
     [0, 1, 2, 3]);
 });
+
+test('imp announces a ranged cast, cancels on lost sight, and spends the shot only on release', () => {
+  const spell=mkSpell(3,2);
+  const c=new EnemyCaster({mobileType:1,magicka:100,spells:[spell]},()=>0);
+  const ai={inSight:true,detected:true,giveUpTimer:200,yaw:0,feet:[0,0,0],_dist:20};
+  const attack={machine:{state:'Idle'},meleeTimer:0,rangedAttack:false};
+  const tick=dt=>c.update(dt,ai,attack,[0,0,20],{activeEffects:[]});
+  assert.equal(tick(.0625),null);
+  assert.equal(c.windup.progress,0);
+  assert.equal(tick(.2),null);
+  ai.inSight=false;
+  assert.equal(tick(.2),null);
+  assert.equal(c.windup,null);
+  assert.equal(ai._tacShot,undefined);
+  ai.inSight=true;
+  tick(.0625);
+  assert.equal(tick(.39),null);
+  assert.equal(tick(.011)?.spell,spell);
+  assert.equal(c.windup,null);
+  assert.equal(ai._tacShot,1);
+});

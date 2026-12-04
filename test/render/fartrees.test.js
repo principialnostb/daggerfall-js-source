@@ -124,6 +124,10 @@ test('FAR-TREES a record\'s picture in its layer: scaled to the layer by its lar
 
 test('FAR-TREES the band\'s book: the pixels it lacks asked of the worker with each one\'s nature archive and climate type, one ask at a time; each Tree a wanted pixel\'s tree is read into the atlas once; laid a pixel a step and uploaded a slice a step, swapped in whole; drawn as points by its own program at the pass\'s lens, its rim dithered over the band ring; let go whole (mutant: the ask, the archive, one at a time, the layers, the slices, the swap, the draw, the rim, dispose)', async () => {
   const { gl, log } = fakeGl();
+  const sampling = [];
+  gl.generateMipmap = () => sampling.push('mipmap');
+  const drawPoints = gl.drawArrays;
+  gl.drawArrays = (...args) => { sampling.push('draw'); drawPoints(...args); };
   const asks = [];
   let answer = null;
   const source = { floraBand: (job) => { asks.push(job); return new Promise((r) => { answer = r; }); } };
@@ -166,6 +170,12 @@ test('FAR-TREES the band\'s book: the pixels it lacks asked of the worker with e
     ambient: [0, 0, 0], sunScale: 1, sunColor: [1, 1, 1], moonScale: 0, moonColor: [1, 1, 1], fogColor: [0, 0, 0], fogStart: 0, fogEnd: 1, rimStart: 1, rimEnd: 2, hold: 0.85,
     haze: new Float32Array(8), hazeEye: [0, 1, 0], cloudFar: 1, cloudRect: new Float32Array(4), cloudUnit: 15, exposure: 1 });
   assert.deepEqual(log.arrays, [[0, 0, 13]], 'one draw of points');
+  assert.deepEqual(sampling, ['mipmap', 'draw'], 'all three pictures have complete mip levels before the first draw');
+  let reads = 0;
+  const getPixel = band.kept.get.bind(band.kept);
+  band.kept.get = (key) => { reads++; return getPixel(key); };
+  for (let i = 0; i < 60; i++) band.frame({ curX: 100, curY: 100, radius: 0, built, climateOf, forests: true, landform: false, work });
+  assert.equal(reads, 0, 'a stable ring keeps its picture set');
   assert.deepEqual(log.u4.find((u) => u[0] === 'uBand'), ['uBand', (5 + BAND_FADE[0]) * TERRAIN_SIZE, (5 + BAND_FADE[1]) * TERRAIN_SIZE, 400, Math.fround(1.7)]);
   assert.deepEqual(log.u3.find((u) => u[0] === 'uBandFrom'), ['uBandFrom', 10 + TERRAIN_SIZE / 2, 0, 20 + TERRAIN_SIZE / 2], 'the base pixel\'s centre');
   assert.deepEqual(log.u1.find((u) => u[0] === 'uTrees'), ['uTrees', TREES_UNIT]);

@@ -198,7 +198,9 @@ test('PROP-BODIES the index: a body is filed beside the cover, never in it - no 
 test('PROP-BODIES the hosts: the motor clamps after the arena\'s clamp, each step; every host files its flats\' bodies beside their cover - the stream once a group by the record\'s own size, the jungle\'s trunks, the scaled flats; the city, the rooms and the dungeon (mutants: by source)', () => {
   assert.match(rd('src/player/motor.js'), /if \(this\.arena\) this\._keepInArena\(\);[^\n]*\n\s*if \(!noClipOn\(\)\) keepOffBodies\(this, CAPSULE_RADIUS\);/, 'after the arena\'s clamp, each step - no-clip alone walks through');
   const w = rd('src/scenes/pixelBuild.js');
-  assert.match(w, /await naturePicture\([^\n]*\n\s*coverItems\.push\(\.\.\.flatBodies\(t, archive, record, plain, centers, \{ tree: g\.natureSet\.has\(archive\) && isTreeRecord\(g\.natureBase\(archive\), record\) \}\)\);/);
+  assert.match(w, /const propTree = g\.natureSet\.has\(archive\) && isTreeRecord\(g\.natureBase\(archive\), record\);/);
+  assert.match(w, /if \(run && !propTree && run\.t === t && run\.w === plain\.w && run\.h === plain\.h\)/);
+  assert.match(w, /for \(let j = run\.start; j < run\.end; j\+\+\) coverItems\.push\(solids\[j\]\);\s*\} else coverItems\.push\(\.\.\.flatBodies\(t, archive, record, plain, centers, \{ tree: propTree \}\)\);/);
   assert.match(w, /const species = g\.species, record = JUNGLE_SPECIES\[species\]\.record;\n\s*g\.centers\.forEach\(\(c, i\) => coverItems\.push\(jungleBody\(c, species, g\.own\[i\]\)\)\);/);
   assert.match(w, /coverItems\.push\(coverProxy\(c, size\)\);\n\s*coverItems\.push\(\.\.\.flatBodies\(t, archive, record, size, centers, \{ tree: natureSet\.has\(archive\) && isTreeRecord\(natureBase\(archive\), record\) \}\)\);/);
   assert.match(rd('src/scenes/exterior.js'), /collider\.cover\.add\('prop-bodies', flatBodies\(t, archive, record, plain, centers, \{ tree: archive === natureArchive && isTreeRecord\(natureArchive, record\) \}\)\);/);

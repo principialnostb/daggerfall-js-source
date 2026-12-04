@@ -34,6 +34,7 @@ import { inBay } from './tamriel/tamrielFrame.js';
 import { beyondKey } from './arenaRoads.js';
 import { WATER_BYTE } from './roadsProducer.js';
 import { GENERATOR_VERSION } from './roadsCache.js';
+import { fnv1a } from '../formats/fnv1a.js';
 import { WoodsFile } from '../formats/woodsFile.js';   // AUDIT TESA II R6: the height map's own bytes in the print
 import { countryStandsAt } from './tamrielCountry.js';
 import { lairStandsAt, lairPlanned, lairBlockCount } from './tamrielDungeons.js';
@@ -245,14 +246,14 @@ export function* tamrielRegionSteps({ region, places, nodes, obstacles, gates, h
  * lairs' rates, each template's dungeon type and plan size, and each dungeon type's pool's sizes - all the roll reads of
  * the game's rows (scenes/world.js countryRollAt, lairRollAt, lairBlocksOf), none of the rows themselves.
  * @param {{ countryRates: Map<number, any>, countryTemplates: Map<number, any[]>, lairRates: Map<number, any>,
- *   lairTemplates: Map<number, any[]>, lairPools: Map<number, any> }} o
+ *   lairTemplates: Map<number, any[]>, lairPools: Map<number, any>, blockCounts?: WeakMap<object, number> }} o
  */
-export function rollSpec({ countryRates, countryTemplates, lairRates, lairTemplates, lairPools }) {
+export function rollSpec({ countryRates, countryTemplates, lairRates, lairTemplates, lairPools, blockCounts }) {
   return {
     country: { rates: [...countryRates], counts: [...countryTemplates].map(([t, list]) => [t, list.length]) },
     lair: {
       rates: [...lairRates],
-      templates: [...lairTemplates].map(([t, list]) => [t, list.map((l) => [l.mapTableData?.dungeonType ?? null, lairBlockCount(l)])]),
+      templates: [...lairTemplates].map(([t, list]) => [t, list.map((l) => [l.mapTableData?.dungeonType ?? null, blockCounts?.get(l) ?? lairBlockCount(l)])]),
       pools: [...lairPools].map(([dt, p]) => [dt, [p?.interior?.length ?? 0, p?.start?.length ?? 0, p?.border?.length ?? 0]]),
     },
   };
@@ -266,17 +267,16 @@ export function rollSpec({ countryRates, countryTemplates, lairRates, lairTempla
  */
 export function rollTypeAt(spec, { climateAt, heightAt, ground }) {
   const country = { rates: new Map(spec.country.rates), templates: new Map(spec.country.counts.map(([t, n]) => [t, new Array(n).fill(null)])), climateAt, heightAt, ground };
-  const skeleton = ([dungeonType, count]) => ({ mapTableData: { dungeonType }, dungeon: { blocks: new Array(count).fill(INTERIOR) } });
+  const skeleton = ([dungeonType, count]) => ({ dungeonType, count });
   const lair = { rates: new Map(spec.lair.rates), templates: new Map(spec.lair.templates.map(([t, list]) => [t, list.map(skeleton)])), climateAt, heightAt, ground };
   const pools = new Map(spec.lair.pools.map(([dt, [a, b, c]]) => [dt, { interior: { length: a }, start: { length: b }, border: { length: c } }]));
   return (x, y) => {
     const c = countryStandsAt(country, x, y);
     if (c) return c.type;
     const l = lairStandsAt(lair, x, y);
-    return l && lairPlanned(pools.get(l.pick.template.mapTableData.dungeonType), lairBlockCount(l.pick.template)) ? l.pick.type : null;
+    return l && lairPlanned(pools.get(l.pick.template.dungeonType), l.pick.template.count) ? l.pick.type : null;
   };
 }
-const INTERIOR = Object.freeze({ blockName: 'N0000000.RDB' });
 
 /**
  * A REGION'S CACHE KEY: everything its layer is made of - the region, the law's version, the builder's and its dials, the
@@ -291,16 +291,21 @@ export const regionKey = ({ region, inputs }) => `${regionPrefix(region)}${landL
 export const regionPrefix = (region) => `tamriel-roads:${region.i},${region.j}:`;
 /** AUDIT TESA II R10: the keys TESA14 and TESA15 wrote (`tamriel-roads:v2:...`) - none is read again. */
 export const LEGACY_REGION_KEYS = Object.freeze(['tamriel-roads:v', 'tamriel-roads:v\uffff']);
+/** The same FNV prefix as the persisted region key: file length followed by every
+ * height byte. The world already holds the repaired height map used by its terrain
+ * reader; other callers may supply just the raw WOODS file. */
+export function roadHeightPrint(woodsBytes, heights = null) {
+  if (!heights) {
+    const woods = new WoodsFile();
+    heights = woods.load(woodsBytes) ? woods.heightMapBuffer : woodsBytes;
+  }
+  return fnv1a(heights, Math.imul(2166136261 ^ woodsBytes.length, 16777619));
+}
+
 /** The print of a build's inputs - one string, the same on every client that would lay the same roads. */
-export function inputsPrint({ woodsBytes, fit, trace, spec, nodes, obstacles, gates, held = [], trunks = null }) {
-  let h = 2166136261 >>> 0;
+export function inputsPrint({ woodsBytes, fit, trace, spec, nodes, obstacles, gates, held = [], trunks = null }, heightPrint = roadHeightPrint(woodsBytes)) {
+  let h = heightPrint;
   const mix = (v) => { h = Math.imul(h ^ (v >>> 0), 16777619) >>> 0; };
-  // AUDIT TESA II R6: every byte of WOODS.WLD's height map (the boot's smoothing writes it in place - roadsCache.js
-  // AUDIT 58 F4) and every relief cell, where every seventh was read and a change on the other six moved nothing
-  const woods = new WoodsFile();
-  const heights = woods.load(woodsBytes) ? woods.heightMapBuffer : woodsBytes;
-  mix(woodsBytes.length);
-  for (let i = 0; i < heights.length; i++) mix(heights[i]);
   if (trace) for (let i = 0; i < trace.land.length; i++) if (trace.land[i]) mix(i * 977 + trace.province[i]);
   if (trace?.relief) for (let i = 0; i < trace.relief.length; i++) mix(trace.relief[i] + 256);   // TAMRIEL-RELIEF: the heights the roads are costed on
   const text = JSON.stringify([spec, nodes, obstacles, gates, held, ROAD_DIALS, BIOMES_VERSION, VOYAGER_DIALS, trunks]);   // AUDIT TESA-BIOME Z3: a region cached under an older zones' law is built again; VOYAGER1: and under other dials of the land's law; VOYAGER-CYRODIIL: and other named roads

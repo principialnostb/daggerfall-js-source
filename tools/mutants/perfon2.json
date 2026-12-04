@@ -157,7 +157,7 @@
   {
     "name": "PERF-BASIS-the-basis-goes-up-once-a-flat-again",
     "file": "src/render/shadowPass.js",
-    "old": "        gl.uniform3fv(P.bb.up, recordBasis ? r.up : this._up);\n        if (!perBatchRight) gl.uniform3fv(P.bb.right, recordBasis ? r.right : this._right);",
+    "old": "            gl.uniform3fv(P.bb.up, recordBasis ? r.up : this._up);\n            if (!perBatchRight) gl.uniform3fv(P.bb.right, recordBasis ? r.right : this._right);",
     "new": "",
     "tests": [
       "test/render/perfon2_peercull.test.js",

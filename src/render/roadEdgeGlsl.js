@@ -7,20 +7,16 @@
 //
 // It reads the pixel's own tilemap (uTilemap, unit 2) for the three cells round the fragment's nearest tile corner, and
 // the tile array (uTileArr) for a neighbour's picture where the fragment draws one. `uRoadEdge` is the switch, a frame's
-// (renderer.js `roadEdges`, roadEdgesOn below): 0 draws every tile as DFU does - the classic skin, the kill door. It is
+// (renderer.js `roadEdges`, roadEdgesOn below): 0 draws every tile as DFU does - the URL override. It is
 // declared after the program's ROT and TRANS tables, which it turns a neighbour's picture by.
 import { ROAD_EDGE, ROAD_EDGE_WET, ROAD_PAVING, ROAD_RECORDS } from '../world/road/roadEdge.js';
 import { GROUND_RECORD_LIMIT } from '../world/terrain/terrainTiles.js';
 import { pageParam } from '../systems/pageQuery.js'; // the kill door
-import { isEnhanced } from '../systems/uiSkin.js'; // the skin
 
-/** A ROAD'S EDGE BLENDED INTO ITS GROUND - the enhanced skin's ground, whatever the page (it moves no flat and no step: a
- *  picture alone); the classic skin keeps DFU's tiles to their edges. `?roadedges=off` the kill door. No Features row.
- *  The skin is a page's (systems/uiSkin.js: a new skin reloads the page), so the renderer takes it once, as it is made -
- *  every host and lab that draws the ground alike, and no host's own line.
- *  @param {string} [search] */
+/** Blend road edges in either interface. Read the URL override once per renderer.
+ * @param {string} [search] */
 export function roadEdgesOn(search) {
-  return pageParam('roadedges', search) !== 'off' && isEnhanced(search);
+  return pageParam('roadedges', search) !== 'off';
 }
 
 const f = (v) => (Number.isInteger(v) ? `${v}.0` : `${v}`);

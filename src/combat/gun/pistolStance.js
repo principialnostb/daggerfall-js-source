@@ -334,6 +334,7 @@ export function pistolStanceRequest(
  * the request solved by the climb rig's own solver on this frame's body. Answers the solver's fit, or null.
  */
 export function applyPistolStance(skeleton, pose, rootRef, skelMats, opts) {
-  const req = pistolStanceRequest(skeleton, skelMats(skeleton, pose, rootRef), opts);
-  return req ? applyClimbRig(skeleton, pose, rootRef, skelMats, req) : null;
+  const mats = skelMats(skeleton, pose, rootRef);
+  const req = pistolStanceRequest(skeleton, mats, opts);
+  return req ? applyClimbRig(skeleton, pose, rootRef, skelMats, req, mats) : null;
 }

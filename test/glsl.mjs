@@ -48,7 +48,7 @@
 // lessThan(Equal) greaterThan(Equal) equal notEqual any all not.
 //
 // NOT SUPPORTED: structs, in/out blocks and named uniform blocks, #define/#if (expand them
-// first), function overloads (a second definition of a name throws),
+// first), function overloads with the same argument count,
 // non-square matrices, determinant/inverse, packing built-ins, implicit
 // conversions (GLSL ES 3.00 has none either: `float x = 1;` throws, which
 // is what the compiler would do). Evaluation is float64 unless fp32 is set.
@@ -399,7 +399,7 @@ export function glslFunctions(src, bindings = {}, { fp32 = false, eager = false 
   const items = new Parser(tokenize(src)).program();
   const G = {};                 // the global store (exposed as .globals)
   const ginfo = new Map();      // name -> { t, ro, global }
-  const fnTable = new Map();    // name -> { node, body, impl, ... }
+  const fnTable = new Map();    // name -> argument count -> function
   const fops = { '+': (a, b) => R(a + b), '-': (a, b) => R(a - b), '*': (a, b) => R(a * b), '/': (a, b) => R(a / b) };
   const CONV = { float: (x) => R(+x), int: (x) => (typeof x === 'boolean' ? +x : Math.trunc(x) | 0), uint: (x) => (typeof x === 'boolean' ? +x : Math.trunc(x) >>> 0), bool: (x) => !!x };
   const JSCONV = { float: (x) => R(+x), int: (x) => x | 0, uint: (x) => x >>> 0, bool: (x) => !!x };
@@ -648,11 +648,12 @@ export function glslFunctions(src, bindings = {}, { fp32 = false, eager = false 
 
   function ccall(n, sc) {
     const name = n.name, args = n.args.map((a) => cx(a, sc)), A = args.map((a) => a.f), ts = args.map((a) => a.t);
-    const Fn = fnTable.get(name);
-    if (Fn) {   // a function the source defines
+    const overloads = fnTable.get(name);
+    if (overloads) {
+      const Fn = overloads.get(args.length);
+      if (!Fn) err(n, `${name}() has no overload with ${args.length} arguments`);
       sig(Fn);
       const ps = Fn.params, np = ps.length;
-      if (args.length !== np) err(n, `${name}() takes ${np} arguments, got ${args.length}`);
       ps.forEach((p, i) => { if (p.t !== ts[i]) err(n, `argument ${i + 1} of ${name}() must be a ${p.t.name}, got ${ts[i].name}`); });
       const ins = ps.map((p, i) => (p.q === 'out' ? null : A[i])), cps = ps.map((p) => copier(p.t));
       const outs = ps.map((p, i) => (p.q === 'in' ? null : clv(n.args[i], sc).set)), anyOut = outs.some(Boolean);
@@ -782,9 +783,12 @@ export function glslFunctions(src, bindings = {}, { fp32 = false, eager = false 
   // ─── assemble: functions first (names), then globals in order ────────
   for (const it of items) {
     if (it.k !== 'fn') continue;
-    const prev = fnTable.get(it.name);
-    if (prev && prev.body && it.body) err(it, `function '${it.name}' is defined twice (overloads are not supported)`);
-    if (!prev || it.body) fnTable.set(it.name, { name: it.name, node: it, body: it.body, impl: null, sig: false });
+    if (!fnTable.has(it.name)) fnTable.set(it.name, new Map());
+    const overloads = fnTable.get(it.name), count = it.params.length, prev = overloads.get(count);
+    if (prev?.body && it.body) err(it, `function '${it.name}' is defined twice with ${count} arguments`);
+    if (prev && prev.node.params.some((p, i) => p.type.name !== it.params[i].type.name || !!(p.arr ?? p.type.arr) !== !!(it.params[i].arr ?? it.params[i].type.arr)))
+      err(it, `overloads of '${it.name}' with the same argument count are not supported`);
+    if (!prev || it.body) overloads.set(count, { name: it.name, node: it, body: it.body, impl: null, sig: false });
   }
   for (const it of items) {
     if (it.k !== 'gdecl') continue;
@@ -800,13 +804,15 @@ export function glslFunctions(src, bindings = {}, { fp32 = false, eager = false 
     }
   }
   const out = { globals: G };
-  if (eager) for (const Fn of fnTable.values()) if (Fn.body && !Fn.impl) compileFn(Fn);
-  for (const Fn of fnTable.values()) {
-    if (!Fn.body) continue;
-    if (Fn.name === 'globals') err(Fn.node, "a function named 'globals' would hide the global store");
-    out[Fn.name] = (...args) => {
+  for (const [name, overloads] of fnTable) {
+    const defined = [...overloads.values()].filter(fn => fn.body);
+    if (!defined.length) continue;
+    if (name === 'globals') err(defined[0].node, "a function named 'globals' would hide the global store");
+    if (eager) for (const fn of defined) if (!fn.impl) compileFn(fn);
+    out[name] = (...args) => {
+      const Fn = overloads.get(args.length);
+      if (!Fn?.body) throw new TypeError(`GLSL: ${name}() has no definition with ${args.length} arguments`);
       const impl = Fn.impl || compileFn(Fn), ps = Fn.params;
-      if (args.length !== ps.length) throw new TypeError(`GLSL: ${Fn.name}() takes ${ps.length} arguments, got ${args.length}`);
       const fr = new Array(impl.nslots);
       const boxed = (a, p) => p.q !== 'in' && a !== null && typeof a === 'object' && !Array.isArray(a) && !ArrayBuffer.isView(a);
       ps.forEach((p, i) => {

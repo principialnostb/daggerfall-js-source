@@ -440,9 +440,11 @@ export class FarTreesBand {
     this.groundTex = null; // HORIZON-TREES: the middle ring's heights, as the ring last handed them
     this._groundOf = null; // ...and which heights those are
     this.drawn = null; // { buffer, vao, count, baseX, baseY }
-    this._laying = null; // { buffer, vao, ... } being filled
+    this._laying = null; // owns the partially uploaded buffer until publication
     this._asking = false;
     this._want = [];
+    this._missing = null;
+    this._atlasDirty = false;
     this._setKey = '';
     this._laidKey = '';
     this.fade = BAND_FADE; // the rim's dither (pixels past the grid's radius)
@@ -466,19 +468,33 @@ export class FarTreesBand {
     this._groundNow(); // FLORA-GROUND: the ground moved - every kept pixel's trees laid again on it
     const key = `${curX},${curY},${radius}`;
     if (key !== this._setKey) {
+      if (this._asking && this._askAt &&
+          (Math.abs(this._askAt[0] - curX) > 2 * BAND_REACH || Math.abs(this._askAt[1] - curY) > 2 * BAND_REACH)) {
+        this._gen++;
+        this._asking = false;
+      }
+      const laying = this._laying;
+      if (laying && (Math.abs(laying.baseX - curX) > 2 * BAND_REACH || Math.abs(laying.baseY - curY) > 2 * BAND_REACH)) this._dropLaying();
       this._setKey = key;
       this._want = this.pixelsFor(curX, curY, radius, built);
       this._wantAt = [curX, curY];
+      this._missing = null;
       this._failed = false;
       this._unfull();
     }
-    const missing = this._want.filter(([x, y]) => !this.kept.has(`${x},${y}`));
-    if (missing.length && !this._asking && !this._failed) this._ask(missing, climateOf, forests, landform, lands);
-    this._wanted.clear();
-    for (const [x, y] of this._want) {
-      const k = this.kept.get(`${x},${y}`);
-      if (k) for (const a of k.arts) this._wanted.add(a);
+    // The set of pictures changes only when the requested band or its received pixels change.
+    if (!this._missing) {
+      this._missing = [];
+      this._wanted.clear();
+      for (const xy of this._want) {
+        const pixel = this.kept.get(xy[0] + ',' + xy[1]);
+        if (pixel) {
+          for (const art of pixel.arts) this._wanted.add(art);
+        } else this._missing.push(xy);
+      }
     }
+    const missing = this._missing;
+    if (missing.length && !this._asking && !this._failed) this._ask(missing, climateOf, forests, landform, lands);
     for (const a of this._wanted) this._art(a);
     const laidKey = `${key}|${this.version}`;
     if (missing.length || this._laying || laidKey === this._laidKey) return;
@@ -504,7 +520,9 @@ export class FarTreesBand {
   _groundNow() {
     const epoch = this.source?.groundEpoch ?? 0;
     if (epoch === this._groundEpoch) return;
+    this._dropLaying();
     this._groundEpoch = epoch;
+    this._missing = null;
     this.kept.clear();
     this._gen = (this._gen ?? 0) + 1;
     this._asking = false;
@@ -524,9 +542,10 @@ export class FarTreesBand {
       archives.push(c.natureArchive);
     });
     this._asking = true;
+    this._askAt = this._wantAt;
     const gen = (this._gen = (this._gen ?? 0) + 1);
     Promise.resolve(
-      this.source?.floraBand?.({ pixels, forests: !!forests, landform: !!landform, lands: !!lands }) ?? null,
+      this.source?.floraBand?.({ pixels, forests: !!forests, landform: !!landform, lands: !!lands }, () => gen === this._gen) ?? null,
     ).then(
       (trees) => {
         if (gen !== this._gen) return;
@@ -538,10 +557,14 @@ export class FarTreesBand {
         missing.forEach(([x, y], k) => {
           const t = trees[k] ?? new Float32Array(0),
             own = new Set();
-          for (let i = 3; i < t.length; i += 4) own.add(bandTreeArt(archives[k], t[i]).join(',')); // TESA-LANDS: each tree's own picture, of whatever archive
+          // Forest cells repeat the same few pictures across thousands of instances.
+          const codes = new Set();
+          for (let i = 3; i < t.length; i += 4) codes.add(t[i]);
+          for (const code of codes) own.add(bandTreeArt(archives[k], code).join(','));
           this.kept.set(`${x},${y}`, { px: x, py: y, archive: archives[k], trees: t, arts: [...own] });
         });
         this._forget();
+        this._missing = null;
       },
       () => {
         if (gen === this._gen) this._asking = false;
@@ -583,10 +606,7 @@ export class FarTreesBand {
           return;
         }
         this._upload(layer, layerPicture(pic));
-        const gl = this.gl;
-        gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.tex);
-        gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
-        gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
+        this._atlasDirty = true;
         this.layers.set(key, layer);
         this.sides[layer] = Math.max(size.w, size.h);
         this.arts.set(key, 'ready');
@@ -656,11 +676,14 @@ export class FarTreesBand {
       return l;
     });
     const self = this;
+    const pending = { baseX, baseY, buffer: null };
+    const live = () => this._laying === pending;
     function* steps() {
       const v = yield* it;
       const gl = self.gl,
         buffer = gl.createBuffer(),
         bytes = v.count * TREE_STRIDE; // the trees drawn: a record with no layer was left out
+      pending.buffer = buffer;
       gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
       gl.bufferData(gl.ARRAY_BUFFER, Math.max(TREE_STRIDE, bytes), gl.DYNAMIC_DRAW);
       for (let at = 0; at < bytes; at += UPLOAD_SLICE) {
@@ -671,15 +694,23 @@ export class FarTreesBand {
       gl.bindBuffer(gl.ARRAY_BUFFER, null);
       return { buffer, count: v.count };
     }
-    this._laying = { gen: this._gen };
+    this._laying = pending;
     work.push({
-      it: steps(),
+      it: steps(), live,
       done: ({ buffer, count }) => {
+        if (!live()) return;
         this._laying = null;
-        if (!this.gl) return;
         this._swap(buffer, count, baseX, baseY);
       },
     });
+  }
+
+  _dropLaying() {
+    if (!this._laying) return;
+    if (this._laying.buffer) this.gl.deleteBuffer(this._laying.buffer);
+    this._laying = null;
+    this._layingArts.clear();
+    this._laidKey = '';
   }
 
   _swap(buffer, count, baseX, baseY) {
@@ -764,6 +795,10 @@ export class FarTreesBand {
     }
     gl.activeTexture(gl.TEXTURE0 + TREES_UNIT);
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.tex);
+    if (this._atlasDirty) {
+      gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
+      this._atlasDirty = false;
+    }
     gl.activeTexture(gl.TEXTURE0);
     gl.uniform1i(u.uTrees, TREES_UNIT);
     const g = this._ground(s.ground); // HORIZON-TREES: the nearer ground's skyline
@@ -804,6 +839,7 @@ export class FarTreesBand {
   dispose() {
     const gl = this.gl;
     this._gen = (this._gen ?? 0) + 1;
+    this._dropLaying();
     this._free(this.drawn);
     this.drawn = null;
     if (this.tex) gl.deleteTexture(this.tex);
@@ -813,6 +849,8 @@ export class FarTreesBand {
     this._groundOf = null;
     if (this.program) gl.deleteProgram(this.program);
     this.program = null;
+    this.arts.clear();
+    this._missing = null;
     this.kept.clear();
   }
 }

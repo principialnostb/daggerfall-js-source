@@ -898,6 +898,8 @@ export class WindowLightPass {
     this._cuts = { street: WL_GATHER, inside: WL_GATHER }; // each kind's own cut and clock: a building's frame
     this._at = { street: 0, inside: 0 }; // draws the view out's street between two of its own
     this._cand = [];
+    this._retainedNear = 0;
+    this._retainedFar = 0;
     this._pool = []; // the candidates' records, the frame's to reuse
     this._used = 0;
     this._pending = []; // cells near enough not yet built: { d, s, sub, p, ci }, reused
@@ -1070,10 +1072,26 @@ export class WindowLightPass {
     if (n < WL_PLACEMENTS_MAX) list.push({ m: Float32Array.from(m), remap, seen: now, subs: null });
   }
 
+  /** The pool reuses its record shells. Each shell borrows placement, mask and
+   * aperture data only while it belongs to the current gather. */
+  _releaseCandidateTails(near, far) {
+    for (let i = near; i < this._retainedNear; i++) {
+      const c = this._pool[i];
+      c.s = null; c.ap = null; c.t = null; c.mask = null;
+    }
+    for (let i = far; i < this._retainedFar; i++) {
+      const c = this._farPool[i];
+      c.s = null; c.sub = null; c.t = null; c.mask = null; c.row = null;
+    }
+    this._retainedNear = near;
+    this._retainedFar = far;
+  }
+
   /** A mesh let go: none of its windows lights. */
   forget(mesh) {
-    this.sources.street.delete(mesh);
-    this.sources.inside.delete(mesh);
+    const street = this.sources.street.delete(mesh);
+    const inside = this.sources.inside.delete(mesh);
+    if (street || inside) this._releaseCandidateTails(0, 0);
   }
 
   /** The floating origin moved by `offset`: every kept placement follows it. */
@@ -1202,6 +1220,7 @@ export class WindowLightPass {
       }
     }
     gathered += this._buildPending(kind, eye, cand);
+    this._releaseCandidateTails(this._used, this._farUsed);
     this.stats.candidates = gathered;
     // the nearest WL_MAX_LIGHTS; the cut eases toward the frame's own so a pool at the edge fades
     cand.sort(byDistance);
@@ -1764,6 +1783,7 @@ export class WindowLightPass {
     // AUDIT LIGHT-REACH W7: the free list and the holders go with the layers - kept, a freed layer was given out again
     // beside the counter's own count of it (two masks on one layer)
     this.masks.clear();
+    this._releaseCandidateTails(0, 0);
     this._layers = 0;
     this._free.length = 0;
     this._holder.length = 0;

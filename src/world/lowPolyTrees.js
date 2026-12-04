@@ -445,13 +445,20 @@ export function* atlasMipSteps(pic) {
 /** The archives the mod stands trees in. */
 export const LPT_ARCHIVES = Object.freeze([500, 501, 502, 503, 504, 505, 506, 507, 508, 509, 510, 511]);
 
+
+/** Packed libraries can retain their shipped byte arrays. Mesh metadata in a
+ * source uses that pack's original offsets; prototype indices stay global. */
+export function treeMeshSource(index, bin, mesh, sources = null) {
+  return sources?.[mesh] ?? { mesh: index.meshes[mesh], bin, vertexBytes: index.vertexBytes };
+}
+
 /**
  * THE MOD, READ: Trees/trees.json with its two binaries. Each prototype (`ARCHIVE_RECORD`) as its mesh, its root's
  * scale, its submeshes' atlas and cut, and its standing size - the widest it reaches about its root (w, across) and its
  * height above the ground (h), the mesh's box under the root's scale. An atlas named `same` is the other's spec.
- * @param {any} json @param {Uint8Array} treesBin @param {Uint8Array} atlasesBin
+ * @param {any} json @param {Uint8Array|null} treesBin @param {Uint8Array} atlasesBin @param {any[]|null} [meshSources]
  */
-export function readLowPolyTrees(json, treesBin, atlasesBin) {
+export function readLowPolyTrees(json, treesBin, atlasesBin, meshSources = null) {
   const atlases = {};
   for (const [name, a] of Object.entries(json.atlases))
     atlases[name] = a.same ? { ...json.atlases[a.same], alpha: a.alpha } : a;
@@ -484,12 +491,13 @@ export function readLowPolyTrees(json, treesBin, atlasesBin) {
       archive,
       record,
       mesh: p.mesh,
+      spruceFoliage: p.spruceFoliage ?? 0,
       scale: p.scale,
       subs,
       size: { w: reach * 2, h: Math.max(0.5, m.max[1] * sy) },
     });
   }
-  return { json, treesBin, atlasesBin, atlases, protos, meshes: json.meshes };
+  return { json, treesBin, atlasesBin, atlases, protos, meshes: json.meshes, meshSources };
 }
 
 /** The prototype standing for (archive, record), or null - a record the mod leaves a flat. */
@@ -516,6 +524,7 @@ export const LPT_IMPOSTOR_MAX = 256;
  *  `#pragma surface surf Lambert`, no specular, no view term in its albedo) - so the light is the sky's, a world's
  *  direction, and the far picture is drawn under the same. */
 export const LPT_IMPOSTOR_LIGHT = Object.freeze([0, 1, 0]);
+export const SPRUCE_LIGHT = Object.freeze({ sky: .76, skyFacing: .21, sun: .73, sunFacing: .16, sunFront: .10, height: .55 });
 const lptShade = (n0, n1, n2) => {
   const l = LPT_IMPOSTOR_LIGHT,
     len = Math.hypot(n0, n1, n2) || 1;
@@ -544,14 +553,13 @@ export function* impostorSteps(lpt, proto, atlasPic) {
   const W = Math.max(4, Math.round((H * w) / h));
   const data = new Uint8Array(W * H * 4);
   const depth = new Float32Array(W * H).fill(Infinity);
-  const m = lpt.meshes[proto.mesh];
-  const f = new Float32Array(lpt.treesBin.buffer, lpt.treesBin.byteOffset, lpt.json.vertexBytes / 4);
-  const ix = new Uint16Array(
-    lpt.treesBin.buffer,
-    lpt.treesBin.byteOffset + lpt.json.vertexBytes,
-    (lpt.treesBin.byteLength - lpt.json.vertexBytes) >> 1,
-  );
+  const { mesh: m, bin, vertexBytes } = treeMeshSource(lpt.json, lpt.treesBin, proto.mesh, lpt.meshSources);
+  const f = new Float32Array(bin.buffer, bin.byteOffset, vertexBytes / 4);
+  const ix = new Uint16Array(bin.buffer, bin.byteOffset + vertexBytes, (bin.byteLength - vertexBytes) >> 1);
   const [sx, sy, sz] = proto.scale;
+  const normalX = proto.fitNormals ? 1 / sx : 1,
+    normalY = proto.fitNormals ? 1 / sy : 1,
+    normalZ = proto.fitNormals ? 1 / sz : 1;
   const toX = (x) => ((x * sx) / w + 0.5) * W,
     toY = (y) => (1 - (y * sy) / h) * H;
   let texels = 0,
@@ -610,10 +618,11 @@ export function* impostorSteps(lpt, proto, atlasPic) {
           const ty = Math.min(pic.height - 1, Math.max(0, Math.floor((1 - (vv - Math.floor(vv))) * pic.height))); // uv's v=0 is the picture's bottom
           const s = (ty * pic.width + tx) * 4;
           if (!sub.opaque && pic.data[s + 3] < cut) continue;
-          const sh = lptShade(
-            b0 * f[v0 + 3] + b1 * f[v1 + 3] + b2 * f[v2 + 3],
-            b0 * f[v0 + 4] + b1 * f[v1 + 4] + b2 * f[v2 + 4],
-            b0 * f[v0 + 5] + b1 * f[v1 + 5] + b2 * f[v2 + 5],
+          const needles = proto.spruceFoliage && vv >= .75;
+          const sh = needles ? SPRUCE_LIGHT.sky + SPRUCE_LIGHT.skyFacing * Math.abs(f[v0 + 4]) : lptShade(
+            (b0 * f[v0 + 3] + b1 * f[v1 + 3] + b2 * f[v2 + 3]) * normalX,
+            (b0 * f[v0 + 4] + b1 * f[v1 + 4] + b2 * f[v2 + 4]) * normalY,
+            (b0 * f[v0 + 5] + b1 * f[v1 + 5] + b2 * f[v2 + 5]) * normalZ,
           );
           depth[i] = z;
           data[i * 4] = Math.round(pic.data[s] * sh * cr);
@@ -785,22 +794,26 @@ export function gatherNear(sets, eyeX, eyeZ, radius, band, out = null, skip = nu
  * @param {{ data: Float32Array, runs: any[] }} gathered gatherNear's
  * @param {Float32Array|null} planes
  * @param {Float32Array|null} out
+ * @param {number} [eyeX]
+ * @param {number} [eyeZ]
  * @returns {{ data: Float32Array, count: number }}
  */
-export function cullNear(gathered, planes, out = null) {
+export function cullNear(gathered, planes, out = null, eyeX, eyeZ) {
   const I = LPT_INSTANCE_FLOATS,
     g = gathered.data;
   let data = out;
   if (!data || data.length < g.length) data = new Float32Array(g.length);
   let at = 0;
   for (const r of gathered.runs) {
-    const { w, h } = r.handle.proto.size,
+    const { size: { w, h }, cutRange } = r.handle.proto,
       k = 0.5 * Math.hypot(w, h),
       mid = 0.5 * h;
+    const reach2 = cutRange && eyeX != null && eyeZ != null ? (cutRange.radius + cutRange.band) ** 2 : Infinity;
     r.drawStart = at;
     for (let i = r.start; i < r.start + r.count; i++) {
       const o = i * I,
         s = g[o + 4];
+      if (reach2 !== Infinity && (g[o] - eyeX) ** 2 + (g[o + 2] - eyeZ) ** 2 >= reach2) continue;
       if (planes) {
         const x = g[o],
           y = g[o + 1] + mid * s,

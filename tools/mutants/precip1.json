@@ -465,8 +465,8 @@
   {
     "name": "PRECIP4-the-lattice-by-the-middle",
     "file": "src/scenes/snowCoverHost.js",
-    "old": "    const fi = x / PIXEL_M / S,\n      fj = (mapHeight - z / PIXEL_M) / S;",
-    "new": "    const fi = (x / PIXEL_M - 0.5) / S,\n      fj = (mapHeight - z / PIXEL_M - 0.5) / S;",
+    "old": "function lineAt(x, z, out = [0, 0, 0], which = 'shown') {\n    const fi = x / PIXEL_M / S, fj = (mapHeight - z / PIXEL_M) / S;",
+    "new": "function lineAt(x, z, out = [0, 0, 0], which = 'shown') {\n    const fi = (x / PIXEL_M - 0.5) / S, fj = (mapHeight - z / PIXEL_M - 0.5) / S;",
     "tests": [
       "test/render/precip4_snowground.test.js"
     ]
@@ -591,8 +591,8 @@
   {
     "name": "PRECIP4-grass-through-the-snow",
     "file": "src/scenes/world.js",
-    "old": "        if (snowCover.on && snowCover.buries(p, lx, lz, h + t[1])) return null;",
-    "new": "        // grass through the snow",
+    "old": "if (snowCover.on && snowCover.buries(p, lx, lz, root, grassSnowPatch ??= {})) return null;",
+    "new": "// grass through the snow",
     "tests": [
       "test/render/precip4_snowground.test.js"
     ]
@@ -609,8 +609,8 @@
   {
     "name": "PRECIP4-the-blades-shift-the-wrong-sign",
     "file": "src/scenes/snowCoverHost.js",
-    "old": "      const c = drawnCover(p.px, p.py, lx, lz, y - stateOf().compensation[1] - SEA_LEVEL_M);",
-    "new": "      const c = drawnCover(p.px, p.py, lx, lz, y + stateOf().compensation[1] - SEA_LEVEL_M);",
+    "old": "const c = drawnCover(p.px, p.py, lx, lz, y - stateOf().compensation[1] - SEA_LEVEL_M, patch);",
+    "new": "const c = drawnCover(p.px, p.py, lx, lz, y + stateOf().compensation[1] - SEA_LEVEL_M, patch);",
     "tests": [
       "test/render/precip4_snowground.test.js"
     ]

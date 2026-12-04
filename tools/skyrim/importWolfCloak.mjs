@@ -92,7 +92,7 @@ async function fittedGeometry() {
   return JSON.parse(readFileSync(geometry, 'utf8'));
 }
 
-export async function importWolfCloak({ fromSource = false } = {}) {
+export async function importWolfCloak({ fromSource = false, includeOutfit = true } = {}) {
   const rebuilt = fromSource
     ? JSON.parse(gunzipSync(readFileSync(GEOMETRY_SOURCE)).toString('utf8'))
     : await fittedGeometry();
@@ -109,6 +109,38 @@ export async function importWolfCloak({ fromSource = false } = {}) {
   for (const colour of WOLF_COLOURS) {
     const baked = shapes.map(({ kind, ...shape }) => ({ ...shape, texture: `wolf_pelt_${colour}_${kind}.dds` }));
     save(`src/assets/mw/meshes/${wolfModel(colour)}`, skinnedMeshesToNif(baked, { node: 'Wolf Pelt Cloak', bones: [{ name: 'Bip01 Spine2', bind: bind.get('Bip01 Spine2') }], keepV: true }));
+    if (includeOutfit && colour === 'brown') {
+      const mantle = shapes.map(({kind, mesh, ...shape}) => ({
+        ...shape,
+        texture: 'pixal_wolf_' + kind + '.dds',
+        mesh: { ...mesh, colors: mesh.colors?.map((c,i) => i%4 === 3 ? c : .88 + .12*c) },
+      }));
+      for (const kind of ['hide','clumps']) {
+        const source = kind === 'hide' ? 'undercoat' : 'groom';
+        const coat = coatPainting(readPng(readFileSync('src/assets/mw/source/wolf_mantle_' + source + '.png')), 'brown', kind === 'hide');
+        for (let i=0; i<coat.data.length; i+=4) {
+          const gray = .30*coat.data[i]+.59*coat.data[i+1]+.11*coat.data[i+2];
+          const strand = (kind === 'clumps' ? .39 : .30) * (gray - 128);
+          coat.data[i] = 179 + strand;
+          coat.data[i+1] = 160 + strand;
+          coat.data[i+2] = 141 + strand;
+        }
+        for (const [colour,base] of [['brown',[135,99,69]],['black',[58,57,60]]]) {
+          const data = new Uint8ClampedArray(coat.data);
+          for (let i=0;i<data.length;i+=4) for(let c=0;c<3;c++) data[i+c]=base[c]+coat.data[i]-179;
+          save('src/assets/mw/textures/pixal_wolf_'+kind+'_'+colour+'.dds',writeDds(mipChain({...coat,data})));
+        }
+        save('src/assets/mw/textures/pixal_wolf_' + kind + '.dds', writeDds(mipChain(coat)));
+      }
+      for (const colour of ['brown','black']) {
+        const variant=mantle.map(s=>({...s,texture:s.texture.replace('.dds','_'+colour+'.dds')}));
+        save('src/assets/mw/meshes/pixal_wolf_cloak_'+colour+'.nif',skinnedMeshesToNif(variant,{
+          node:'Wolf Pelt Cloak',bones:[{name:'Bip01 Spine2',bind:bind.get('Bip01 Spine2')}],keepV:true}));
+      }
+      save('src/assets/mw/meshes/pixal_wolf_cloak.nif', skinnedMeshesToNif(mantle, {
+        node: 'Wolf Pelt Cloak', bones: [{ name: 'Bip01 Spine2', bind: bind.get('Bip01 Spine2') }], keepV: true,
+      }));
+    }
     save(thumbFile(wolfModel(colour)), writePng(drawLook([wolfModel(colour)], { yaw: 148 * Math.PI / 180 })));
   }
   if (!fromSource) {
@@ -119,4 +151,4 @@ export async function importWolfCloak({ fromSource = false } = {}) {
   console.table(report);
   return report;
 }
-if (isMain(import.meta.url)) await importWolfCloak({ fromSource: process.argv.includes('--from-source') });
+if (isMain(import.meta.url)) await importWolfCloak({ fromSource: process.argv.includes('--from-source'), includeOutfit: !process.argv.includes('--original-only') });

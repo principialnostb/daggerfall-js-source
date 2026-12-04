@@ -110,7 +110,9 @@ test('SHIELD-GUARD: the fists behind a shield stand as a one-hander does; the bl
   // CLIMB-STANCE: on the stone the fists stand bare - the clip under the climb's hands (a hold behind the eye is not
   // reached: climbRig.js climbRequestToFirstPerson) is the idle's hands-down, never the boxer's guard in the picture
   assert.match(src, /const stanceOf = \(\) => \{[\s\S]*?if \(climbHands && t === MW_WEAPON_TYPE\.HandToHand\) return MW_WEAPON_TYPE\.None;\s+return shieldGuardStance/);
-  assert.match(src, /function refreshWeaponGroup\(\) \{[\s\S]*?const type = animWeaponType\(built\.mwType, sheathed, spellReady\);\s+weaponGroup = composeWeaponGroup\(type, hasGroup\)\.group;/);
+  const group = src.slice(src.indexOf('  function refreshWeaponGroup()'), src.indexOf('  function onActionKey('));
+  assert.match(group, /const type = animWeaponType\(blowType \?\? built\.mwType, sheathed, spellReady\);/);
+  assert.match(group, /weaponGroup = composeWeaponGroup\(type, hasGroup\)\.group;/);
 });
 
 test('LEFT-ARM: who holds the left arm, and which clip\'s arm each plan lays (the shield\'s, the guard\'s, the free hand\'s)', () => {
@@ -153,7 +155,8 @@ test('LEFT-ARM: who holds the left arm, and which clip\'s arm each plan lays (th
   assert.equal(plan({ mode: 'free', moving: true, base: 'runforward' }).hold, 0.85, 'running the free arm swings by more of the run');
   assert.equal(plan({ mode: 'free', moving: true, base: 'turnleft' }), null);
   assert.equal(plan({ mode: 'free', moving: true, base: 'runforward', attacking: true }), null);
-  assert.equal(plan({ mode: 'free', moving: false }), null);
+  assert.deepEqual(plan({ mode: 'free', moving: false }), { kind: 'stance', base: 'idle', stance: 'bare', still: false, sway: 1, w: 0.5 });
+  assert.equal(plan({ mode: 'free', moving: false, jumping: true }), null);
   // BODY-MOTION's carry leaves those arms to the clip: a shield's (fists too) and a one-hander's free hand
   assert.match(rd('src/characters/bodyMotion/bodyMotion.js'), /const shieldArm = !!input\.shield && \(cls === 'one' \|\| cls === 'free' \|\| cls === 'fists'\);/);
   assert.match(rd('src/characters/bodyMotion/bodyMotion.js'), /const freeArm = cls === 'one';/);
@@ -218,12 +221,16 @@ test('SHIELD-GUARD: the thrust behind a shield is a bash - wound, thrown with th
   // the wiring: the thrust under the guard, in both views' hold slot, after the rifle's
   const src = rd('src/combat/fpArm.js');
   // PIN MOVED (SHIELD-BASH): the blow decides it once (attack()'s blowBash: the fists' thrust, a one-hander's in turn)
-  assert.match(src, /const shieldBash = \(\) => \(blowBash && actionState && attackingNow\(\) && !climbHands && !held\s+(?:\/\/[^\n]*\s+)?\? shieldBashHold\(UPPER_BODY_NAME\[upper\], upper === UPPER_BODY\.AttackEnd && blowPlan\?\.lead \? Math\.min\(1, Math\.max\(recoverHeld \/ holdFor\(attackType\), clipCompletion\(actionState\)\)\) : clipCompletion\(actionState\), viewMode\) : null\);/);
+  const bashHold = src.slice(src.indexOf('  const shieldBash ='), src.indexOf('  const leftArmMode ='));
+  assert.match(bashHold, /modGroupEnabled\('animations'\) && blowBash && actionState && attackingNow\(\) && !climbHands && !held/);
+  assert.match(bashHold, /shieldBashHold\(UPPER_BODY_NAME\[upper\],/);
+  assert.match(bashHold, /recoverHeld \/ holdFor\(attackType, blowPlan\?\.fists\)/);
+  assert.match(bashHold, /: clipCompletion\(actionState\), viewMode\)/);
   assert.match(src, /blowBash = handsMode !== 'dual' && !torchVisible\(\) && bashesNow\(\{ thrust: type === 'thrust', shield: carriesShield\(rig\(\)\),/);
   assert.match(src, /hold: rifleHold\('third', t\) \?\? shieldBash\(\),/);
-  assert.match(src, /hold: rifleHold\('first', built\) \?\? shieldBash\(\),/);
+  assert.match(src, /hold: axeReadyHold\(built, rifleHold\('first', built\) \?\? shieldBash\(\)\)/);
   // and the layer rides both views' poses, never a recoil's or a fall's
-  assert.match(src, /const thirdTracks = state !== hitState && state !== deathState \? leftArm\.tracks\(tBase, t\.leftArm\) : tBase;/);
+  assert.match(src, /const thirdTracks = state !== hitState && state !== deathState \? leftArm\.tracks\(upperBody\.tracks\(tBase, upperBodyBones\(t\.arm\.skeleton\)\), t\.leftArm\) : tBase;/);
   assert.match(src, /if \(!fOverlay && state !== hitState && state !== deathState && leftArm\.tracks\(fBase, built\.leftArm\) !== fBase\)/);
   assert.match(src, /leftArm\.step\(dt, \{ plan: leftArmPlan\(\{ mode: leftArmMode\(\), view: viewMode, moving: !!movementState, base: movementBase, attacking: attackingNow\(\), jumping: !!jumpState, bashing: blowBash && attackingNow\(\) \}\),/);
 });
@@ -1790,6 +1797,10 @@ test('MW-D28: armor resolves by token, in order, sided, and honestly empty', () 
   // not-clause and the tower leaks.
   const towerOnly = mwArmorRecords([R('daedric_towershield')], ARMOR_ENUM.Kite_Shield, ARMOR_MATERIAL.Daedric);
   assert.equal(towerOnly.records.length, 0, 'the towershield leaked into a plain shield row');
+  const shields = ['ebony_shield', 'orcish_towershield', 'dwemer_shield', 'steel_towershield'].map(R);
+  assert.equal(mwArmorRecords(shields, ARMOR_ENUM.Round_Shield, ARMOR_MATERIAL.Orcish).records[0].id, 'ebony_shield');
+  assert.equal(mwArmorRecords(shields, ARMOR_ENUM.Tower_Shield, ARMOR_MATERIAL.Orcish).records[0].id, 'orcish_towershield');
+  assert.equal(mwArmorRecords(shields, ARMOR_ENUM.Tower_Shield, ARMOR_MATERIAL.Dwarven).records[0].id, 'steel_towershield');
   const miss = one(ARMOR_ENUM.Greaves, ARMOR_MATERIAL.Chain);
   assert.equal(miss.records.length, 0);
   assert.match(miss.note, /classic sprite stands/);
@@ -2071,7 +2082,7 @@ test('MW-D30: garments resolve BY TYPE, id-sorted - the commons dress the street
   assert.equal(DF_CLOTHING_ROWS['Sash'].type, MW_CLOTHING_TYPE.Belt);
 });
 
-test('MW-D30: the priority law - armor beats clothing, the robe beats the cuirass, ties go later', () => {
+test('MW-D30: armor beats clothing, the robe beats the cuirass, and equal claims preserve slot order', () => {
   const bodyPool = [
     { id: 'b_shirt', model: 'm/s.nif' }, { id: 'b_cu', model: 'm/c.nif' },
     { id: 'b_robe', model: 'm/r.nif' }, { id: 'b_glove', model: 'm/g.nif' },
@@ -2103,17 +2114,17 @@ test('MW-D30: the priority law - armor beats clothing, the robe beats the cuiras
   // shirt alone still dresses.
   const c = composeWornArmor({ pieces: [shirt], armors, clothes, bodyPool, female: false });
   assert.deepEqual(c.adds.map(({ recordId, fitMode, fitBodySlots }) => [recordId, fitMode, fitBodySlots]),
-    [['b_shirt', 'shirt', ['chest', 'groin']]]);
-  // THE +1 ITSELF, swept at the source: in the reference's own walk
-  // order armor always precedes the generic garments, so with a
-  // first-claimant tie rule the armor bit never flips an outcome this
-  // fixture can stage - an equivalent mutant. It stays because it is
-  // the reference's formula (npcanimation.cpp:625-630), and the sweep
-  // keeps a refactor from quietly flattening it into "equivalent
-  // today, wrong the day a garment walks first".
-  const src = readFileSync('src/formats/morrowind/mwItemMap.js', 'utf8');
-  assert.match(src, /\(\(0 \+ 1\) << 1\) \+ 1;/, 'armor lost its +1');
-  assert.match(src, /\(\(base \+ 1\) << 1\) \+ 0;/, 'clothing lost its +0 formula');
+    [['b_shirt', 'shirt', ['neck', 'chest', 'groin', 'upperarm']]]);
+  // An imported CLOT may claim the carried-shield body part. It walks before a shield.
+  // Equal clothing priorities keep the first claimant. Armour must supersede either garment.
+  const covering = { kind: 'record', record: { id: 'first_cover', parts: [{ part: 10, male: 'b_glove' }] } };
+  const other = { kind: 'record', record: { id: 'second_cover', parts: [{ part: 10, male: 'b_shirt' }] } };
+  const shield = { kind: 'armor', templateIndex: ARMOR_ENUM.Kite_Shield, material: ARMOR_MATERIAL.Iron, mwRecord: 'iron_shield' };
+  const shieldRecord = { id: 'iron_shield', model: 'm/shield.nif', name: '', enchanted: false, parts: [] };
+  const carried = (pieces) => composeWornArmor({ pieces, armors: [shieldRecord], bodyPool, female: false }).adds;
+  assert.deepEqual(carried([covering, other]).map(p => p.recordId), ['b_glove']);
+  assert.deepEqual(carried([other, covering]).map(p => p.recordId), ['b_shirt']);
+  assert.deepEqual(carried([covering, shield]).map(p => p.model), ['m/shield.nif']);
 });
 
 test('MW-D30: the skirt reserve and the readout - garments ride the equip table', () => {
@@ -2150,7 +2161,7 @@ test('steel plate greaves opt both thighs into rigid fitting', () => {
   ]);
 });
 
-test('plate boots hide covered trouser panels while meshless chain knees keep them', () => {
+test('open plate boots and meshless mail reservations keep the knee beneath them', () => {
   const knee = ARMO_PART.findIndex(({ name }) => name === 'right knee');
   const options = {
     clothes: [{
@@ -2170,8 +2181,31 @@ test('plate boots hide covered trouser panels while meshless chain knees keep th
     .adds.find((add) => add.partName === 'right knee')?.model;
 
   assert.equal(kneeModel([trousers, chain]), 'pants_knee.nif');
-  assert.equal(kneeModel([trousers, boots]), undefined);
+  for (const outer of [boots, { ...boots, material: ARMOR_MATERIAL.Ebony }, chain]) {
+    assert.equal(kneeModel([trousers, outer]), 'pants_knee.nif');
+    const { shadows } = composeWornArmor({ ...options, pieces: [outer] });
+    assert.ok(!shadows.some(s => s.startsWith('knee:')), 'bare knees remain on both legs');
+  }
   assert.equal(kneeModel([trousers, boots], () => false), 'pants_knee.nif');
+});
+
+test('a one-piece boot reserves only the shin on the side with a drawable foot mesh', () => {
+  const at = name => ARMO_PART.findIndex(row => row.name === name);
+  const options = {
+    pieces: [{ kind: 'armor', templateIndex: ARMOR_ENUM.Boots, material: ARMOR_MATERIAL.Chain }],
+    armors: [{ id: 'imperial_chain_boots', parts: [
+      { part: at('right ankle') }, { part: at('left ankle') },
+      { part: at('right foot'), male: 'r' }, { part: at('left foot'), male: 'l' },
+    ] }],
+    bodyPool: [{ id: 'r', model: 'right.nif' }, { id: 'l', model: 'left.nif' }],
+  };
+  for (const templateIndex of [ARMOR_ENUM.Boots, 519, 523]) {
+    const pieces = [{ ...options.pieces[0], templateIndex }];
+    const { adds, shadows } = composeWornArmor({ ...options, pieces, hasMesh: path => path === 'meshes/right.nif' });
+    assert.ok(shadows.includes('ankle:right'));
+    assert.ok(!shadows.includes('ankle:left'));
+    assert.equal(adds.find(add => add.partName === 'right foot')?.legWear, 'footwear');
+  }
 });
 
 test('default Casual Pants keep their knee seams and boots replace only covered panels', () => {
@@ -2197,6 +2231,74 @@ test('default Casual Pants keep their knee seams and boots replace only covered 
   assert.deepEqual(full['left upper leg'].fitBodySlots, []);
   assert.deepEqual(full['left knee'].fitBodySlots, []);
   assert.equal(parts((path) => path !== 'meshes/shaft.nif')['left ankle'].recordId, 'ankle');
+});
+
+test('a chain hip panel can layer over a whole trouser mesh without dropping its legs', () => {
+  const part = (name) => ARMO_PART.findIndex((row) => row.name === name);
+  const groin = part('groin'), knee = part('right knee');
+  const pants = { kind: 'clothing', name: 'Casual Pants', mwRecord: 'war_misc_trsrs_03e' };
+  const chain = { kind: 'armor', templateIndex: ARMOR_ENUM.Greaves, material: ARMOR_MATERIAL.Chain };
+  const options = {
+    pieces: [pants, chain],
+    clothes: [{ id: pants.mwRecord, type: 0, model: 'pants.nif', parts: [{ part: groin, male: 'pants' }, { part: knee }] }],
+    armors: [{ id: 'imperial_chain_greaves', model: 'chain.nif', parts: [{ part: groin, male: 'chain' }, { part: knee }] }],
+    bodyPool: [{ id: 'pants', model: 'cmsc/t/war_misc_trsr03e.nif' }, { id: 'chain', model: 'chain_hip.nif' }],
+  };
+  const { adds, shadows } = composeWornArmor(options);
+  assert.deepEqual(adds.map(({ recordId, wholeTrousers }) => [recordId, !!wholeTrousers]), [['chain', false], ['pants', true]]);
+  assert.deepEqual(shadows, ['groin', 'knee:right']);
+  const missing = (model) => composeWornArmor({ ...options, hasMesh: path => !path.endsWith(model) });
+  assert.deepEqual(missing('war_misc_trsr03e.nif').adds.map(row => row.recordId), ['chain']);
+  assert.deepEqual(missing('chain_hip.nif').adds.map(row => row.recordId), ['pants']);
+});
+
+test('the Westly blacksmith shirt uses donors from the torso and both arms', () => {
+  const id = 'war_blacksmith_shirt01d';
+  const { adds } = composeWornArmor({
+    pieces: [{ kind: 'clothing', name: 'Short Shirt', mwRecord: id }],
+    clothes: [{ id, type: 2, model: 'ground.nif', parts: [
+      { part: ARMO_PART.findIndex(({ name }) => name === 'left forearm'), male: 'war_blksmth_01mdshrt' },
+    ] }],
+    armors: [],
+    bodyPool: [{ id: 'war_blksmth_01mdshrt', model: 'shirt.nif' }],
+  });
+  assert.deepEqual(adds.map(({ partName, fitBothSides, fitBodySlots }) => [partName, fitBothSides, fitBodySlots]), [
+    ['left forearm', true, ['neck', 'chest', 'groin', 'upperarm', 'forearm', 'wrist']],
+  ]);
+});
+
+test('paired Westly trousers and boots leave ankle coverage to their bound meshes', () => {
+  const part = (name) => ARMO_PART.findIndex((row) => row.name === name);
+  const trousers = { kind: 'clothing', name: 'Casual Pants', mwRecord: 'war_misc_trsrs_03e' };
+  const boots = { kind: 'clothing', name: 'Boots', mwRecord: 'war_misc_boots_01a' };
+  const options = {
+    pieces: [trousers, boots], armors: [],
+    clothes: [
+      { id: trousers.mwRecord, type: 0, model: 'trousers-ground.nif', parts: [{ part: part('groin'), male: 'trousers' }] },
+      { id: boots.mwRecord, type: 1, model: 'boots-ground.nif', parts: [{ part: part('left foot'), male: 'boots' }] },
+    ],
+    bodyPool: [
+      { id: 'trousers', model: 'cmsc/t/war_misc_trsr03e.nif' },
+      { id: 'boots', model: 'cmsc/sh/war_misc_bt01a.nif' },
+    ],
+  };
+  const hidden = (hasMesh) => composeWornArmor({ ...options, hasMesh }).shadows.filter((key) => key.startsWith('ankle:'));
+  assert.deepEqual(hidden(() => true), []);
+  assert.deepEqual(hidden((path) => !path.includes('bt01a')), []);
+  assert.deepEqual(hidden((path) => !path.includes('trsr03e')), []);
+});
+
+test('an empty trouser knee slot retains skin unless a whole trouser mesh covers it', () => {
+  const part = (name) => ARMO_PART.findIndex((row) => row.name === name);
+  const pants = { kind: 'clothing', name: 'Casual Pants', mwRecord: 'fixture_pants' };
+  const options = { pieces: [pants], armors: [], clothes: [{
+    id: pants.mwRecord, type: 0, model: 'ground.nif',
+    parts: [{ part: part('right knee') }, { part: part('groin'), male: 'groin' }],
+  }] };
+  const shadows = (model, hasMesh = () => true) => composeWornArmor({ ...options, bodyPool: [{ id: 'groin', model }], hasMesh }).shadows;
+  assert.ok(!shadows('c/c_m_pants_g.nif').includes('knee:right'));
+  assert.ok(shadows('cmsc/t/war_misc_trsr03e.nif').includes('knee:right'));
+  assert.ok(!shadows('cmsc/t/war_misc_trsr03e.nif', () => false).includes('knee:right'));
 });
 
 test('MW-D31: the first person wears gauntlets, sleeves and the shield - never a helmet in your face', () => {
@@ -2309,7 +2411,8 @@ test('MW-D33: the worn verdicts reach status() - one per piece, dressed or reaso
   const arm = readFileSync('src/combat/fpArm.js', 'utf8');
   // PIN MOVED (AUDIT MW-FOLK1 L2-F2): the verdicts of the composition the body was built from (an outfit that bound
   // nothing composed out again, and said so)
-  assert.match(arm, /worn: wornVerdicts\(armor \?\? \[\], wornBuilt\),/);
+  assert.match(arm, /wornCard: wornVerdicts\(armor \?\? \[\], wornBuilt\)/);
+  assert.match(arm, /worn: wornCard,/);
   assert.match(arm, /worn: built && built\.ok \? built\.worn : null,/);
   const menu = readFileSync('src/ui/enhanced/enhancedMenu.js', 'utf8');
   assert.doesNotMatch(menu, /armState\.worn/, 'MWA4: the card keeps the failure lines alone');

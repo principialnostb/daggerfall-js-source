@@ -54,3 +54,57 @@ test('nested texture add-on resources belong to their own card', async()=>{
  assert.equal(modPackState('texture-better-armor').count,1);
  assert.equal(modPackState('texture-armor-joints').count,1);
 });
+
+test('EMC overrides remove every old spelling and retain last-write order', async (t) => {
+  const prefix = '../../';
+  const a = 'Mods/Bodies/Better Bodies/Meshes/A.nif';
+  const b = 'Mods/Bodies/Better Bodies/Meshes/B.nif';
+  const last = a.replace('/A.', '/a.');
+  const keep = 'Mods/Bodies/Better Bodies/Meshes/keep.nif';
+  const shell = Object.getOwnPropertyDescriptor(globalThis, 'daggerShell');
+  Object.defineProperty(globalThis, 'daggerShell', { configurable: true, value: { testEmc: true } });
+  t.after(() => { if (shell) Object.defineProperty(globalThis, 'daggerShell', shell); else delete globalThis.daggerShell; });
+  t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify([a, b, last]), { status: 200 }));
+  const { initEnhancedModResources, modResourceGlob } = await import('../../src/systems/enhancedModResources.js?case-override-test');
+  await initEnhancedModResources();
+  const result = modResourceGlob('../../Mods/**/*.nif', {
+    [prefix + a]: 'old', [prefix + a.toUpperCase()]: 'also old', [prefix + keep]: 'kept',
+  });
+  assert.deepEqual(Object.entries(result), [
+    [prefix + keep, 'kept'], [prefix + b, 'dagger://game/test-emc/1'], [prefix + last, 'dagger://game/test-emc/2'],
+  ]);
+});
+
+test('installed EMC narrows literal folder queries and keeps arbitrary globs, precedence and disconnects', async (t) => {
+  const base = 'Mods/Bodies/Better Bodies/';
+  const a = base + 'a.nif';
+  const b = 'Mods/bodies/better bodies/b.KF';
+  const armor = 'Mods/Textures/Better Morrowind Armor/Meshes/b.nif';
+  const foreign = 'Mods/Fans/My additions/mesh.nif';
+  const custom = 'Mods/Fans/Σ/name.nif';
+  const manifest = [a, armor, b, a, foreign, custom];
+  const prefix = '../../';
+  const storage = { getItem: key => key === 'enhanced-mod-removed-v1' ? '{"texture-better-armor":true}' : null };
+  const shell = Object.getOwnPropertyDescriptor(globalThis, 'daggerShell');
+  Object.defineProperty(globalThis, 'daggerShell', { configurable: true, value: { testEmc: true, storage } });
+  t.after(() => { if (shell) Object.defineProperty(globalThis, 'daggerShell', shell); else delete globalThis.daggerShell; });
+  t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify(manifest)));
+  const { initEnhancedModResources, modResourceGlob: glob, modPackState: state } =
+    await import('../../src/systems/enhancedModResources.js?desktop-folder-filter-test');
+  await initEnhancedModResources();
+  const builtIn = { [prefix + a.toUpperCase()]: 'old', [prefix + armor]: 'removed', 'kept.nif': 'local' };
+  const url = n => 'dagger://game/test-emc/' + n;
+  assert.deepEqual(Object.entries(glob([prefix + base + '**/*.{nif,KF}', prefix + base + '*.KF'], builtIn)), [
+    ['kept.nif', 'local'], [prefix + a, url(3)], [prefix + b, url(2)],
+  ]);
+  assert.equal(state('bb').count, 2);
+  // Unknown and multiple package folders retain the original manifest order, even for overlapping patterns.
+  assert.deepEqual(Object.keys(glob([prefix + 'Mods/Fans/**/*', prefix + base + '*'], {})),
+    [a, b, foreign, custom].map(path => prefix + path));
+  assert.deepEqual(Object.entries(glob(prefix + 'Mods/Fans/My additions/*.nif', {})), [[prefix + foreign, url(4)]]);
+  // Commas outside brace groups are top-level alternatives under the existing parser.
+  assert.deepEqual(Object.keys(glob(prefix + base + '*.kf,**/My additions/*.nif', {})),
+    [b, foreign].map(path => prefix + path));
+  // Unicode regexp /i accepts both Greek final/lowercase sigma, which do not share a lowercased folder key.
+  assert.deepEqual(Object.keys(glob(prefix + 'Mods/Fans/ς/*.nif', {})), [prefix + custom]);
+});

@@ -6,6 +6,7 @@ import { getTemplate } from '../../src/characters/paperdoll/paperdoll.js';
 import { resolvePaperdollRecord, isCloak, armorArchive, armorVariant, MATERIAL_FAMILY, morphologyOfRace } from '../../src/characters/paperdoll/paperdollArt.js';
 import { TextureFile } from '../../src/formats/textureFile.js';
 import { DFPalette } from '../../src/formats/dfPalette.js';
+import { indexedAppearancePaint } from '../../src/systems/appearanceDyes.js';
 
 const ARENA2 = process.env.ARENA2_PATH;
 const skipReal = !ARENA2 || !existsSync(ARENA2)
@@ -60,4 +61,38 @@ test('paperdoll art: plate rows author in the metal band, leather does not', { s
   const leatherRec = resolvePaperdollRecord(tpl, armorVariant(102, MATERIAL_FAMILY.Leather, 0));
   assert.ok(coverage(plateRec) > 0.5, `plate band ${coverage(plateRec)}`);
   assert.ok(coverage(leatherRec) < 0.1, `leather band ${coverage(leatherRec)}`);
+});
+
+test('2D black cloth keeps the trim and the shade ramp in the classic shirt', { skip: skipReal }, () => {
+  const pal = new DFPalette();
+  pal.load(readFileSync(join(ARENA2, 'ART_PAL.COL')), 'ART_PAL.COL');
+  const tex = new TextureFile();
+  tex.load(readFileSync(join(ARENA2, 'TEXTURE.241')), 'TEXTURE.241', pal);
+  const shirt = tex.getDFBitmap(resolvePaperdollRecord(getTemplate(165), 2), 0);
+  const paint = indexedAppearancePaint(shirt, pal, 10, 2);
+  const trim = shirt.data.find(index => index >= 0xa0 && index < 0xb0);
+  const blackShades = new Set([...shirt.data].filter(index => index >= 0x60 && index < 0x70)
+    .map(index => ({ ...paint(index) })).map(({ r, g, b }) => `${r},${g},${b}`));
+  assert.ok(blackShades.size > 4);
+  assert.deepEqual(paint(trim), pal.get(trim));
+});
+
+test('custom grey on classic Casual Pants is neutral and sits between black and white', { skip: skipReal }, () => {
+  const pal = new DFPalette();
+  pal.load(readFileSync(join(ARENA2, 'ART_PAL.COL')), 'ART_PAL.COL');
+  for (const [archive, template] of [[236, 190], [240, 151]]) {
+    const tex = new TextureFile(), file = 'TEXTURE.' + archive;
+    tex.load(readFileSync(join(ARENA2, file)), file, pal);
+    const pants = tex.getDFBitmap(resolvePaperdollRecord(getTemplate(template), 0), 0);
+    const [grey, black, white] = [1, 10, 6].map(dye => indexedAppearancePaint(pants, pal, dye, 2));
+    const shades = new Set();
+    for (const index of new Set(pants.data)) {
+      if (index >= 0x40 && index <= 0x4f) {
+        const { r, g, b } = grey(index);
+        assert.ok(r === g && g === b && r > black(index).r && r < white(index).r);
+        shades.add(r);
+      } else assert.deepEqual(grey(index), pal.get(index));
+    }
+    assert.ok(shades.size >= 4);
+  }
 });

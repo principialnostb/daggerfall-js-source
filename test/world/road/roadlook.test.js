@@ -227,7 +227,7 @@ test('ROAD-LOOK both terrain programs blend right after their own tile - the lan
   assert.match(r, /gl\.uniform1f\(this\.tURoadEdge, this\.roadEdges \? 1 : 0\);/);
   assert.match(r, /\n {2}roadEdges = roadEdgesOn\(\);\n/, 'the renderer takes the page\'s switch as it is made (a new skin reloads the page)');
   for (const host of ['src/scenes/world.js', 'src/scenes/exterior.js']) assert.doesNotMatch(read(host), /renderer\.roadEdges|roadEdgesOn/, `${host}: no host's own line (bible/01-Overview/Host-Split.md)`);
-  assert.deepEqual([roadEdgesOn('?skin=enhanced'), roadEdgesOn('?skin=enhanced&roadedges=off'), roadEdgesOn('?skin=classic'), roadEdgesOn('?skin=classic&roadedges=on')], [true, false, false, false], 'the enhanced skin\'s, the kill door its own');
+  assert.deepEqual([roadEdgesOn('?skin=enhanced'), roadEdgesOn('?skin=enhanced&roadedges=off'), roadEdgesOn('?skin=classic'), roadEdgesOn('?skin=classic&roadedges=on')], [true, false, true, true], 'the road blend responds to its switch on either interface');
 });
 
 // ── the bridges ─────────────────────────────────────────────────

@@ -1,4 +1,5 @@
 import { clothReplacementNow } from '../systems/clothReplacementDye.js';
+import { indexedAppearanceColor32 } from '../systems/appearanceDyes.js';
 // Shared lazy data pipeline (P7): the streaming world's texture/mesh
 // caches, lifted verbatim so any scene that hosts transitions (world,
 // exterior) can lazy-load models and archives it never preloaded -
@@ -8,13 +9,21 @@ import { clothReplacementNow } from '../systems/clothReplacementDye.js';
 // kept place holds it (scenes/placeHolds.js); what is asked for outside
 // any place is kept for good, as everything once was.
 
-import { STREET_FOUNTAIN_MODEL } from '../world/streetFountain.js';
+import { isStreetFountain } from '../world/streetFountain.js';
+import { isTownFence, weatheredTownFence } from '../world/weatheredTownFence.js';
+import { WATERSIDE_ARCHIVE } from '../world/townWatersideArt.js';
+import { isTimberTable, refinishTimberTable } from '../world/timberTableFinish.js';
 import {classicPixelKind} from '../systems/worldPixelConfig.js';
+import { isEnhanced } from '../systems/uiSkin.js';
+import { isShopSignModel } from '../world/houseSigns.js';
+import { townShopSignArt } from '../world/townShopArt.js';
 import { TextureFile, LAST_CLASSIC_TEXTURE_ARCHIVE } from '../formats/textureFile.js'; import { changeMask } from '../formats/baseImageFile.js';   // HM1: the item icons' removeMask (one line: the cites below stand)
 import { FlatsFile } from '../formats/flatsFile.js';   // NPC1: captions + portrait indices
 import { isExteriorWindow } from '../world/climateSwaps.js';
 import { exteriorWindowMask } from '../world/exteriorGlass.js';   // WL1: a window DFU names whose glass is painted in its own colour
 import { standInWindowMask, facadeGlass } from '../world/imperialWindows.js';   // BLD: a stand-in wall that carries its own glass
+import { isHelbenarLitFacade } from '../world/tamriel/helbenarStore.js';
+import { isStonefallsLitFacade } from '../world/tamriel/stonefallsMaterials.js';
 import { isInteriorGlassArchive, interiorGlassMask, interiorWindowOf } from '../world/interior/interiorGlass.js';   // RW1: an interior's own glass
 import { isEmissive, FIRE_WALLS_ARCHIVE, FIRE_WALL_COLOR, FIRE_WALL_SCALE } from '../world/emissiveTextures.js';   // TextureReader's auto-emissive table (lit lanterns, fireplaces, fire daedra)
 import { dfMeshToModel } from '../world/meshReader.js'; import { patchSeams } from '../world/arch3dSeams.js';   // DUNGEON-SEAMS (one line: the cites below stand)
@@ -225,7 +234,8 @@ export function createDataPipeline({ renderer, arch, palette, fetch = fetchBytes
     // first upload of a key is every later asker's (renderer.js), and a
     // replacement decoded after a classic dyed upload must still land.
     const dyed = mips === false && !swap && dyeTarget != null && dye != null && dye !== '';
-    const variant = mips === false ? (swap && token ? `#ui_${token}` : dyed ? `#ui_dye${dye}_${dyeTarget}` : '#ui') : undefined;
+    const variant = mips === false ? (swap && dyeTarget === 2 ? `#ui_appearance_${dye}` :
+      swap && token ? `#ui_${token}` : dyed ? `#ui_dye${dye}_${dyeTarget}` : '#ui') : undefined;
     // INCIDENT (2026-09-04, the see-through lines in dungeon walls): a
     // MODEL texture is opaque. DaggerfallMesh.cs:141/:169 fetch a mesh's
     // material through MaterialReader.GetMaterial(archive, record) whose
@@ -246,7 +256,9 @@ export function createDataPipeline({ renderer, arch, palette, fetch = fetchBytes
       return variant;
     }
     const masked = swap ? null : removeMask ? changeMask(bitmap) : bitmap;   // HM1: a clone - the cached record keeps its mask for the doll
-    const color32 = swap ?? t.getColor32(dyed ? changeDyeBitmap(masked, dye, dyeTarget) : masked, opaque ? -1 : 0);   // DYE-ICON: the mask first, then the dye (:467-474)
+    const alphaIndex = opaque ? -1 : 0;
+    const color32 = swap ?? (dyed && dyeTarget === 2 ? indexedAppearanceColor32(t, masked, dye, alphaIndex) :
+      t.getColor32(dyed ? changeDyeBitmap(masked, dye, dyeTarget) : masked, alphaIndex));
     // AUDIT RETRO1 A4: a replacement is flagged - TextureReader's retro arm (no mip chain) never reaches TryImportTexture's.
     // AUDIT GN2-PF5: a stand-in the port paints as a hull's classic art (markClassicArt) is no replacement
     const replacement = !!swap && !classicArt.has(Number(archive));
@@ -264,6 +276,10 @@ export function createDataPipeline({ renderer, arch, palette, fetch = fetchBytes
       renderer.uploadEmissionTexture(archive, record, exteriorWindowMask(archive, record, bitmap, t), { replacement, window: true });   // RW1: DFU's window mask - the rooms' glass from the street, the street's from inside (render/realWindows.js); WL1: the twelve DFU names whose glass is not 0xff, read off their own colour (world/exteriorGlass.js)
     } else if (ownGlass) {
       renderer.uploadEmissionTexture(archive, record, ownGlass, { replacement, window: true });
+    } else if (t.vendor && (isHelbenarLitFacade(archive, record) || isStonefallsLitFacade(archive, record)) && !hasPlayerReplacement(archive, record, 0)) {
+      // Only the painted panes in these opaque materials receive evening light.
+      const glow = decodedTexture(archive, record, 0, 'Emission');
+      if (glow) renderer.uploadEmissionTexture(archive, record, glow, { replacement });
     } else if (isEmissive(archive, record)) {
       // AUDIT 39 F49: THE AUTO-EMISSIVE ARM (MaterialReader.cs:419-423
       // -> TextureReader.cs:301-308 "Just reuse albedo map for basic
@@ -440,7 +456,7 @@ export function createDataPipeline({ renderer, arch, palette, fetch = fetchBytes
     const custom = await customModelBuilt(modelIdNum, { classicModel: classicModelOf }, breathe);   // AUDIT PRE-MERGE 1003 W6: a breath at a time where it can
     if (custom) {
       const gpu = await uploadModel(modelIdNum, custom);
-      if (modelIdNum === STREET_FOUNTAIN_MODEL) gpu.pixelKind = classicPixelKind(modelIdNum);
+      if (isStreetFountain(modelIdNum)) gpu.pixelKind = classicPixelKind(modelIdNum);
       cpuModels.set(modelIdNum, { modelIdNum, positions: custom.positions, indices: custom.indices, subMeshes: custom.subMeshes, doors: custom.doors ?? [], normals: custom.normals, uvs: custom.uvs });
       return gpu;
     }
@@ -455,7 +471,17 @@ export function createDataPipeline({ renderer, arch, palette, fetch = fetchBytes
     }
     const dfMesh = patchSeams(modelIdNum, arch.getMesh(index));   // DUNGEON-SEAMS: the holes in Daggerfall's own stairs and ceilings closed - on a copy, the archive's mesh is shared
     for (const sm of dfMesh.subMeshes) await getTexture(sm.textureArchive);
-    const model = dfMeshToModel(dfMesh, getTextureSize);
+    const classic = dfMeshToModel(dfMesh, getTextureSize);
+    if (isShopSignModel(modelIdNum) && isEnhanced()) {
+      const replacement = await townShopSignArt(modelIdNum, classic);
+      if (replacement) {
+        const gpu = await uploadModel(modelIdNum, replacement);
+        cpuModels.set(modelIdNum, { ...replacement, modelIdNum });
+        return gpu;
+      }
+    }
+    const model = refinishTimberTable(modelIdNum, weatheredTownFence(modelIdNum, classic));
+    if (isTownFence(modelIdNum) || isTimberTable(modelIdNum)) await getTexture(WATERSIDE_ARCHIVE);
     const pictures = [];   // PLACE-LRU: what this model's build put up, the model's to hold
     for (const sm of model.subMeshes) meshPicture(pictures, sm, () => uploadRecord(sm.textureArchive, sm.textureRecord, { opaque: true }));   // a mesh material: alphaIndex -1
     const gpu = renderer.createMesh(model);
@@ -474,7 +500,7 @@ export function createDataPipeline({ renderer, arch, palette, fetch = fetchBytes
    *  ARCH3D record's own), or null; its pictures must be loaded (customModelNeeds). */
   function classicModelOf(id) {
     const i = arch.getRecordIndex(id);
-    return i === -1 ? null : dfMeshToModel(arch.getMesh(i), getTextureSize);
+    return i === -1 ? null : weatheredTownFence(id, dfMeshToModel(arch.getMesh(i), getTextureSize));
   }
   /** WD3: an alias's mesh - its classic model's geometry and UVs (sized by the classic pictures, which a swapped
    *  picture keeps), the swap laid on, then an ordinary model under the alias's own id. No classic model, no mesh. */
@@ -518,6 +544,7 @@ export function createDataPipeline({ renderer, arch, palette, fetch = fetchBytes
     const pictures = [];
     for (const sm of model.subMeshes) meshPicture(pictures, sm, () => uploadRecord(sm.textureArchive, sm.textureRecord, { opaque: true }));
     const gpu = renderer.createMesh(model);
+    if (model.pixelFootprint) gpu.pixelFootprint = model.pixelFootprint;
     gpuMeshes.set(key, gpu);
     holds.meshBuilt(key, pictures);   // PLACE-LRU
     return gpu;
@@ -581,6 +608,10 @@ export function createDataPipeline({ renderer, arch, palette, fetch = fetchBytes
     const h = holds.place(kind, key);
     return {
       getGpuMesh: (modelIdNum, breathe = null) => { h.hold('mesh', modelIdNum); return getGpuMesh(modelIdNum, breathe); },
+      getGpuVisual: (modelId, model) => {
+        h.hold('mesh', modelId);
+        return cachedMesh(modelId, () => uploadModel(modelId, model));
+      },
       uploadRecord: (archive, record, opts) => {
         const { value, keys } = uploadsOf(() => uploadRecord(archive, record, opts));
         for (const k of keys) h.hold('tex', k);

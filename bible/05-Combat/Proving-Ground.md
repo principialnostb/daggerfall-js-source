@@ -78,6 +78,12 @@ pixel size, and its numbers checked against thresholds.
 
 ### Animation Lab (LAB1, 2026-11-09)
 
+The shield tab at `http://127.0.0.1:5378/shields` uses the Axe Studio renderer and camera controls.
+The Proving Ground started as `lab --lane fork --shield-capture` supplies the posed geometry and textures.
+Its catalog offers the four classic shield types by material and the registered shield appearances.
+The editor saves the offset in centimetres and the rotation in degrees about AttachShield for each
+item and appearance in `.proving-ground/lab/shield-user-poses.json`.
+
 The owner asked for a shared visual and programmatic workspace: record a case once, mark its problem frame, let
 Codex or Claude generate scenarios and inspect the same run without asking the owner to film it again. LAB1 extends
 the ground above, not the game's hosts or an independent animation renderer. Its reference is the ground's existing
@@ -245,3 +251,27 @@ Morrowind Data Files and `ARENA2_PATH` to the prepared Daggerfall data. Keep the
 `node tools/provingGround/run.mjs axe-studio-export` when the rig is absent. Run that command again after changing
 the character assets. It writes the rig and textures under `.proving-ground/`. The server command is
 `node tools/provingGround/axeStudio/server.mjs` and its local port is 5378.
+
+## Performance measurements
+
+A performance run starts in headless Chromium and closes after sampling both cameras. Use `--headed` for interactive camera controls. Pass `--emc-directory "<installed EMC directory>"` to mount the base and face packs on the local stand. The report records the number of distinct resources served.
+
+For a repeatable test character, pass `--character-roll-seed 35` or another unsigned 32-bit integer. The Nord Warrior preset uses the game's character generator with its own seeded dice. `characterRoll` records the attributes and skills rolled at creation, the seed, the base Speed and the effective Speed. The timed route also records effective Speed at each end. Without a seed, the preset uses its usual dice.
+
+`--route-from` inherits a recorded character seed. If the reference contains a seed, the stand rejects a conflicting argument or different generated attributes and skills. An older reference can supply the street coordinates for a new seeded run. Pass both `--route-from <old report.json>` and `--character-roll-seed 35`, then use the new report as the reference for subsequent comparisons.
+
+`--character-work` records rig creation, mesh binding, weapon changes and cloak fitting from boot through both timed routes. The NPC lane supplies the actor ID. Each synchronous operation carries the build identity, model role, input parts and timestamps. The report separates boot and route counts and lists operations that overlap long frame intervals. The CPU profile measures garbage collection for the whole page. Each camera's equipped geometry and texture fingerprints are recorded after timing.
+
+`--character-bind-reference <source-root>` adds an isolated comparison after timing. Use it with `--character-work` on an equipped route with a steel-clad player and a clothed NPC. The harness replays actual model inputs through the current and reference binders, compares geometry, skin data, materials and effects, then releases the retained inputs. The reference directory supplies `src/formats/morrowind/mwFirstPerson.js`, `mwSkinTransfer.js` and `mwCharacter.js`.
+
+`--color-timing-reference <renderer.js>` compares the reference and live `drawBillboards` and `_drawMeshBundle` methods on one stationary client after the native route, with the same assets, character and renderer. Each camera runs a short warm-up and eight counterbalanced blocks (ABBA BAAB). Each block discards three game intervals, then records twelve RAF intervals, JS wall time inside either method (nested calls counted once), material input counts, draws and binds. `colorTimingPair` records the reference SHA-256, each block’s composition and four signed current-minus-reference differences. The fixed view complements the movement route. The range of paired differences describes the observed blocks and is not a confidence interval.
+
+`--verify-color-state` records four frames per camera after the timed routes. `colorStateProof[camera].rows` counts draws, texture binds by unit and target, and repeated uniforms by renderer field for the sampled color programs. Cross-pass state changes are tracked. Repeated-value counts are lower bounds because the first unknown value and uniform arrays longer than 16 values are excluded from equality checks. `meshProof` and `billboardProof` compare the submitted VAO and material textures at identifiable draws. Unsupported or ambiguous materials are reported separately. `staticMeshCoverage` checks static model placements against a six-plane local frustum and the actual indexed draw ranges. It separates off-screen groups submitted or omitted, unavailable materials and omitted resident groups touching the frustum. Any such visible omission or material mismatch fails the check. Use the timed rows for FPS and the post-timing sample for command attribution.
+
+`--verify-shadow-programs` measures actual program binds, projection uploads and the sum of distinct programs per shadow replay after the timed routes. At each draw the selected program must have received the same sixteen projection values as the native light pass. The results are under `shadowCellProof[camera].projection`. This check also runs with `--verify-shadow-cells`.
+
+With the shadow-cell hierarchy available, `--verify-shadow-cells` observes twelve animation callbacks per camera after the timed routes. It compares ordered indexed draws and culled counts to an independent per-cell reference on the same light planes. A diagnostic counter records actual radius reads by the native visibility kernel for these meshes. Draw offsets, counts, index types and primitive modes must match. Records sharing a depth VAO with another placement are excluded from draw attribution. Each camera reports coverage, cell tests in the reference and radius reads in the running traversal under `shadowCellProof`. A pass that did not use an indexed mesh is reported separately. Up to four sampled meshes retain their spheres, index ranges and light planes for offline CPU comparisons.
+
+For an installed EMC town route using `--character-return`, add `--perf-clock cpu --return-frame-profile` to measure the transition and the walk separately. Each `returnRoute.frameProfile` row records the game frame, its animation timestamp, the CPU zones and the time spent in NPC synchronisation and drawing. The latter timings can overlap the zones. `scriptOpeningGap` gives the frame clock sample that opened the interval, including time before the host callback and work by streaming tasks.
+
+On supported devices, `worldGpuMs` sums asynchronous elapsed-time queries for passes marked `world`. Compare an interval with the frame that opened it. Collectors should require `gpuTimer`, at least one submitted query, all submitted queries resolved, and zero missing queries for that sample. Disjoint or unavailable results remain marked as missing. GPU spans may overlap JavaScript and include time waiting for more commands.

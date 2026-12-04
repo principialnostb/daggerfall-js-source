@@ -10,9 +10,10 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { naturePicture, seasonPictureKey } from '../../src/world/naturePicture.js';
 import { billboardSize } from '../../src/world/rmbFlats.js';
+import { fileURLToPath } from 'node:url';
 import { hostText } from '../hostText.mjs';   // HOST-SPLIT 2: the world host whole
 
-const root = new URL('../..', import.meta.url).pathname;
+const root = fileURLToPath(new URL('../..', import.meta.url));
 const T = { recordCount: 32, getSize: () => ({ width: 40, height: 120 }), getScale: () => ({ width: 0, height: 0 }) };
 const PLAIN = billboardSize(T, 12);
 /** A host's deps: Low Poly Trees' door with a tree for `protos` (its data loading as `loads` says), Seasons of the Iliac
@@ -62,7 +63,7 @@ test('THE ONE CONSTRUCTION SEAM: every host that stands a nature flat asks the o
   assert.match(read('src/scenes/yardNature.js'), /const seasons = seasonal\?\.\(\) \?\? null;\n\s*const pic = await naturePicture\(\{ door, seasons, renderer, uploadRecord \}, t, archive, record\)/, 'a yard\'s tree');
   const seam = 'src/world/naturePicture.js';
   for (const f of walk('src')) {
-    if (f === seam) continue;
+    if (f.replaceAll('\\', '/') === seam) continue;
     const s = read(f);
     assert.ok(!s.includes('#season${'), `${f} writes the season's key - world/naturePicture.js seasonPictureKey`);
     assert.ok(!s.includes('LPT_ARCHIVES.includes('), `${f} asks which archives Low Poly Trees stands - world/naturePicture.js`);

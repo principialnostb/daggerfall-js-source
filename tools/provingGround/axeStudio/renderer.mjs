@@ -23,9 +23,10 @@ export async function renderer(canvas,rig){
   const src=p.batch?.positions??p.source,positions=new Float32Array(src.length);
   const vao=gl.createVertexArray();gl.bindVertexArray(vao);
   const vbo=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,vbo);gl.bufferData(gl.ARRAY_BUFFER,positions.byteLength,gl.DYNAMIC_DRAW);gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,3,gl.FLOAT,false,0,0);
-  gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(p.uvs??src.length/3*2),gl.STATIC_DRAW);gl.enableVertexAttribArray(1);gl.vertexAttribPointer(1,2,gl.FLOAT,false,0,0);
-  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint32Array(p.indices),gl.STATIC_DRAW);
-  return {p,positions,vbo,vao,tex:textures.get(p.texture)??white};
+  const uv=gl.createBuffer(),indices=gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER,uv);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(p.uvs??src.length/3*2),gl.STATIC_DRAW);gl.enableVertexAttribArray(1);gl.vertexAttribPointer(1,2,gl.FLOAT,false,0,0);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,indices);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint32Array(p.indices),gl.STATIC_DRAW);
+  return {p,positions,vbo,vao,uv,indices,tex:textures.get(p.texture)??white};
  });
  function pose(skeleton,local,mats,weapon){
   for(const {p,positions,vbo} of rows){
@@ -39,8 +40,14 @@ export async function renderer(canvas,rig){
    gl.bindBuffer(gl.ARRAY_BUFFER,vbo);gl.bufferSubData(gl.ARRAY_BUFFER,0,positions);
   }
  }
- function draw(matrix){gl.viewport(0,0,canvas.width,canvas.height);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.uniformMatrix4fv(camera,false,matrix);
+ function draw(matrix){gl.useProgram(program);gl.viewport(0,0,canvas.width,canvas.height);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.uniformMatrix4fv(camera,false,matrix);
   for(const {p,tex,vao} of rows){gl.bindTexture(gl.TEXTURE_2D,tex);gl.bindVertexArray(vao);gl.uniform3fv(tint,p.material?.diffuse?.slice(0,3)??[1,1,1]);gl.drawElements(gl.TRIANGLES,p.indices.length,gl.UNSIGNED_INT,0);}
  }
- return {pose,draw};
+ function dispose(){
+  for(const row of rows){gl.deleteVertexArray(row.vao);for(const buffer of [row.vbo,row.uv,row.indices])gl.deleteBuffer(buffer);}
+  for(const texture of [white,...textures.values()])gl.deleteTexture(texture);
+  for(const shader of gl.getAttachedShaders(program)??[])gl.deleteShader(shader);
+  gl.deleteProgram(program);
+ }
+ return {pose,draw,dispose};
 }

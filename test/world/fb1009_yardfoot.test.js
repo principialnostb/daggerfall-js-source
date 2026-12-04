@@ -39,6 +39,30 @@ const square = (h) => [[-h, -h], [h, -h], [h, h], [-h, h]];
 const CHAIR = square(0.5);   // a chair's ground, as decorTool.js footprintOf turns its box (unturned)
 const r3 = (rs) => rs.map((r) => r.map((v) => Math.round(v * 1000) / 1000 + 0));
 
+test('placed grounds read only the pond sides or the lot that consumes them', () => {
+  const mesh = lHouse(), parts = homeYards.modelFootParts(mesh.positions, mesh.indices);
+  const origin = [91.25, -3.125, 12.5], measured = [];
+  const observed = new Proxy(parts, { get(source, key) { measured.push(key); return source[key]; } });
+  for (const turn of [0, 37, 90, 180]) {
+    const m = trs(96.125, 4.75, 19.375, 0, turn, 0);
+    const placed = new homeYards.PlacedYardGround(observed, m);
+    assert.deepEqual(measured, []);
+    const eager = homeYards.footGroundAt(parts, m);
+    const rects = homeYards.footRectsAt(parts.rects, m);
+    const box = transformedAabb(localAabb(mesh.positions), m);
+    const oldLot = yardLot(origin, box, YARD_MARGIN, rects, { grounds: [eager] });
+    if (turn !== 0) {
+      assert.deepEqual(placed.sides, eager.sides);
+      assert.equal(placed.sides, placed.sides);
+      assert.deepEqual(measured, ['sides']);
+    }
+    const currentLot = yardLot(origin, box, YARD_MARGIN, rects, { grounds: [placed] });
+    assert.deepEqual(currentLot, oldLot);
+    assert.equal(measured.filter((key) => key === 'sides').length, 1);
+    measured.length = 0;
+  }
+});
+
 test('FB1009 HOME-FOOT the ground a model stands on: its faces seen from above - the roofs of an L\'s back and leg, never its open corner, never a wall; placed by a quarter turn it turns with it (mutants: a wall covering ground; a face sampled on its edge; the run never carried up; the turn dropped)', () => {
   const { modelFootRects, footRectsAt } = homeYards;
   const L = lHouse();
@@ -220,7 +244,8 @@ test('FB1009 HOME-FOOT the world host by source: every building\'s ground measur
   // HOST-SPLIT 2: the host keeps modelFootRects and its pixel build imports footRectsAt - each from the yards' home
   for (const name of ['modelFootRects', 'footRectsAt']) assert.match(w, new RegExp(`import \\{[^}]*\\b${name}\\b[^}]*\\} from '\\./homeYards\\.js';`), name);
   assert.match(w, /const modelFeetOf = \(id, cpu\) => \{\n\s*let rs = modelFeet\.get\(id\);\n\s*if \(!rs\) modelFeet\.set\(id, rs = modelFootRects\(cpu\.positions, cpu\.indices\)\);\n\s*return rs;\n\s*\};/);
-  assert.match(w, /const rects = footRectsAt\(modelFeetOf\(placed\.modelIdNum, cpu\), local\);[^\n]*\n\s*const ground = footGroundAt\(modelFootParts\(cpu\.positions, cpu\.indices\), local\);[^\n]*\n\s*const f = pixelHomeFrames\.get\(homeKey\);\n\s*if \(!f && at\) pixelHomeFrames\.set\(homeKey, \{ at, box: \[\.\.\.box\], rects, grounds: \[ground\], type: bd\?\.buildingType \?\? null, faction: bd\?\.factionId \?\? 0, parts: \[\[cpu, local\]\], terraced: isFabricDoorId\(placed\.modelIdNum\), block: b\.blockName, record: placed\.recordIndex \}\);[^\n]*\n\s*else if \(f\) \{ for \(let i = 0; i < 3; i\+\+\) \{ f\.box\[i\] = Math\.min\(f\.box\[i\], box\[i\]\); f\.box\[i \+ 3\] = Math\.max\(f\.box\[i \+ 3\], box\[i \+ 3\]\); \} f\.rects\.push\(\.\.\.rects\); f\.grounds\?\.push\(ground\); f\.parts\?\.push\(\[cpu, local\]\); \}/,
+  assert.match(w, /const rects = homeKey != null \|\| \(plantClearance && !fencePiece\) \? footRectsAt\(modelFeetOf\(exterior \? visualId : placed\.modelIdNum, cpu\), local\) : null;/, 'measure the authored collider once, or reuse the native footprint for all finishes');
+  assert.match(w, /const ground = new PlacedYardGround\(modelFootParts\(cpu\.positions, cpu\.indices\), local\);\n\s*if \(houseBank\) houseBank\.add\(ground, box, blockY, tilemapBytes, readRawPond\);\n\s*const f = pixelHomeFrames\.get\(homeKey\);\n\s*if \(!f && at\) pixelHomeFrames\.set\(homeKey, \{ at, box: \[\.\.\.box\], rects, grounds: \[ground\], type: bd\?\.buildingType \?\? null, faction: bd\?\.factionId \?\? 0, parts: \[\[cpu, local\]\], terraced: isFabricDoorId\(placed\.modelIdNum\), block: b\.blockName, record: placed\.recordIndex \}\);[^\n]*\n\s*else if \(f\) \{ for \(let i = 0; i < 3; i\+\+\) \{ f\.box\[i\] = Math\.min\(f\.box\[i\], box\[i\]\); f\.box\[i \+ 3\] = Math\.max\(f\.box\[i \+ 3\], box\[i \+ 3\]\); \} f\.rects\.push\(\.\.\.rects\); f\.grounds\?\.push\(ground\); f\.parts\?\.push\(\[cpu, local\]\); \}/,
     'the ground beside the box, a second model\'s joined to the first\'s (PIN MOVED, YARD-LINE: and its record\'s type and faction; PIN MOVED, AUDIT RPT1026 J2: and its models, for its banners\' walls; PIN MOVED, IC-BACKYARD: and its block and record; PIN MOVED, YARD-DECK: and each model\'s ground in parts, its walls\' lines and decks)');
   const y = src('src/scenes/homeYards.js');
   assert.match(y, /get lot\(\) \{ if \(lot === undefined\) lot = lotOfFrame\(frame\); return lot; \}/);   // PIN MOVED (AUDIT TAMRIEL-WIDE A1): through lotOfFrame, which grows the lot from the same ground; PIN MOVED (AUDIT IC-BACKYARD P1): when first read

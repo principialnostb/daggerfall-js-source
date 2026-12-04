@@ -584,35 +584,50 @@ test('WW1: the rig runs the clone beside the machine - the late update after the
   // PIN MOVED (TWO-HANDS): the recoil is the STRIKING hand's clone - a pair's left hand's blow recoils the left's (was:
   // `=> widget.onAttackDamageCalculated(...)`, the one clone)
   assert.match(rig, /playerWeapon\.onAttackResult = \(\{ foe, damage \}\) => \(pairUp\(\) && playerWeapon\.activeHand === 'L' \? twoHands\.offWidget : widget\)\.onAttackDamageCalculated\(\{ damage, parrySounds: !!foe\?\.basics\?\.parrySounds, pos: foe\?\.pos \?\? foe\?\.ai\?\.pos \?\? null, isEnemy: true \}\);/);
-  // SW1 widened the inner span from 2800: the shield widget's own frame
-  // feed now sits inside it, between the torch component's and this one's.
-  // AUDIT-THUNDERLOCK F8 widened the OUTER span from 1200: the port's own
-  // weapon's voice rides the same frame, right after the machine's step,
-  // because the trigger is what the ear is matching.
-  // AUDIT 27h S3b widened it again, from 4200: the switched-off Shield
-  // Widget's step is counted at the gate, just above it, with its reason.
-  // What the pin holds is the ORDER - the machine steps, then the clone's
-  // LateUpdate - and that is untouched.
-  // PIN MOVED (MIXED-PAIR): the gate's gun leg is `gunUp()` - a Pistolet in either hand, a blade's partner included
-  // (was: `thunderlockHeld()`, the right hand's alone)
-  assert.match(rig, /playerWeapon\.update\(dt\);[\s\S]{0,4800}?if \(widgetOn\(\) \|\| _torchesOn \|\| shieldOn\(\) \|\| gunUp\(\)\) \{[\s\S]{0,5200}if \(widgetOn\(\)\) widget\.lateUpdate\(dt, \{/, 'LateUpdate after the machine\'s Update (HT1: the torch component shares the frame\'s inputs; SW1b: the shield opens the block too)');
-  assert.match(rig, /const look = takeFrameLook\(\);/, 'the look read once a frame'); assert.match(rig, /look: lookAxes, swingHeld: _held, cursorActive: cursorActive\(\), camera: camThunk,/, 'WIDGET-LOOK: as DFU\'s look axes (test/combat/weapon/fb1003_widgetlook.test.js)');
+  // Check the actual methods and statements in order. Comments and the length of
+  // the other systems sharing the frame do not determine whether the clone runs.
+  function ordered(source, expected) {
+    const lines = source.split('\n').map(line => line.split('//')[0].trim());
+    let previous = -1;
+    for (const statement of expected) {
+      const index = lines.indexOf(statement, previous + 1);
+      assert.notEqual(index, -1, 'missing or out of order: ' + statement);
+      previous = index;
+    }
+  }
+  const frame = rig.slice(rig.indexOf('    frame(dt, { paralyzed = false } = {}) {'), rig.indexOf('    draw({ paralyzed = false } = {}) {'));
+  ordered(frame, [
+    'const evs = _climbing ? (playerWeapon.update(dt), []) : playerWeapon.update(dt);',
+    'if (widgetOn() || _torchesOn || shieldOn() || gunUp()) {',
+    'const look = takeFrameLook();',
+    'const lookAxes = dfuLookAxes(look);',
+    'const pair = pairUp(), cf = { c, motion: frameMotion, look: lookAxes, camera: camThunk };',
+    'if (widgetOn()) widget.lateUpdate(dt, {',
+    "...cloneFrame(pair ? playerWeapon.handItem('R') : playerWeapon.weapon, pair ? 'R' : null, cf),",
+    "...(pair ? {} : { machine: playerWeapon.machine, usingRightHand: playerWeapon.usingRightHand }),",
+  ]);
+  assert.match(rig, /look: f\.look, swingHeld: _held, cursorActive: cursorActive\(\), camera: f\.camera,/, 'the clone sees the look and camera sampled for this frame');
   // SW1: the shield's coroutines resume on the same edge, in the same finally
   // PIN MOVED (TWO-HANDS): and the left hand's clone resumes on it too (was: the right's and the shield's alone)
   assert.match(rig, /try \{ return onUiScreen\(renderer, cv\(\), \(\) => drawInner\(\{ paralyzed \}\)\); \} finally \{ widget\.endOfFrame\(\); twoHands\.offWidget\.endOfFrame\(\); shield\.endOfFrame\(\); \}/, 'WaitForEndOfFrame resumes after the draw (RETRO-UI: drawn on the UI screen)');
   assert.match(rig, /fpArm\.setScreenTransform\(widgetOn\(\) && !armsClimb \? \(base\) => widget\.armsTransform\(base\) : null\);/);   // PIN MOVED (CLIMB-HANDS II): not on arms whose hands are on the stone
-  // MAC-I: every sprite in this seam takes the frame's TINT now (FPSWeapon.Tint, off the room's light);
-  // the ORDER and the returns are what this pin holds, and neither moved.
-  // SW1b: the shield's verdict moved ABOVE the gate (its poses live in the frames `shown()` calls hidden), so the
-  // step here is the one line, and `if (!shown()) return;` stops a shield-only frame before the clone and the sprite
-  // MAP-WEAPON put one more rung between the arms and the shield: while a
-  // map holds the screen the classic body paints none of the four below
-  // (the arm's branch has returned above it, so the held-sheet pose is
-  // untouched). The ORDER of the four is what this pin holds, and it did
-  // not move.
-  // PIN MOVED (SPELL-HAND): the clone's draw passes the spell hand's guard, under its own comment (was:
-  // `widget.draw(renderer, c, fpTint)`); the order did not move
-  assert.match(rig, /if \(fpArm\.active\(\)\) \{[^}]*fpArm\.draw\(c\);[^}]*return; \}\s*(?:\/\/[^\n]*\n\s*)*if \(sheetWindowUp\(\)\) return;\s*(?:\/\/[^\n]*\n\s*)*if \(shieldRect\) shield\.draw\(\(index, rect, uv\) => drawShieldSprite\(index, rect, uv, fpTint\)\);\s*if \(handheldOn\(\) && c\) handheld\.draw\(renderer, c, fpTint\);\s*if \(torchOnly && !gunSliding\) return;[^\n]*\n\s*(?:\/\/[^\n]*\n\s*)*if \(!shown\(\) && !gunSliding\) return;[^\n]*\n\s*(?:\/\/[^\n]*\n\s*)*const tlArt = c && thunderlockHeld\(\) \? artFor\(playerWeapon\.weapon\) : null;\s*if \(tlArt\?\.anchor && tlArt\.unionBox\) \{ drawThunderlock\(tlArt, c, fpTint\); return; \}\s*(?:\/\/[^\n]*\n\s*)*if \(gunSliding && !shown\(\)\) return;\s*(?:\/\/[^\n]*\n\s*)*if \(widgetOn\(\) && c && widget\.draw\(renderer, c, fpTint, _spellGuard\.weapon > 0 \? \{ transform: \(r\) => \(\{ \.\.\.r, y: r\.y \+ guardDrop\(_spellGuard\.weapon, r\.h\) \}\) \} : undefined\)\) return;/, 'the arms first, MAP-WEAPON\\u2019s map gate, SW1\\u2019s shield (the off hand, behind both), the torch, the clone, the classic sprite last');
+  const draw = rig.slice(rig.indexOf('  function drawLayer({ paralyzed = false } = {}) {'));
+  ordered(draw, [
+    'const armActive = fpArm.active();',
+    'if (armActive) {',
+    'const drew = !!fpArm.draw(c);',
+    'if (drew) return;',
+    'if (sheetWindowUp()) return;',
+    'if (shieldRect) shield.draw((index, rect, uv) => drawShieldSprite(index, rect, uv, fpTint));',
+    'if (handheldOn() && c) handheld.draw(renderer, c, fpTint);',
+    'if (torchOnly && !gunSliding) return;',
+    'if (!shown() && !gunSliding) return;',
+    'const tlArt = c && thunderlockHeld() ? artFor(playerWeapon.weapon) : null;',
+    'if (tlArt?.anchor && tlArt.unionBox) { drawThunderlock(tlArt, c, fpTint); return; }',
+    'if (gunSliding && !shown()) return;',
+    'if (widgetOn() && c && widget.draw(renderer, c, fpTint, _spellGuard.weapon > 0 ? { transform: (r) => ({ ...r, y: r.y + guardDrop(_spellGuard.weapon, r.h) }) } : undefined)) return;',
+    'if (art && spriteShown()) drawFpsWeapon(renderer, c, art, m.state, m.frame, { tint: fpTint, offsetHeight: offsetHeight - spellDrop, glow: heldGlowNow() });',
+  ]);
   assert.match(rig, /const envCast = envHit \?\? \(\(reach\) => \{/, 'CheckForEnvDamage\'s cast from the host\'s collider');
   const pw = rd('src/combat/playerWeapon.js');
   assert.match(pw, /this\.onAttackResult\?\.\(\{ foe, damage \}\);/, 'OnAttackDamageCalculated\'s one consumer');

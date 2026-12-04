@@ -1,3 +1,6 @@
+import { SURFACE_MATERIAL_GLSL } from '../combat/blood/bloodSurface.js';
+import { groundFinishGlsl } from './groundFinishGlsl.js';
+import { FOUNTAIN_WATER_GLSL } from './fountainWaterGlsl.js';
 // @ts-check
 // EL1 (2026-09-17, the Enhanced Lighting arc, tier one - FOUNDATIONS).
 // Mac, on the fog Better Ambience brought into the dungeons: "we might
@@ -67,7 +70,6 @@ import {
   INK_DEPTH,
   WET_DARKEN,
 } from '../combat/blood/bloodArt.js'; // BLOOD3: the film's own law, beside the tints it already owns
-import { isEnhanced } from '../systems/uiSkin.js';
 import { SHADOW_GLSL, shadowCacheOn } from './shadowPass.js'; // EL2: the receiver block - the sun map on the sun term, the cube map on its lantern; SC1: the cache's door
 import { FOG_GLSL as EL_FOG_GLSL } from './fogGlsl.js'; // AUDIT 68 S17-fog-glsl-dup: the fog law's one home, the classic lane's too (the lane's five interpolate it by this name)
 import { COLUMN_GLSL } from './columnGlsl.js'; // DW-F: the water column's share, the lane's flats too
@@ -213,7 +215,7 @@ export const EL_FLAME_COLOR = Object.freeze([1.0, 0.72, 0.42]);
  *  enhanced skin, the Enhanced Lighting pref, and `?lighting=classic` as
  *  the kill door. */
 export function enhancedLightingOn(search = globalThis.location?.search ?? '') {
-  return isEnhanced() && !!getPref('enhancedLighting') && pageParam('lighting', search) !== 'classic'; // PERF-URL
+  return !!getPref('enhancedLighting') && pageParam('lighting', search) !== 'classic'; // PERF-URL
 }
 
 /** The exposure a page asks for: `?exposure=1.2` for tuning; EL_EXPOSURE
@@ -436,7 +438,7 @@ int elClusterLight(highp uvec2 cell, int j) {
 // lights where it walked forty-eight - and every light with the grid off.
 // WL1: `wlShadow` is windowLightGlsl's - a surface's programs read the sun map per fragment, the flat's takes its quad's
 // one read (TREES1, LA-COST3: a flat's fragment reads no sun map).
-const elPointLitGlsl = (wlShadow, wetGlint = false) => `
+const elPointLitGlsl = (wlShadow, wetGlint = false, character = false) => `
 ${EL_CLUSTER_GLSL}
 ${windowLightGlsl({ atten: 'elAttenuation(rl, r)', shadow: wlShadow, wetGlint })}
 // BLOOD2f / BLOOD AUDIT 5: the lantern loop with a WET surface's glint
@@ -478,8 +480,9 @@ vec3 elPointLitWet(vec3 wp, vec3 n, float wet, out vec3 glint, float twoSided) {
     // its diffuse was zero, but its glint and wet glint were not - an eye grazing it from the far side of the lamp has
     // N.H near 1 - so a lamp behind a wall glinted on its face. The skip closes that leak; it is not free of pixels.
     float facing = dot(n, Ln);
-    if (facing <= 0.0 && twoSided == 0.0) continue;
+    if (facing <= 0.0 && twoSided == 0.0${character ? ' && uFiberScatter == 0.0' : ''}) continue;
     vec3 biasNormal = twoSided > 0.0 && facing < 0.0 ? -n : n;
+    ${character ? 'if (uFiberScatter > 0.0) biasNormal = Ln;' : ''}
     int k = uCasterOf[i];   // EL8: the light's caster slot in one lookup
     // EL2: the lantern's map; EL8: every other lantern a contact shadow off the previous frame's depth;
     // F3/MAC-T1: never for the light in the hand - by name, -2 in the caster table (LIGHT-NEAR1: and no longer by its distance to the camera, which dropped the lamp overhead too);
@@ -494,7 +497,7 @@ vec3 elPointLitWet(vec3 wp, vec3 n, float wet, out vec3 glint, float twoSided) {
     float spec = elSpecLobe(max(dot(n, H), 0.0)) * ${EL_SPEC_STRENGTH};
     spec *= elSpecK;   // 1 everywhere but wet ground
     float att = sh * elAttenuation(d, uPointLights[i].w);
-    acc += att * (mix(max(facing, 0.0), 0.24 + 0.76 * abs(facing), twoSided) + spec * (1.0 - twoSided)) * uPointColors[i];
+    acc += att * (${character ? 'charDiffuse(n, Ln)' : 'mix(max(facing, 0.0), 0.24 + 0.76 * abs(facing), twoSided)'} + spec * (1.0 - twoSided)${character ? ' * (1.0 - uFiberScatter) * step(0.0, facing)' : ''}) * uPointColors[i];
     if (wet > 0.0) {
       float g = pow(max(dot(n, H), 0.0), elWetPow);
       // Blinn on flat ground stretches a lamp into a column; squeeze along the view on the plane
@@ -534,7 +537,7 @@ vec3 elPointFlat(vec3 wp, vec3 base, float flatSun) {   // WL1: flatSun the flat
     float tl = length(toL);
     vec3 at = base + toL * (min(${glslFloat(EL_FLAT_LAMP_LIFT)}, tl * 0.5) / max(tl, 1e-4));   // AUDIT FLICKER P1: off the flat's own (late) card
     float sh = shadowOfLight(i, uPointLights[i], at, vec3(0.0));   // EL2; EL5: any caster's; DISC15: either tier
-    acc += sh * elAttenuation(d, uPointLights[i].w) * uPointColors[i];
+    acc += sh * elAttenuation(d, uPointLights[i].w) * uPointColors[i]${wlShadow === 'flat' ? ' * treeLightFacing(uPointLights[i].xyz - wp)' : ''};
   }
   return acc + winLit(wp, vec3(0.0), 1.0, flatSun);   // WL1: a flat takes the windows' light by its attenuation alone, as a lantern's - its sun through glass by the quad's one read (LA-COST3)
 }
@@ -603,6 +606,7 @@ precision highp float;
 in vec3 vNormal;
 in vec2 vUV;
 in vec3 vWorldPos;
+${FOUNTAIN_WATER_GLSL}
 uniform sampler2D uTex;
 uniform sampler2D uEmissionTex;
 uniform vec3 uLightDir;
@@ -651,6 +655,7 @@ ${RW_MAIN_DERIVS}
   else if (vWorldPos.y > uClipY) discard;
   dissolveCut();   // SHIP-FADE: a ship sailing into the world or out of it, her share of her fragments (orderedDither.js)
   vec4 tex = texture(uTex, vUV);
+  if (uFountainFlow.x != 0.0) tex.rgb = fountainWater(vUV, uCamPos - vWorldPos, tex.rgb);
 ${RW_MAIN_CUTOUT}
   vec3 n = normalize(vNormal);
   // PERF-SUN2 (2026-09-19, Mac: "over 1000 calls and looking up in the sky
@@ -784,7 +789,7 @@ ${LPT_FS_TEXEL}  if (tex.a < ((uSpectral == 1 || uConceal.x > 0.0) ? 0.1 : 0.5))
   // vertex shader (EL_BB_VS_EXT) reads it at that same point, with the same
   // function, at each corner - the four agree - and hands it here flat.
   vec3 sunLit = dot(uBBSun, uBBSun) > 0.0 ? uBBSun * cloudShadowAt(vBBWorld) * vBBSunVis : vec3(0.0);
-  vec3 lit = albedo * (uTint + sunLit + elPointFlat(vBBWorld, base, vBBSunVis) + elIndirectFlat(vBBWorld)) + emission;
+  vec3 lit = albedo * (uTint + sunLit + treeLightColor(elPointFlat(vBBWorld, base, vBBSunVis) + elIndirectFlat(vBBWorld) * treeLightFacing(uIndirect.xyz - vBBWorld))) + emission;
   float undyed = dot(lit, vec3(0.2126, 0.7152, 0.0722));   // VEIN-HUE: the lit flat's brightness, in the lane's linear light
   lit *= elDecode(uBatchTint);   // ARENA5: the batch's wash after both maps (the classic lane's law, in the lane's linear light - white is white)
   if (uBatchDye > 0.0) lit = mix(lit, undyed * elDecode(uBatchTint), uBatchDye);   // VEIN-HUE: a dyed batch's wash is its colour
@@ -816,6 +821,7 @@ ${LPT_FS_TEXEL}  if (tex.a < ((uSpectral == 1 || uConceal.x > 0.0) ? 0.1 : 0.5))
  *  ("Precisions of uniform 'uCasterOf' differ"). So the head takes the fragment stage's int precision - the one int
  *  the vertex stage computes with is the sun's cascade index, 0 to 2. */
 export const EL_BB_VS_EXT = Object.freeze({
+  preservesBillboardPosition: true, // This extension samples the sun at the existing corners.
   head: `
 precision mediump int;   // LA-COST3: the fragment stage's default, so the uniforms both stages declare agree
 uniform vec3 uCamPos;
@@ -869,6 +875,7 @@ export const EL_DECAL_FS = `#version 300 es
 precision highp float;
 in vec2 vUV; in vec4 vColor; in vec3 vWorld; in float vWet;
 uniform sampler2D uTex;
+${SURFACE_MATERIAL_GLSL}
 uniform vec3 uTint;
 uniform vec3 uDecalSun;
 uniform int uPointCount;
@@ -896,7 +903,8 @@ ${EL_FOG_GLSL}
 ${EL_POINT_LIT_GLSL}
 out vec4 outColor;
 void main() {
-  vec4 t = texture(uTex, vUV);
+  vec2 uv = surfaceUV(vUV);
+  vec4 t = texture(uTex, uv);
   // A DEGENERATE SLOT still rasterises nothing, but a live one whose
   // texel is fully clear must not draw a black square either.
   if (t.a < 0.01) discard;
@@ -939,6 +947,13 @@ void main() {
   // WEAPON-MOUNT (2026-09-26, Mac: "weapons dont show in houses properly"): a picture's albedo IS its texel,
   // decoded as every texel on this lane is - and it is flat: no film, no relief, no sheen. The blood law above read a
   // hung sword's red channel as a thickness and drew it as a pale silhouette of itself.
+  bool authored = uBloodSurface;
+  vec4 material = vec4(0.0);
+  if (authored) {
+    material = texture(uTex, uv + vec2(0.5, 0.0));
+    thick = material.r;
+    albedo = elDecode(surfaceBloodColour(t.rgb, vWet, vColor.rgb));
+  }
   if (uPicture > 0.5) { albedo = elDecode(t.rgb * vColor.rgb); thick = 0.0; }
   // the mark's own surface, from its own quad, facing the eye - and a
   // quad seen edge-on has no derivative to speak of, so it takes up
@@ -973,10 +988,11 @@ void main() {
   // mark, several times the rim signal it was meant to measure, and it
   // fed the diffuse, the shadow lookup, the ambient and the Fresnel.
   vec2 ts = 1.0 / vec2(textureSize(uTex, 0));
-  vec4 tU = texture(uTex, vUV + vec2(ts.x, 0.0));
-  vec4 tV = texture(uTex, vUV + vec2(0.0, ts.y));
+  vec4 tU = texture(uTex, uv + vec2(ts.x, 0.0));
+  vec4 tV = texture(uTex, uv + vec2(0.0, ts.y));
   vec2 duv = vec2(tU.a * clamp((1.0 - tU.r) / ${glslFloat(INK_DEPTH)}, 0.0, 1.0),
                   tV.a * clamp((1.0 - tV.r) / ${glslFloat(INK_DEPTH)}, 0.0, 1.0)) - vec2(thick);
+  if (authored) duv = (material.ba * 2.0 - 1.0) * vec2(-1.0, 1.0);
   vec2 dux = dFdx(vUV), duy = dFdy(vUV);
   float uvDet = dux.x * duy.y - duy.x * dux.y;
   // AUDIT BLOOD3 F2: the WORLD frame is guarded too. dot(c, c) is the
@@ -988,7 +1004,8 @@ void main() {
     vec3 tu = (duy.y * dpx - dux.y * dpy) / uvDet;
     vec3 tv = (dux.x * dpy - duy.x * dpx) / uvDet;
     vec3 slope = duv.x * normalize(tu) + duv.y * normalize(tv);
-    n = normalize(n - slope * ${glslFloat(BLOOD_MENISCUS)});
+    if (authored) n = normalize(n - slope * 0.45);
+    else n = normalize(n - slope * ${glslFloat(BLOOD_MENISCUS)});
   }
   // BLOOD AUDIT 4: THE SURFACE'S TERMS, not the flat's. The normal was
   // read here since AUDIT 3 and spent on the shadow lookups alone; the
@@ -1014,6 +1031,10 @@ void main() {
   // AUDIT BLOOD3 F5 moved the angle to where it belongs, beside each
   // light's own half-vector (wetFresnel). One gate for both glints.
   float sheen = vWet * smoothstep(${glslFloat(WET_THICK_LO)}, ${glslFloat(WET_THICK_HI)}, thick);
+  if (authored) {
+    elWetPow = mix(150.0, 22.0, material.g * material.g);
+    sheen *= 1.6 * (1.0 - material.g);
+  }
   vec3 glint;
   vec3 lit = albedo * (ambient + sunLit + moonLit + elPointLitWet(vWorld, n, sheen, glint) + elIndirectLit(vWorld, n));
   // BLOOD2f: THE WET SHEEN. A fresh mark is wet, and wet is a glint: the
@@ -1025,7 +1046,7 @@ void main() {
   if (sheen > 0.0) {
     vec3 V = normalize(uCamPos - vWorld);
     vec3 H = normalize(uLightDir + V);
-    sunGlint = uDecalSun * (pow(max(dot(n, H), 0.0), ${EL_WET_GLOSS}.0) * ${glslFloat(EL_WET_STRENGTH)} * sheen * wetFresnel(dot(V, H)) * sunVis);
+    sunGlint = uDecalSun * (pow(max(dot(n, H), 0.0), elWetPow) * ${glslFloat(EL_WET_STRENGTH)} * sheen * wetFresnel(dot(V, H)) * sunVis);
   }
   lit += glint + sunGlint;
   outColor = vec4(elFinish(lit, vWorld), t.a * vColor.a);
@@ -1040,6 +1061,7 @@ precision highp sampler2DArray;
 in vec3 vNormal;
 in vec3 vWorldPos;
 in vec2 vLocalXZ;
+in vec3 vEarthFinish;
 uniform sampler2DArray uTileArr;
 uniform usampler2D uTilemap;
 uniform float uTileSize;
@@ -1122,6 +1144,7 @@ void main() {
   if (ge) tex = mix(ecotone(geBase(geA, tileUV, dux, duy), ew, vec3(tileUV, float(geA)), dux, duy), ecotone(geBase(geB, tileUV, dux, duy), ew, vec3(tileUV, float(geB)), dux, duy), geS);
   tex = roadEdge(tex, data, unwrapped, gx, gy, t);   // ROAD-LOOK: a road's edge blended into its ground, its neighbour decoded as its own
   if (!ge) tex = ecotone(tex, ew, vec3(tuv, float(layer)), gx, gy);   // ECOTONE1: a border's ground, its neighbours' share
+${groundFinishGlsl}
   float snowC = snowCover(vLocalXZ, vWorldPos.y, gx, gy);   // PRECIP4: the snow the ground keeps (the bed below reads it too)
   snowC = snowFace(tex, snowC, vLocalXZ, vWorldPos.y, normalize(vNormal), tuv, gx, gy);   // PEAKS1: a steep face over the cap's line is bare rock (render/snowCapGlsl.js)
   tex = ge ? mix(snowGround(tex, ew, snowC, vec3(tileUV, float(geA)), dux, duy), snowGround(tex, ew, snowC, vec3(tileUV, float(geB)), dux, duy), geS) : snowGround(tex, ew, snowC, vec3(tuv, float(layer)), gx, gy);
@@ -1203,7 +1226,7 @@ ${EL_GLSL}
 ${SHADOW_GLSL}
 ${AIR_CONTACT_GLSL}
 ${EL_FOG_GLSL}
-${EL_POINT_LIT_GLSL}
+${elPointLitGlsl(true, false, true)}
 out vec4 outColor;
 void main() {
   vec3 n = normalize(vNormal);
@@ -1224,6 +1247,7 @@ void main() {
   // output-identical rather than an approximation.
   float ndl = charDiffuse(n, uLightDir);
   vec3 biasNormal = uHairLight > 0.0 && dot(n, uLightDir) < 0.0 ? -n : n;
+  if (uFiberScatter > 0.0) biasNormal = uLightDir;
   float diff = (uSunScale > 0.0 && ndl > 0.0) ? ndl * cloudShadowAt(vWorldPos) * sunShadowAt(vWorldPos, biasNormal) : 0.0;   // EL2: the sun map
   float mdiff = charDiffuse(n, uMoonDir);
   vec3 glint;

@@ -1,6 +1,6 @@
 import { itemAppearanceKey } from './item/itemAppearanceKey.js';
 import { clothingKind } from './item/clothingKinds.js';
-import { clothingDisplayTemplate } from './item/clothingDisplay.js';
+import { clothingDisplayLook } from './item/clothingDisplay.js';
 import { ITEM_TEMPLATES } from './item/itemTemplates.js';
 // PAPERDOLL-LOOKS (BLOODBATH, 2026-11-08; bible/10-UI/Enhanced-Mod-Compatibility.md "2D card looks"): THE 2D LOOK OF A
 // PIECE ON THE PLAYER'S OWN INVENTORY CARD - the paperdoll figure and the piece's icon in the player's lists. Local and
@@ -27,7 +27,7 @@ import { getItemHands } from './equip.js';
 import { drawnPiece } from '../net/appearanceLaw.js';
 import { setPaperdollLookSource } from './paperdollLookSource.js';
 import { hoodCapable, hoodUp } from './survival/temperature.js';   // HOOD-LOOKS: the one hood law (cloakState)
-import { CLOTHING_DYES } from '../characters/dyes.js';   // GARMENT-DYES: the ten cloth dyes
+import { APPEARANCE_CLOTH_DYES } from './appearanceDyes.js';
 
 export const PAPERDOLL_LOOKS_PREF = 'paperdollLooks';
 /** The helmet-only store this module grew from; read for helms that have no entry in the new one. */
@@ -38,7 +38,7 @@ const CLOTHING_GROUPS = new Set(['MensClothing', 'WomensClothing']);
 /** A weapon's or shield's 2D class. The hands are read live (equip.js getItemHands) and join the class in the key. */
 export const PAPERDOLL_CLASSES = Object.freeze({
   109: 'shield', 110: 'shield', 111: 'shield', 112: 'shield',
-  113: 'blade', 114: 'blade', 116: 'blade', 117: 'blade', 118: 'blade', 119: 'blade', 120: 'blade', 121: 'blade',
+  113: 'blade', 116: 'blade', 117: 'blade', 118: 'blade', 119: 'blade', 120: 'blade',
   122: 'blade', 123: 'blade',
   115: 'hafted', 124: 'hafted', 125: 'hafted', 126: 'hafted', 127: 'axe-one-hand', 128: 'axe-two-hand',
   129: 'bow', 130: 'bow',
@@ -52,11 +52,15 @@ export const PAPERDOLL_CLASSES = Object.freeze({
 export { GARMENT_KINDS } from './item/clothingKinds.js';
 const CLOTHING_TEMPLATES = Array.from({ length: 216 - 141 + 1 }, (_, i) => 141 + i);
 /** A garment template's kind, or null. */
-export const garmentKindOf = (templateIndex) => clothingKind(getTemplate(templateIndex));
+export const garmentKindOf = (templateIndex, variant = undefined) => clothingKind(getTemplate(templateIndex), variant);
 /** The garments of a kind drawn on the same sheet as this one, own first. */
 const garmentsLike = (piece) => {
-  const kind = garmentKindOf(piece.templateIndex), sheet = getTemplate(piece.templateIndex)?.playerTextureArchive;
-  return kind ? [piece.templateIndex, ...CLOTHING_TEMPLATES.filter((x) => x !== piece.templateIndex && garmentKindOf(x) === kind && getTemplate(x)?.playerTextureArchive === sheet)] : [];
+  const kind = garmentKindOf(piece.templateIndex, piece.variant ?? 0);
+  if (!kind) return [];
+  const sheet = getTemplate(piece.templateIndex)?.playerTextureArchive;
+  const templates = [piece.templateIndex, ...CLOTHING_TEMPLATES.filter(x => x !== piece.templateIndex && getTemplate(x)?.playerTextureArchive === sheet)];
+  return templates.flatMap(t => Array.from({ length: stylesOf(t) }, (_, v) => ({ t, v })))
+    .filter(({ t, v }) => garmentKindOf(t, v) === kind);
 };
 const stylesOf = (t) => Math.max(1, getTemplate(t)?.variants ?? 0);
 
@@ -73,14 +77,17 @@ const storeKey = (item, create = false) => {
 };
 
 /** How a piece is customised: 'variant' (a style of its own template), 'template' (another template's record) or null. */
-export function paperdollLookMode(item) {
+export function paperdollLookMode(item, identity = undefined) {
   if (!item || typeof item !== 'object') return null;
   const piece = drawnPiece(item);
   if (piece.artifact || piece.rarity === 'gilded') return null;   // their own art is the point of them
   const t = getTemplate(piece.templateIndex);
   if (!t) return null;
   if (piece.group === 'Armor' && ARMOR_TEMPLATES.has(piece.templateIndex)) return (t.variants ?? 0) > 1 ? 'variant' : null;
-  if (CLOTHING_GROUPS.has(piece.group)) return garmentsLike(piece).reduce((n, x) => n + stylesOf(x), 0) > 1 ? 'garment' : null;
+  if (CLOTHING_GROUPS.has(piece.group)) {
+    const display = clothingDisplayLook(t, identity?.gender, ITEM_TEMPLATES, piece.variant);
+    return garmentsLike({ templateIndex: display.template.index, variant: display.variant }).length > 1 ? 'garment' : null;
+  }
   if (Object.hasOwn(PAPERDOLL_CLASSES, piece.templateIndex) && piece.group === groupOf(piece.templateIndex)) return 'template';
   return null;
 }
@@ -107,14 +114,14 @@ const drawnIdentity = (piece, look) => {
 /** Every look the piece may wear besides its own, in order, without duplicates: `{ v }` (a style of its own),
  *  `{ t }` (another weapon's or shield's record) or `{ t, v }` (a style of another garment of its kind). */
 export function paperdollLookChoices(item, identity = undefined) {
-  const mode = paperdollLookMode(item);
+  const mode = paperdollLookMode(item, identity);
   if (!mode) return [];
   const original = drawnPiece(item);
-  if (original.templateIndex === 183 && original.variant === 4) return []; // This native brassiere variant is a sash.
-  const display = clothingDisplayTemplate(getTemplate(original.templateIndex), identity?.gender, ITEM_TEMPLATES);
+  const display = clothingDisplayLook(getTemplate(original.templateIndex), identity?.gender, ITEM_TEMPLATES, original.variant);
   const sheet = identity?.gender === 'female' ? 235 : identity?.gender === 'male' ? 239 : null;
-  if (mode === 'garment' && sheet && display?.playerTextureArchive !== sheet) return [];
-  const piece = display && CLOTHING_GROUPS.has(original.group) ? { ...original, templateIndex: display.index } : original;
+  if (mode === 'garment' && sheet && display.template.playerTextureArchive !== sheet) return [];
+  const piece = mode === 'garment' && display.template.index !== original.templateIndex
+    ? { ...original, templateIndex: display.template.index, variant: display.variant } : original;
   const t = getTemplate(piece.templateIndex);
   const seen = new Set();
   const out = [];
@@ -124,13 +131,10 @@ export function paperdollLookChoices(item, identity = undefined) {
   const candidates = mode === 'variant'
     ? Array.from({ length: t.variants }, (_, v) => ({ v }))
     : mode === 'garment'
-      ? garmentsLike(piece).flatMap((x) => Array.from({ length: stylesOf(x) }, (_, v) => (x === piece.templateIndex ? { v } : { t: x, v })))
-        .filter((l) => !((l.t ?? piece.templateIndex) === 183 && l.v === 4)) // Female record 7 is a sash, not a brassiere.
+      ? garmentsLike(piece).map(({ t, v }) => t === piece.templateIndex ? { v } : { t, v })
         .filter((l) => hoodUp({ ...piece, templateIndex: l.t ?? piece.templateIndex, variant: l.v }) === hooded)
       : Object.keys(PAPERDOLL_CLASSES).map(Number).filter((x) => classKey(x) === classKey(piece.templateIndex)).map((x) => ({ t: x }));
   for (const look of candidates) {
-    // The Tanto image is excluded from the Longsword's 2D card.
-    if (piece.templateIndex === 120 && look.t === 114) continue;
     const id = drawnIdentity(piece, look);
     if (seen.has(id)) continue;
     seen.add(id);
@@ -143,19 +147,29 @@ const allBodyChoices = (item) => [...paperdollLookChoices(item), ...paperdollLoo
 const sameLook = (a, b) => !!a && !!b && a.v === b.v && a.t === b.t;
 const validLook = (raw) => !!raw && typeof raw === 'object' && (Number.isInteger(raw.v) || Number.isInteger(raw.t));
 const storedLook = (look) => (look.t !== undefined && look.v !== undefined ? { t: look.t, v: look.v } : look.v !== undefined ? { v: look.v } : { t: look.t });
-/** GARMENT-DYES (BLOODBATH, 2026-11-08, the owner: "лишь 1 цвет представлен"): a garment's 2D colour is chosen apart from
- *  its shape - one of Daggerfall's ten cloth dyes, kept beside the shape in the same entry (`d`). Paperdoll Enhanced paints
- *  every record in every one of them, so its pictures follow too. */
-const dyesFor = (piece) => piece && !piece.artifact && piece.rarity !== 'gilded' && CLOTHING_GROUPS.has(piece.group) ? CLOTHING_DYES : [];
+const dyesFor = (piece) => piece && !piece.artifact && piece.rarity !== 'gilded' && CLOTHING_GROUPS.has(piece.group) ? APPEARANCE_CLOTH_DYES : [];
 export const paperdollDyeChoices = (item) => dyesFor(drawnPiece(item));
 const defaultDye = (piece) => Number.isInteger(piece.dye) ? piece.dye : Number.isInteger(piece.dyeColor) ? piece.dyeColor : 0;
 const shapeOf = (look) => (look && (look.t !== undefined || look.v !== undefined) ? look : null);
+export const paperdollLookId = look => look === null ? 'own' :
+  `${look.t !== undefined ? `t${look.t}` : ''}${look.v !== undefined ? `v${look.v}` : ''}`;
+const localDyes = (raw) => raw?.dyes ?? (Number.isInteger(raw?.d) ? { [paperdollLookId(shapeOf(raw))]: raw.d } : {});
+const localDye = (item, raw, look) => {
+  const dye = localDyes(raw)[paperdollLookId(look)];
+  return paperdollDyeChoices(item).includes(dye) ? dye : null;
+};
+
+/** Custom colour of a single picker card; null leaves its authored colour. */
+export function paperdollDyeForLook(item, look) {
+  if (!paperdollCustomizationOn()) return null;
+  return localDye(item, getPref(PAPERDOLL_LOOKS_PREF)?.[storeKey(item)], look);
+}
 
 /** Whether paperdoll customization is switched on (the EMC catalog's switch). */
 export const paperdollCustomizationOn = () => getPref('paperdollCustomization') !== false;
 
 /** The look the player chose for this piece, still one of its choices, or null (its own). */
-export function paperdollLookOf(item) {
+export function paperdollLookOf(item, identity = undefined) {
   if (!paperdollCustomizationOn()) return null;
   const piece = drawnPiece(item);
   if (!piece || piece.artifact || piece.rarity === 'gilded') return null;
@@ -163,8 +177,9 @@ export function paperdollLookOf(item) {
   if (!key) return null;
   let raw = getPref(PAPERDOLL_LOOKS_PREF)?.[key];
   if (!raw || typeof raw !== 'object') return null;
-  const shape = validLook(raw) ? allBodyChoices(item).find((c) => sameLook(c, raw)) ?? null : null;
-  const dye = dyesFor(piece).includes(raw.d) ? raw.d : null;
+  const shape = validLook(raw) ? (identity?.gender ? paperdollLookChoices(item, identity) : allBodyChoices(item))
+    .find((c) => sameLook(c, raw)) ?? null : null;
+  const dye = localDye(item, raw, shape);
   if (dye === null) return shape;
   return { ...(shape ?? {}), d: dye };
 }
@@ -178,19 +193,22 @@ export function paperdollDyeOf(item) {
 }
 
 /** Choose an item's 2D dye or null for its original colour; keep its chosen shape. False when nothing changed. */
-export function setPaperdollDye(item, d) {
+export function setPaperdollDye(item, d, identity = undefined) {
   const piece = item ? drawnPiece(item) : null;
   const dyes = dyesFor(piece);
   if (!dyes.length || !paperdollCustomizationOn()) return false;
-  const own = defaultDye(piece);
-  const want = d === null || d === own ? null : d;
+  const want = d;
   if (want !== null && !dyes.includes(want)) return false;
   const key = storeKey(item, true);
   const looks = { ...(getPref(PAPERDOLL_LOOKS_PREF) ?? {}) };
   const raw = looks[key] && typeof looks[key] === 'object' ? looks[key] : {};
-  if ((dyes.includes(raw.d) ? raw.d : null) === want) return false;
-  const next = { ...raw };
-  if (want === null) delete next.d; else next.d = want;
+  const active = shapeOf(paperdollLookOf(item, identity));
+  if (localDye(item, raw, active) === want) return false;
+  const next = shapeOf(raw) ? storedLook(raw) : {};
+  const byLook = { ...localDyes(raw) };
+  if (want === null) delete byLook[paperdollLookId(active)];
+  else byLook[paperdollLookId(active)] = want;
+  if (Object.keys(byLook).length) next.dyes = byLook;
   if (Object.keys(next).length) looks[key] = next; else delete looks[key];
   setPref(PAPERDOLL_LOOKS_PREF, looks);
   return true;
@@ -198,14 +216,15 @@ export function setPaperdollDye(item, d) {
 
 /** Choose a look (one of paperdollLookChoices) or null for the piece's own. False when nothing changed or it is no choice. */
 export function setPaperdollLook(item, look) {
-  if (!paperdollLookMode(item)) return false;
+  if (!item) return false;
   look = shapeOf(look);
   if (look !== null && !allBodyChoices(item).some((c) => sameLook(c, look))) return false;
   const now = shapeOf(paperdollLookOf(item));
   if (sameLook(now, look) || (look === null && now === null)) return false;
   const key = storeKey(item, true);
   const looks = { ...(getPref(PAPERDOLL_LOOKS_PREF) ?? {}) };
-  const dye = looks[key] && dyesFor(drawnPiece(item)).includes(looks[key].d) ? { d: looks[key].d } : {};   // GARMENT-DYES: the colour stays when the shape changes
+  const dyes = localDyes(looks[key]);
+  const dye = Object.keys(dyes).length ? { dyes } : {};
   if (look === null && !Object.keys(dye).length) delete looks[key];
   else looks[key] = { ...(look ? storedLook(look) : {}), ...dye };
   setPref(PAPERDOLL_LOOKS_PREF, looks);
@@ -239,6 +258,6 @@ setPaperdollLookSource(paperdollLookOf);
 export function peerPaperdollLook(item, raw, identity) {
   if (!raw || typeof raw !== 'object') return null;
   const look = paperdollLookChoices(item, identity).find((choice) => sameLook(choice, raw));
-  const dye = CLOTHING_GROUPS.has(drawnPiece(item)?.group) && CLOTHING_DYES.includes(raw.d) ? raw.d : null;
+  const dye = paperdollDyeChoices(item).includes(raw.d) ? raw.d : null;
   return dye === null ? look ?? null : { ...look, d: dye };
 }

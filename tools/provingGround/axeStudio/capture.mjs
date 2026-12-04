@@ -32,6 +32,10 @@ export async function capture(page,output){
 // Vite hook confined to the lab process. Read the resolved texture table at the player draw.
 export function capturePlugin(){
  return {name:'axe-studio-capture',enforce:'pre',transform(code,id){
+  if(id.replaceAll('\\','/').endsWith('/src/formats/morrowind/mwCloakFit.js')){
+   const seat='if (tuneSeat) move = workshopShieldSeat';
+   return code.replace(seat,'if (tuneSeat && !globalThis.__shieldStudioOldMount) move = workshopShieldSeat');
+  }
   if(!id.replaceAll('\\','/').endsWith('/src/combat/fpArm.js'))return;
   const anchor='lastThirdModel = model;';
   if(!code.includes(anchor))throw Error('Player texture capture no longer matches fpArm');

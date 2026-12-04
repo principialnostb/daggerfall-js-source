@@ -1,5 +1,8 @@
-import { streetLanternCenter, placeStreetLight } from '../world/streetLanternPlacement.js';
+import { textSeed } from '../systems/livingWorld/seed.js';
+import { markStreetLanternCenter, placeStreetLight } from '../world/streetLanternPlacement.js';
+import { layoutTownFlats, layoutTownLights } from '../world/townLanternLayout.js';
 import { markPlacedFurnishing } from '../render/furnishingMorrowind.js';
+import { cropFlatKey } from '../render/placedGardenCrops.js';
 // Exterior location scene: a full location assembled on the block grid.
 // World-Arc milestone 2: assemble and render a full exterior location from
 // original data. Default scene is Daggerfall city (8x8 blocks, 316 buildings),
@@ -51,7 +54,7 @@ import { jumpSpeedMultiplier, isEnhancedJumping, tallySkill, SKILLS } from '../s
 import { createWeaponRig, autoBuildArms, sheetHolderOf } from '../combat/weapon/weaponRig.js';   // MWA1: the arms at boot
 import { weaponPoseOf, applyWeaponPose } from '../combat/playerWeapon.js';   // JAN1: the pose crosses the doors
 import { racialRestBlock } from '../systems/vampirism.js';   // V2b: the vampire's rest gate
-import { ArrowFlight, playerArrowHitFoe } from '../combat/arrowFlight.js';   // C13: visible exterior arrows; AUDIT 39 (#64): and the shaft that LANDS
+import { ArrowFlight, arrowFoeTargets, pruneStuckArrows, playerArrowHitFoe } from '../combat/arrowFlight.js';   // C13: visible exterior arrows; AUDIT 39 (#64): and the shaft that LANDS
 import { inflictPoison } from '../systems/poisons.js';   // AUDIT 39 (#64): a poisoned shaft doses its mark
 import { PLAYED_STEP_MAX_SECONDS } from '../systems/quest/clock.js';   // WORLD7: the quest clocks' played step online
 import { isOnlinePage } from '../systems/online/onlineLane.js';   // QUEST-POPUP-PAUSE: a quest box holds the foes offline only
@@ -97,7 +100,7 @@ import { frustumPlanes, aabbOutside, localAabb, transformedAabb, flatBatchAabb, 
 import { decorCullVerdict, DECOR_DRAW } from './decor/decorRoom.js';   // PERF-WAGON: the street's verdict on a cart's, a wagon's and a tent's box
 import { withMoonAmbient, lightStreetAt } from '../render/enhancedSky.js';   // EV5: secunda rides the ambient; WL1: the street lit by the clock
 import { drawCharacterSprite } from '../render/characterSprite.js';
-import { collectBlockFlats, billboardSize, mobileBillboardSize, centredBase, isNatureArchive, NATURE_FLATS_Y } from '../world/rmbFlats.js'; import { blockHillSeat, seatNatureFlat, blockHillPatch } from '../world/townStandIns.js';   // TREES-SEATED: a block's trees on the hills drawn under them; FIELD BUGS 2026-10-13e HILL-SEAT: and the pads under what its author stood on them
+import { collectBlockFlats, billboardSize, mobileBillboardSize, centredBase, isNatureArchive, NATURE_FLATS_Y } from '../world/rmbFlats.js'; import { blockHillSeat, seatNatureFlat, blockHillPatch, drawnHillStandIn } from '../world/townStandIns.js';   // TREES-SEATED: a block's trees on the hills drawn under them; FIELD BUGS 2026-10-13e HILL-SEAT: and the pads under what its author stood on them
 import { blockSolids } from '../world/flatFields.js';   // FIELD BUGS 2026-10-04d CROPS: a crop field keeps a metre off the block's solids
 import { modSetting, modSettingsOf } from '../systems/modSettings.js';
 import { timeScale as hccTimeScale } from '../systems/timeScale.js';   // AUDIT HCC: the runtime's Time.deltaTime rides Time.timeScale, as the motor's does   // SIB1: the mod's own switch; HCC: Horse Cart and Cargo's eight
@@ -125,7 +128,7 @@ import { loadSeasonsTextures, seasonsInstalled } from '../systems/seasonsIliacBa
 import { sightMarksOf } from '../world/signSolid.js';   // FIELD BUGS 2026-10-25i SIGN-PASS: a shop's sign stops a body where it stands, never where it hangs
 import { isBulletinBoard, isCityGate, CITY_GATE_OPEN_MODEL_ID, CITY_GATE_CLOSED_MODEL_ID } from '../world/rmbLayout.js';   // RMBLayout.cs:1013-1017 - the one model id a town sign wears; :1007-1011 - the two a city gate wears
 import { makeCityGate, updateCityGate } from '../world/city/cityGate.js';   // AUDIT 64 F14: DaggerfallCityGate
-import { staticBuildingBox, staticBuildingWorldAabb } from '../world/staticBuildings.js';   // AUDIT 64 F11: RMBLayout's StaticBuilding array
+import { createBuildingCenterLookup, staticBuildingBox, staticBuildingWorldAabb } from '../world/staticBuildings.js';   // AUDIT 64 F11: RMBLayout's StaticBuilding array
 import { collectExteriorNpcs, exteriorNpcRecord } from '../characters/exteriorNpcs.js';
 import { createStandingHorses, isStandingHorseFlat } from '../world/standingHorses.js';   // STAND-HORSE: the location's town horses as the 3D horse
 import { isStandFlat, standFlatId, standFlatRecord } from '../world/standFlats.js';   // STAND-FLAT: a town horse and a person's flat no StaticNPC holds, a batch each   // C2 / AUDIT 26: RMBLayout's street StaticNPCs
@@ -257,6 +260,7 @@ import {
 import { ROTOR_HUB, rotorPhase, advanceRotor, mountRotor, MILL_SOUND, millSoundPosition } from '../world/windmills.js';   // WM4c: and the hum
 import { BODY } from '../world/windmillMesh.js';   // WM2d: the tower, for the collider
 import { remapSubMeshes } from '../world/texRemap.js';   // WM3: the one climate/dungeon remap seam
+import { standaloneTownHills } from '../world/townHillFinishes.js';
 import { isEnhanced, isEnhancedPlus } from '../systems/uiSkin.js';
 import { getPref } from '../systems/uiPrefs.js';   // WATER1: the water's switch
 import { monsterVolume } from '../systems/monsterVolume.js';   // MONSTER-VOL: a monster's pain cry rides the Audio tab's Monster Volume
@@ -282,7 +286,7 @@ import { gridValueAt } from '../world/terrain/terrainSurface.js';   // SNOWFALL1
 import { BODY_CAPSULE_RADIUS } from '../systems/spellcast.js';   // SNOWFALL1: a foe's controller, as its track's width reads it
 import { windfallResponse } from '../systems/windfall.js';   // WINDFALL1: a flora batch's share of the mod's lean
 import { createWindAudio, windSoundOn } from '../systems/wind/windAudio.js';   // WIND3: the wind, heard
-import { PrecipitationRenderer, precipWarmStep } from '../render/precipitation.js';
+import { PrecipitationRenderer, precipWarmStep, SHELTER_REACH_M } from '../render/precipitation.js';
 import { warmPrograms } from '../render/warmPrograms.js';
 import { setWeather, setHeardWeather, heardWeather, fallingWeather, currentWeather, currentWeatherRaw, tickWeather, weatherJumpStamp, sampleWeatherField, weatherCrossingStamp, currentFieldCells, currentWeatherIntensity, currentCloudBase, currentWindApproach, currentMapSystems, sampleWeatherIndoors, weatherArrivalStamp, mapGround } from '../systems/weather/weatherSim.js';   // W1: the live weather state; WEATHER2b: the field; WEATHER3b: the map's intensity; WEATHER3c: its sky and wind
 import { createDistantStorms, thunderSourceAt, THUNDER_SOURCE_M } from '../systems/distantStorms.js';   // WEATHER3d: the storms at a distance
@@ -451,6 +455,7 @@ export async function bootExterior(canvas, renderer, params, status) {
   }
   const climateBase = dfLocation.climate.climateType;
   // FS-slice: the location's raw CLIMATE.PAK index (the snow gate reads it)
+  const watchColors = dfLocation.mapTableData?.mapId == null ? null : textSeed(String(dfLocation.mapTableData.mapId));
   const _locPixel = longitudeLatitudeToMapPixel(dfLocation.mapTableData.longitude, dfLocation.mapTableData.latitude);
   const locClimateIndex = maps.getClimateIndex(_locPixel.x, _locPixel.y);
   const footsteps = new FootstepMachine();
@@ -500,6 +505,8 @@ export async function bootExterior(canvas, renderer, params, status) {
   }
   status(`loading ${modelIds.size} models`);
   await Promise.all([...modelIds].map((id) => getGpuMesh(id)));
+  const townHills = isEnhanced() ? await standaloneTownHills(modelIds, groundArchive, pipeline, dfmodGroundLayers) : null;
+  const hillArt = id => townHills?.get(id)?.hill ?? drawnHillStandIn(id);
   // Climate swap table over every submesh, exactly as the world's
   // per-pixel pass: pixels from the swapped archive, UVs from the
   // original (verbatim MaterialReader.ChangeClimate; missing-record
@@ -694,7 +701,7 @@ export async function bootExterior(canvas, renderer, params, status) {
     if (pn._mwLook !== undefined) return pn._mwLook;
     const dict = townTalk.factionDict ?? null;
     if (!dict) return null;   // never before the faction table: asked again
-    return personLook(pn, staticNpcData(pn, { getFaction: (id) => dict.get(id) ?? null, raceOfCurrentRegion: () => REGION_RACES[dfLocation.regionIndex] + 1 }), dict.get(pn.factionID) ?? null);
+    return personLook(pn, staticNpcData(pn, { getFaction: (id) => dict.get(id) ?? null, raceOfCurrentRegion: () => REGION_RACES[dfLocation.regionIndex] + 1 }), dict.get(pn.factionID) ?? null, null, standFigureCtx.flats?.getFlatData(pn.textureArchive, pn.textureRecord));
   };
   collider.cover = createCoverIndex();   // TACT1: the location's solid flats are cover, with the switch on
   let colliderTris = 0;
@@ -719,6 +726,7 @@ export async function bootExterior(canvas, renderer, params, status) {
    *  tests these against the activation ray's hit point and, on a hit,
    *  runs ActivateBuilding (:340-361). */
   const staticBuildings = [];
+  const nearbyBuildingCenters = createBuildingCenterLookup();
   // AMBIENT-LIFE (world.js's twin): the bench's one town on its flat ground, its water its tilemap's - no floating origin
   const ambientLife = createAmbientLifeHost({ gl: renderer.gl, enhanced: !!sky.enhanced, world: benchWorld((x, z) => collider.heightAt(x, z), (x, z) => tileUnder(x, z), collider, () => staticBuildings.map((b) => b.aabb)) });
   const animalAmbience = createAnimalAmbience(audio, () => ambientAnimals);
@@ -744,13 +752,14 @@ export async function bootExterior(canvas, renderer, params, status) {
       // NOTICE-PANEL: a town's board (RMBLayout's standalone 41739) does not stand. FLAGGED: the bench stands no town panel.
       // It runs no account service and no rumour mill, the panel's two halves (scenes/townPanelHost.js)
       if (isBulletinBoard(placed.modelIdNum)) continue;
-      const mesh = gpuMeshes.get(placed.modelIdNum);
+      const visualId = townHills?.get(placed.modelIdNum)?.modelId ?? placed.modelIdNum;
+      const mesh = gpuMeshes.get(visualId);
       if (!mesh) continue;
       const matrix = multiply(originMatrix, placed.matrix);
       if (WATER_SOURCE_MODELS.includes(placed.modelIdNum)) springs.push({ pos: [matrix[12], matrix[13], matrix[14]], dry: false });   // SURV3: a trough
-      const cpu = cpuModels.get(placed.modelIdNum);
-      const entry = { mesh, matrix, order: placed.modelIdNum, box: transformedAabb(archAabb(placed.modelIdNum, cpu.positions), matrix) };   // EV3; EV6: sort key
-      if (isClimateFreeModel(placed.modelIdNum)) entry.texRemap = NO_CLIMATE_REMAP;   // ARENA1: never the location's swap table
+      const cpu = cpuModels.get(visualId);
+      const entry = { mesh, matrix, order: placed.modelIdNum, box: transformedAabb(archAabb(visualId, cpu.positions), matrix) };   // EV3; EV6: sort key
+      if (isClimateFreeModel(visualId)) entry.texRemap = NO_CLIMATE_REMAP;   // ARENA1: never the location's swap table
       drawList.push(entry);
       // AUDIT 64 F11: the StaticBuilding for this subrecord, if this is
       // its first LOADED model (RMBLayout.cs:866-882).
@@ -775,11 +784,11 @@ export async function bootExterior(canvas, renderer, params, status) {
       // ticks below.
       const bucketKey = isCityGate(placed.modelIdNum)
         ? `gate:${b.dfBlock.index}:${placed.recordIndex}:${cityGates.length}` : 'world';
-      collider.addMesh(bucketKey, cpu.positions, cpu.indices, matrix, null, null, false, sightMarksOf(placed.modelIdNum, cpu));   // SIGN-PASS: a sign's board met by every ray, by no body
+      collider.addMesh(bucketKey, (cpu.collision ?? cpu).positions, (cpu.collision ?? cpu).indices, matrix, null, null, false, sightMarksOf(placed.modelIdNum, cpu.collision ?? cpu));   // SIGN-PASS: a sign's board met by every ray, by no body
       if (isCityGate(placed.modelIdNum)) {
         cityGates.push({ gate: makeCityGate(placed.modelIdNum), entry, matrix, bucketKey });
       }
-      colliderTris += cpu.indices.length / 3;
+      colliderTris += (cpu.collision ?? cpu).indices.length / 3;
       // Building models expose their static doors for E-transitions
       // (P7: the world's registry shape; matrices are already
       // world-space, so entries feed the machine unshifted).
@@ -849,9 +858,9 @@ export async function bootExterior(canvas, renderer, params, status) {
     // FIELD BUGS 2026-10-04d CROPS: a crop field's batch reads the location's climate and keeps a metre off the block's
     // solids - the models this host drew and collided just above (IsOverlapping)
     const fieldSolids = blockSolids(b.layout.models, (m) => (m.enhancedOnly && !isEnhanced()) || !gpuMeshes.get(m.modelIdNum) ? null : cpuModels.get(m.modelIdNum));
-    const blockFlats = collectBlockFlats(b.dfBlock, natureArchive, { climateIndex: locClimateIndex, solid: fieldSolids }), hillSeat = blockHillSeat(b.layout.models);   // TREES-SEATED: the block's hills as the port draws them, null for none of ours
+    const blockFlats = layoutTownFlats(b.dfBlock, collectBlockFlats(b.dfBlock, natureArchive, { climateIndex: locClimateIndex, solid: fieldSolids }), fieldSolids), hillSeat = blockHillSeat(b.layout.models, hillArt);
     // FIELD BUGS 2026-10-13e HILL-SEAT: the pads under what the author stood on those hills (laid into the seat, so the trees below stand on them too) - drawn and solid for the scene's life, as every model of this host's one location is (it never unloads it; the pipeline pins the fixed city for good)
-    const hillPatch = blockHillPatch(hillSeat, b.layout.models, (m) => ((m.enhancedOnly && !isEnhanced()) || !gpuMeshes.get(m.modelIdNum) ? null : cpuModels.get(m.modelIdNum)));
+    const hillPatch = blockHillPatch(hillSeat, b.layout.models, (m) => ((m.enhancedOnly && !isEnhanced()) || !gpuMeshes.get(m.modelIdNum) ? null : cpuModels.get(m.modelIdNum)), hillArt);
     if (hillPatch) { drawList.push({ mesh: renderer.createMesh(hillPatch), matrix: originMatrix, order: -2, box: transformedAabb(localAabb(hillPatch.positions), originMatrix) }); collider.addMesh('world', hillPatch.positions, hillPatch.indices, originMatrix); colliderTris += hillPatch.indices.length / 3; }
     const _people = new Set(collectExteriorNpcs(blockFlats));   // AUDIT TACT B3: the street's people are no cover (the streamed world's never are)
     for (const flat of blockFlats) {
@@ -866,7 +875,7 @@ export async function bootExterior(canvas, renderer, params, status) {
       // the WHOLE list: DFU still hands an editor flat with a non-zero
       // FactionID its StaticNPC/QuestMachine hookup - only the renderer
       // is off.
-      if (flat.editor) continue;
+      if (flat.editor || flat.hiddenStreetLantern) continue;
       // MWNPC8c: a PERSON stands ALONE - a batch of their own, minted with their identity in the NPC pass below - so their
       // Morrowind body can take their place; every other flat groups as it did (AUDIT TACT B3: and a person is no cover,
       // their batch making none)
@@ -875,8 +884,9 @@ export async function bootExterior(canvas, renderer, params, status) {
       if (!_people.has(flat) && isStandFlat(flat.archive, flat.record)) locStandFlats.push({ archive: flat.archive, record: flat.record, x: flat.x + b.originX, y: flat.y, z: flat.z + b.originZ });
       else if (!_people.has(flat)) {
         const key = drawnFlat(flat.archive, flat.record).join('_');   // NUDE-FLATS: base-anchored, so the stand-in stands where the figure did
-        if (!flatGroups.has(key)) flatGroups.set(key, []);
-        flatGroups.get(key).push(streetLanternCenter(flat, [flat.x + b.originX, hillSeat && isNatureArchive(flat.archive) ? seatNatureFlat(hillSeat, flat.x, flat.z, NATURE_FLATS_Y) : flat.y, flat.z + b.originZ]));   // TREES-SEATED: on the plane or a drawn mound (this host's ground is the plane)
+        const group = cropFlatKey(flat.archive, flat.record, flat.x + b.originX, flat.z + b.originZ, key);
+        if (!flatGroups.has(group)) flatGroups.set(group, []);
+        flatGroups.get(group).push(markStreetLanternCenter(flat.archive, flat.record, [flat.x + b.originX, hillSeat && isNatureArchive(flat.archive) ? seatNatureFlat(hillSeat, flat.x, flat.z, NATURE_FLATS_Y) : flat.y, flat.z + b.originZ], flat.yaw));   // TREES-SEATED: on the plane or a drawn mound (this host's ground is the plane)
       }
       // A4: every archive-201 town animal is an audio source
       // (AddAnimalAudioSource on RMB flats, verbatim).
@@ -902,7 +912,7 @@ export async function bootExterior(canvas, renderer, params, status) {
     // walker crosses it (the streaming host's townWalkShut; this bench stands no terrain mask)
     cityNav.setBlockData(b.x, b.y, wallLaidBytes(dfLocation, b.x, b.y, b.dfBlock.rmbBlock.fldHeader.autoMapData),
       (tx, ty) => srcTiles[tx][ty].textureRecord, { enhancedWater: waterSwitchOn() });
-    for (const light of collectCityLights(b.dfBlock, lightSize)) {
+    for (const light of layoutTownLights(blockFlats, collectCityLights(b.dfBlock, lightSize))) {
       const l = { x: light.x + b.originX, y: light.y, z: light.z + b.originZ };
       cityLights.push(placeStreetLight(light, l));
       // HEARTH1: the town's braziers and fire bowls, split off the same
@@ -1020,22 +1030,20 @@ export async function bootExterior(canvas, renderer, params, status) {
   let _townOnWater = false;   // the player's feet in the town's water this frame (the footsteps' own answer)
   const townGrid = waterOn ? flatGrid(loc.width * GROUND_TILE_DIM, loc.height * GROUND_TILE_DIM, GROUND_OFFSET * 0.025, RMB_SIDE / GROUND_TILE_DIM) : null;
   const townBed = townGrid ? waterBedOf(townGrid, tilemapBytes, { tileDim: tilemapDim, width: loc.width * GROUND_TILE_DIM, height: loc.height * GROUND_TILE_DIM }) : null;
-  const groundSurface = townGrid ? renderer.createTerrainSurface((townBed?.ground ?? townGrid).positions, (townBed?.ground ?? townGrid).normals, townGrid.indices) : (() => {
-    const gy = GROUND_OFFSET * 0.025;
-    const gw = loc.width * RMB_SIDE;
-    const gh = loc.height * RMB_SIDE;
-    const positions = new Float32Array([0, gy, 0, gw, gy, 0, 0, gy, gh, gw, gy, gh]);
-    const normals = new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]);
-    const indices = new Uint32Array([0, 2, 3, 0, 3, 1]);
-    return renderer.createTerrainSurface(positions, normals, indices);
-  })();
+  const snowOrigin = getLocationTerrainTileOrigin(dfLocation);
+  const townSurfaceGrid = townGrid ?? flatGrid(loc.width * GROUND_TILE_DIM, loc.height * GROUND_TILE_DIM, GROUND_OFFSET * .025, RMB_SIDE / GROUND_TILE_DIM);
+  const townSurfaceGround = townBed?.ground ?? townSurfaceGrid;
+  const groundSurface = renderer.createTerrainSurface(townSurfaceGround.positions, townSurfaceGround.normals, townSurfaceGrid.indices, null, null, {
+    bytes: tilemapBytes, tileDim: tilemapDim, width: loc.width * GROUND_TILE_DIM, height: loc.height * GROUND_TILE_DIM,
+    originX: _locPixel.x * 128 + snowOrigin.x, originZ: -_locPixel.y * 128 + snowOrigin.y,
+  });
   const identityMatrix = trs(0, 0, 0, 0, 0, 0);
   // SNOWFALL1 (world.js's twin note): THE TOWN'S SNOW - its one tile is its map pixel's 128 x 128, the town's tiles
   // laid where the streamed world lays them (TerrainHelper.GetLocationTerrainTileOrigin) and nothing past them (this
   // host draws no ground there: bare), on the flat ground DFU lays and the bed WATER-NEXT carves under its water. No
   // floating origin; no road but the town's own paving (authored ground, never Basic Roads'); its one location the
   // settlement.
-  const snowOrigin = getLocationTerrainTileOrigin(dfLocation), snowTileUnits = RMB_SIDE / GROUND_TILE_DIM;   // TILE_WORLD's law (below)
+  const snowTileUnits = RMB_SIDE / GROUND_TILE_DIM;   // TILE_WORLD's law (below)
   const snowW = loc.width * GROUND_TILE_DIM, snowH = loc.height * GROUND_TILE_DIM;
   const snowTileMap = new Uint8Array(128 * 128);
   for (let ty = 0; ty < snowH; ty++) for (let tx = 0; tx < snowW; tx++) snowTileMap[(snowOrigin.y + ty) * 128 + snowOrigin.x + tx] = tilemapBytes[tx + ty * tilemapDim];
@@ -1171,7 +1179,7 @@ export async function bootExterior(canvas, renderer, params, status) {
   // (no terrain nature: DFU's terrain variety is never theirs), one set in world space (this host has no floating origin).
   // The season is installed once, before the flats (above), and this host holds its handles for its life.
   const lowPolyTrees = modSetting('low-poly-trees', 'Enabled') && params.get('trees') !== 'off' ? createLowPolyTrees({
-    renderer, getTexture,
+    renderer, getTexture, villageTrees: true,
     seasonal: seasons ? { key: (a) => (seasons.lookup(a, 1) ? `s${seasons.installedSeason}.${seasons.generation}` : ''), picture: (a, r) => seasons.lookup(a, r)?.texture ?? null, generation: () => seasons.generation } : null,   // AUDIT LPT C2: the season only where it re-skins the tree's own archive (world.js)
   }) : null;
   const lptHandles = [], lptGroups = [], lptSway = new Map(), lptWindfall = new Map();   // WINDFALL1: and its share under Windfall's law
@@ -1563,7 +1571,6 @@ export async function bootExterior(canvas, renderer, params, status) {
   preloadInventoryArt({ renderer, fetchBytes, palette });   // U8d: INVE00I0/01I0 warm at boot
   preloadSpellbookArt({ renderer, fetchBytes, palette })   // U42: SPBK00I0/01I0 + the ICON/MASK sheets warm at boot
     .catch((e) => console.warn('[spellbook] classic spellbook art unavailable:', e?.message ?? e));
-  preloadChargenArt({ renderer, fetchBytes, palette });   // U10: CHAR0*/PICK00/TMAP00 warm at boot
   preloadMessageBoxArt({ renderer, fetchBytes, palette });   // U11: SPOP/BUTTONS warm at boot
   preloadPaperDollArt({ renderer, fetchBytes, palette, getTexture });   // U8f/U8g: SCBG/BODY/FACE + the item-record pipeline (town context; Breton male 0 is the PRE-chargen default, reloaded on the chosen identity)
   // S3d retired the dagger seed outright: systems/startingGear.js is
@@ -1682,6 +1689,7 @@ export async function bootExterior(canvas, renderer, params, status) {
     // dependency already attached (careers, SPELLS.STD, the biography
     // question sets), so a host cannot forget one. Three separate bugs
     // came from hosts wiring these by hand.
+    preloadChargenArt({ renderer, fetchBytes, palette });
     createChargenFlow(fetchBytes).then(({ flow, spellsByIndex: sbi }) => {
       spellsByIndex = sbi;   // M2
       townTalk.showOverlay(createChargenWindow(flow, {
@@ -2010,6 +2018,7 @@ export async function bootExterior(canvas, renderer, params, status) {
     feet: detectFeet,
   });
   const cityGuards = createCityGuards({
+    watchTown: () => dfLocation.mapTableData?.mapId ?? null,
     renderer, collider, fetchBytes, getTexture, uploadRecordFrame, playerEntity, audio, hitEffects,
     playerWeaponSheathed: () => !!weaponRig.playerWeapon.sheathed,   // AUDIT 24 (wave 42): pacification's drawn-weapon penalty
     shake: (k) => betterAmbience.weaponKick(k),   // AUDIT TELL H6: my blow that staggers a watchman kicks the camera
@@ -5840,7 +5849,7 @@ export async function bootExterior(canvas, renderer, params, status) {
     renderer.setMoonlight(moonNow);
     renderer.setLighting(
       withMoonAmbient(exteriorAmbient(minute, getFloat('Enhancements', 'NightAmbientLightScale', 0, 1), wxNow.sun), moonNow), sunScale(minute) * wxNow.sun * flash * sky.sunFactor(),   // ES1d: the cloud in front of the sun takes the KEY light (never the ambient - the sky still lights the ground); WX2: the scale is the front's
-      new Float32Array(SUN_RIG_COLOR));
+      new Float32Array(SUN_RIG_COLOR), null, sky);
     // R12: the player-following indirect point light (SunlightRig) -
     // intensity x the daylight curve, weather-dimmed with the rig,
     // off at night; positioned at the player (the eye here - the
@@ -6018,62 +6027,64 @@ export async function bootExterior(canvas, renderer, params, status) {
     // host mounts no bow-armed pool", which stopped being true with the
     // encounter mount above, and an archer's shaft would have flown
     // through the player for ever. world.js:"DW-D: UnderwaterPresentationEffects.SuppressPlayerIndirectLight" is the shape.
-    arrows.update(dt, {
-      // enemy arrows hunt only a WALKING player - the fly camera has no
-      // capsule to hit
-      playerFeet: walkMode ? player.pos : null,
-      playerHeight: player.height,   // ROAD-H tail: the contact is the LIVE capsule (crouch 0.9, ride 2.6)
-      onPlayerHit: (m) => {
-        const shooter = m.shooterFoe;
-        tallySkill(playerEntity, SKILLS.Dodging, 1);
-        const dmg = shooter && !shooter.dead ? calculateAttackDamage(shooter.entity, playerEntity, {
-          weapon: m.weapon,
-          blowInfo: m.aimed ? aimedBlowInfo(m) : null,   // TELL6d: an aimed shot's x1.4
-          onInflictPoison: (att, tgt, pt) => inflictPoison(playerEntity, pt, false, { currentMinute: Math.floor(playerTicker.ownMinutes) }),
-          say: (l) => townTalk.say(l),
-        }) : 0;
-        if (dmg > 0) {
-          hurtPlayer(playerEntity, dmg);
-          audio.playOneShot(hitSoundFor(m.weapon), PLAYER_HIT_VOLUME);   // AUDIT 58: PlayerFootsteps.cs:330-344 - volumeScale 1 on the player
-          // AUDIT 24 (wave 46): an arrow reaches the player through
-          // BowDamage -> ApplyDamageToPlayer -> SendDamageToPlayer, the
-          // same door as a blow, so it owes the flash and the cry too.
-          flashPlayerDamage(dmg);   // BA1: RemoveHealth carries the amount
-          playPlayerVoice(audio, playerPainVoice(playerEntity, dmg));
-          surfacePlayer();
-        }
-        addItem(playerEntity.items, bowDamageArrow());   // BowDamage: the arrow is recoverable from the target; MAC-N1: minted, not a bare literal
-      },
-      // AR1: the impact learns the FOES - the shaft an archer looses at
-      // another foe (MT-ii's infighting selection) lands on BowDamage's
-      // non-player arm. Both pools are candidates; the shooter is
-      // excluded inside the flight module.
-      foeTargets: exteriorFoePool().filter((t) => !t.dead && t.ai).map((t) => ({ feet: t.ai.feet, ref: t })),
-      onFoeHit: (m, t) => exteriorFoes.arrowHitFoe(m, t),
-      onPlayerArrowHitFoe: (m, t) => playerArrowHitFoe(m, t, {
-        playerEntity, playerWeapon: weaponRig.playerWeapon, playerFeet: player.pos,
-        dealDamage: (f, d) => (cityGuards.guards.includes(f)
-          ? cityGuards.hurtGuard(f, d, player.pos, m.dir, { kind: 'arrow' })   // AUDIT-39r: WeaponManager's KnockbackDirection, the missile's forward; TELL1: a shaft's weight on a wind-up
-          : exteriorFoes.damageFoe(f, d, player.pos, m.dir, { kind: 'arrow', weapon: m.weapon ?? null })),   // AUDIT FEUD 2: the bow (a metal weakness rides to a puppet's owner)   // WORLD6b-iii(e): the kind rides the hit - a puppet's owner lands the shaft (ar), as the dungeon's host has since WORLD3
-        audio, hitEffects, say: (l) => townTalk.say(l),
-        onInflictPoison: (att, tgt, pt) => (cityGuards.guards.includes(t) ? inflictPoison(tgt, pt, false, { currentMinute: Math.floor(playerTicker.ownMinutes) }) : exteriorFoes.poisonFoe(t, pt)),   // WORLD6b-iii(e): the pool's one poison door - a puppet's dose rides the hit to its owner; the watch is dosed here (the player's own)
-        // AUDIT 58: WeaponManager.cs:630's HandleAttackFromSource sits
-        // AFTER the damage fork closes (:615), so a shaft that lost the
-        // roll still enrages what it hit and wakes the area. ROAD-G G1
-        // (review): the WATCH carries the pair now
-        // (cityGuards.js:"function handleAttackFromPlayer"), so this seam ROUTES by pool exactly
-        // as `dealDamage` above it does, instead of excluding the
-        // guards - a zero-damage shaft into a pacified watchman has to
-        // reach the same door the zero-damage SWING already reaches
-        // (cityGuards.js:"damageGuard(foe, 0, playerFeet, null)"). DFU makes no pool distinction:
-        // AssignBowDamageToTarget's player arm (DaggerfallMissile.cs
-        // :660-688) calls WeaponDamage, so :630 runs for the shaft as
-        // for the swing.
-        onAttackFromPlayer: (f) => (cityGuards.guards.includes(f)
-          ? cityGuards.handleAttackFromPlayer(f, player.pos)
-          : exteriorFoes.attackFromPlayer(f, player.pos, 'arrow')),   // AUDIT WORLD6b-iii(e) A2: the pool's one door, the shaft's kind on it
-      }),
-    });
+    if (arrows.arrows.length) {
+      arrows.update(dt, {
+        // enemy arrows hunt only a WALKING player - the fly camera has no
+        // capsule to hit
+        playerFeet: walkMode ? player.pos : null,
+        playerHeight: player.height,   // ROAD-H tail: the contact is the LIVE capsule (crouch 0.9, ride 2.6)
+        onPlayerHit: (m) => {
+          const shooter = m.shooterFoe;
+          tallySkill(playerEntity, SKILLS.Dodging, 1);
+          const dmg = shooter && !shooter.dead ? calculateAttackDamage(shooter.entity, playerEntity, {
+            weapon: m.weapon,
+            blowInfo: m.aimed ? aimedBlowInfo(m) : null,   // TELL6d: an aimed shot's x1.4
+            onInflictPoison: (att, tgt, pt) => inflictPoison(playerEntity, pt, false, { currentMinute: Math.floor(playerTicker.ownMinutes) }),
+            say: (l) => townTalk.say(l),
+          }) : 0;
+          if (dmg > 0) {
+            hurtPlayer(playerEntity, dmg);
+            audio.playOneShot(hitSoundFor(m.weapon), PLAYER_HIT_VOLUME);   // AUDIT 58: PlayerFootsteps.cs:330-344 - volumeScale 1 on the player
+            // AUDIT 24 (wave 46): an arrow reaches the player through
+            // BowDamage -> ApplyDamageToPlayer -> SendDamageToPlayer, the
+            // same door as a blow, so it owes the flash and the cry too.
+            flashPlayerDamage(dmg);   // BA1: RemoveHealth carries the amount
+            playPlayerVoice(audio, playerPainVoice(playerEntity, dmg));
+            surfacePlayer();
+          }
+          addItem(playerEntity.items, bowDamageArrow());   // BowDamage: the arrow is recoverable from the target; MAC-N1: minted, not a bare literal
+        },
+        // AR1: the impact learns the FOES - the shaft an archer looses at
+        // another foe (MT-ii's infighting selection) lands on BowDamage's
+        // non-player arm. Both pools are candidates; the shooter is
+        // excluded inside the flight module.
+        foeTargets: arrowFoeTargets(exteriorFoePool()),
+        onFoeHit: (m, t) => exteriorFoes.arrowHitFoe(m, t),
+        onPlayerArrowHitFoe: (m, t) => playerArrowHitFoe(m, t, {
+          playerEntity, playerWeapon: weaponRig.playerWeapon, playerFeet: player.pos,
+          dealDamage: (f, d) => (cityGuards.guards.includes(f)
+            ? cityGuards.hurtGuard(f, d, player.pos, m.dir, { kind: 'arrow' })   // AUDIT-39r: WeaponManager's KnockbackDirection, the missile's forward; TELL1: a shaft's weight on a wind-up
+            : exteriorFoes.damageFoe(f, d, player.pos, m.dir, { kind: 'arrow', weapon: m.weapon ?? null })),   // AUDIT FEUD 2: the bow (a metal weakness rides to a puppet's owner)   // WORLD6b-iii(e): the kind rides the hit - a puppet's owner lands the shaft (ar), as the dungeon's host has since WORLD3
+          audio, hitEffects, say: (l) => townTalk.say(l),
+          onInflictPoison: (att, tgt, pt) => (cityGuards.guards.includes(t) ? inflictPoison(tgt, pt, false, { currentMinute: Math.floor(playerTicker.ownMinutes) }) : exteriorFoes.poisonFoe(t, pt)),   // WORLD6b-iii(e): the pool's one poison door - a puppet's dose rides the hit to its owner; the watch is dosed here (the player's own)
+          // AUDIT 58: WeaponManager.cs:630's HandleAttackFromSource sits
+          // AFTER the damage fork closes (:615), so a shaft that lost the
+          // roll still enrages what it hit and wakes the area. ROAD-G G1
+          // (review): the WATCH carries the pair now
+          // (cityGuards.js:"function handleAttackFromPlayer"), so this seam ROUTES by pool exactly
+          // as `dealDamage` above it does, instead of excluding the
+          // guards - a zero-damage shaft into a pacified watchman has to
+          // reach the same door the zero-damage SWING already reaches
+          // (cityGuards.js:"damageGuard(foe, 0, playerFeet, null)"). DFU makes no pool distinction:
+          // AssignBowDamageToTarget's player arm (DaggerfallMissile.cs
+          // :660-688) calls WeaponDamage, so :630 runs for the shaft as
+          // for the swing.
+          onAttackFromPlayer: (f) => (cityGuards.guards.includes(f)
+            ? cityGuards.handleAttackFromPlayer(f, player.pos)
+            : exteriorFoes.attackFromPlayer(f, player.pos, 'arrow')),   // AUDIT WORLD6b-iii(e) A2: the pool's one door, the shaft's kind on it
+        }),
+      });
+    } else pruneStuckArrows(droppedLoot);
     arrows.draw(renderer, texRemap);
     // GROUND-LAST: THE GROUND, after every opaque mesh of the town, so a
     // ground fragment under a building fails the depth test before its
@@ -6187,7 +6198,7 @@ export async function bootExterior(canvas, renderer, params, status) {
         const seat = town.seat(_livePersons.length);
         seat.person = person; seat.pos = person.pos;
         _livePersons.push(seat);
-        if (_folkOn) folkStreet.offer(folkActor(person, batch.origin, population.race), batch);   // MWNPC7: a walker offered their body
+        if (_folkOn) folkStreet.offer(folkActor(person, batch.origin, population.race, person.guard ? watchColors : null), batch);   // MWNPC7: a walker offered their body
         else batch.castOnly = false;
         personBatches.push(batch);
       }
@@ -6267,7 +6278,7 @@ export async function bootExterior(canvas, renderer, params, status) {
         precip.windV[0] = wd.windV[0]; precip.windV[1] = wd.windV[1];
         precip.windOff[0] += wd.step[0]; precip.windOff[1] += wd.step[1];
       }
-      precip.setShelters?.(staticBuildings, eye32);   // no fall under a roof
+      if (precip.enhanced) precip.setShelters?.(nearbyBuildingCenters(staticBuildings, eye32, SHELTER_REACH_M), eye32);
       precip.drawFall(precipShown, proj, view, eye32, camRight, now / 1000);   // PRECIP1: at the air's snow share
       renderer.markForeignPass();   // EV6: so did the rain
     }

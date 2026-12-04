@@ -110,8 +110,8 @@
   {
     "name": "MWNPC7-actor-allocates",
     "file": "src/characters/folkBodies.js",
-    "old": "  const a = (person._mwActor ??= {\n    id: '',\n    look: null,\n    feet: null,\n    yaw: 0,\n    moving: false,\n    running: false,\n    drawn: false,\n    swings: 0,\n    strike: 0,\n    casts: 0,\n    castRange: 0,\n    hits: 0,\n    dead: 0,\n  });",
-    "new": "  const a = {\n    id: '',\n    look: null,\n    feet: null,\n    yaw: 0,\n    moving: false,\n    running: false,\n    drawn: false,\n    swings: 0,\n    strike: 0,\n    casts: 0,\n    castRange: 0,\n    hits: 0,\n    dead: 0,\n  };",
+    "old": "const a = (person._mwActor ??= {",
+    "new": "const a = ({",
     "tests": [
       "test/characters/mwnpc7_folk.test.js"
     ]

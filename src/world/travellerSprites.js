@@ -53,7 +53,7 @@ export function classLookOf(res) {
 }
 
 /**
- * @param {{ renderer: any, getTexture: (archive: number) => Promise<any>, uploadRecordFrame: (archive: number, record: number, frame: number) => void,
+ * @param {{ renderer: any, getFlats?: () => any, getTexture: (archive: number) => Promise<any>, uploadRecordFrame: (archive: number, record: number, frame: number) => void,
  *   living?: any, laneName?: string, wantBodies?: () => boolean, makeBodies?: (() => any) | null }} deps - `living` the
  *   handle each talk target carries (`person.living.town`: the roads' refusal and noted word); MWNPC10c `laneName` the
  *   body lane's, `wantBodies` / `makeBodies` its seams
@@ -61,6 +61,7 @@ export function classLookOf(res) {
 export function createTravellerSprites({
   renderer,
   getTexture,
+  getFlats = () => null,
   uploadRecordFrame,
   living = null,
   laneName = 'roads',
@@ -279,7 +280,10 @@ export function createTravellerSprites({
     if (_ground) {
       for (const b of shown) {
         if (!b.body) continue; // CAMP-FIRE (FIELD BUGS 2026-10-11b): its flame drawn, never one of the fallen
-        if (b.look === undefined) b.look = residentLook(b, b.res, { still: !!b.flat && b.talk });
+        if (b.look === undefined) {
+          const flat = b.flat && b.talk ? getFlats()?.getFlatData(b.flat.archive, b.flat.record) : null;
+          b.look = residentLook(b, b.res, { still: !!b.flat && b.talk, caption: flat?.caption, enemy: !b.talk });
+        }
         if (!b.look) continue;
         bodiesLane.offer(
           rosterActor(b, {
@@ -291,6 +295,7 @@ export function createTravellerSprites({
             swingKey: b.swings || null,
             dead: b.flat && !b.talk ? b.roll : 0,
             drawn: !!b.unit,
+            enemy: !b.talk,
           }),
           b.batch,
         );

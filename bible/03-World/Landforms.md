@@ -43,7 +43,7 @@ from both pixels. Its inputs are world position, WOODS.WLD and the road network.
 - Detailed generation, rolling hills, varied terrain; this is not about being 1:1 with DFU (Mac). Go all out per climate
   (Mac). Mountains more pointed, sharper and taller (the owner).
 - The Features row `landforms` (Enhanced, World), on by default and forced on online; `?landforms=off` the offline kill
-  door. On the classic skin and with the row off, every height is DFU's to the bit.
+  door. In either interface, turning the row off restores DFU's heights.
 - Every height is derived on the player's machine from the player's own WOODS.WLD; the reference picture is game data
   and never enters the repository.
 - A mod's added location and a spawn never move the ground, so every client of a room stands on one.

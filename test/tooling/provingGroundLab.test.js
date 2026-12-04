@@ -7,7 +7,39 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'vite';
 import { createLabPlugin } from '../../tools/provingGround/lab/server.mjs';
+import { createShieldStudio } from '../../tools/provingGround/lab/shieldStudio.mjs';
 import { registerExteriorFoeProbe, latestExteriorFoes } from '../../src/scenes/exteriorFoeProbe.js';
+
+test('shield studio keeps separate saved transforms and sends preview edits only to the stowed slot', async t => {
+  const out = mkdtempSync(join(tmpdir(), 'shield-studio-'));
+  t.after(() => rmSync(out, { recursive: true, force: true }));
+  let run, selected, layers;
+  const studio = createShieldStudio({
+    out, page: { screenshot: async () => Buffer.from('preview') },
+    currentRun: () => run, begin: async spec => { run = spec; }, step: async () => {}, still: async () => {}, kit: async () => {},
+    body: async (method, value) => {
+      if (method === 'equipStudioShield') selected = value;
+      if (method === 'tweak') layers = value;
+      if (method === 'studioShield') return { model: selected.model, slot: 'shield-back (test)' };
+      if (method === 'studioShieldMesh') return { pivot: [0, 0, 0], pieces: [], textures: {} };
+    },
+  });
+  const { catalog } = await studio('catalog', {});
+  assert.equal(new Set(catalog.map(item => item.id)).size, 60);
+  const steel = { id: 'skyrim-steel', move: [1, 2, 3], rot: [4, 5, 6] };
+  assert.deepEqual((await studio('mesh', steel)).rig.pivot, [0, 0, 0]);
+  await studio('preview', { ...steel, view: 'side' });
+  assert.deepEqual(Object.keys(layers[0].pieces), ['shield-back (test)']);
+  await studio('save', steel);
+  const ebony = { id: 'skyrim-ebony', move: [7, 8, 9], rot: [0, 1, 0] };
+  await studio('select', ebony);
+  await studio('save', ebony);
+  await studio('save', steel);
+  const { shields } = JSON.parse(readFileSync(join(out, 'shield-user-poses.json'), 'utf8'));
+  assert.deepEqual(shields[steel.id].move, steel.move);
+  assert.deepEqual(shields[ebony.id].move, ebony.move);
+  assert.deepEqual((await studio('select', steel)).pose, shields[steel.id]);
+});
 
 test('LAB: the foe lookup returns the exact live pool, preserving spawn methods and its mutable actor list', () => {
   const pool = { foes: [], spawnFoe() { this.foes.push({ type: 0 }); } };

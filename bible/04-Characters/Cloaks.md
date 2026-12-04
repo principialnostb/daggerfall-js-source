@@ -1,15 +1,37 @@
 # Cloaks: classic placement, secondary motion, and Simply Animated Cloaks
 
-The cloth force blends continuously from walk to run as the gait weight
-changes. The idle wave runs on its own clock.
-As gait weight falls, the cloth briefly damps its residual velocity.
-Animated cloth fits its resting shape over the standing body and the
-arm poses that affect the pinned shoulders. Moving legs push the hem in
-the live solve, so deep strides do not set the standing silhouette.
+Animated cloth fits over the standing body and the arm poses that affect its pinned shoulders.
+The free upper cloth settles closer to the back. Walk and run forces blend with gait weight.
+World lighting gives the cloth a softer diffuse response across folds. Lantern shadows
+are sampled toward the light so the offset stays continuous as a fold turns.
+The simulated gait supplies the sway phase when active, with the movement clip as fallback.
+The leg layer's run weight controls the transition from walking strength to running strength.
+The stride displacement shifts both Verlet samples so it adds no second impulse on the following frame.
+Melee impulses use the blow clock and the swing direction. As movement subsides, damping
+briefly reduces the velocity carried over from the previous frame.
 
-This note documents the current implementation contract. The classic cloak path is the reference; the Simply mesh is adapted to that path rather than given an unrelated placement system.
+The live solver alternates cloth edge constraints with body and equipment contact.
+`src/formats/morrowind/mwCloakColliders.js` `constrainCloakContact` keeps free vertices between the
+back of the worn body and the front of the stowed gear. The fields use the rendered cloak's
+bind space. The cloth passes over visible hip holsters and beneath back-mounted gear.
+A final check samples face centres and points along long edges for narrow contacts with wrists and equipment.
+Where there is insufficient room, body clearance takes priority. Rigid gear is seated against the
+body at assembly time and rides its skeleton mount. The stowed shield uses workshop poses and
+adapts the inward travel to the armour clearance. Each stock shield mesh has its own placement.
+Material variants resolving to the same mesh share a placement. Orcish round shields use the
+ebony mesh and Dwarven tower shields use the steel tower mesh when their archives lack those forms.
+The clearance check follows the shield panel
+and permits the handles to nest into the back. Weapon swaps reuse the existing shield fit.
+The CPU skinner refreshes the solved cloth
+before upload. The classic static cloak keeps its fitted silhouette and equipment fit.
 
-For contact with back-mounted equipment, `src/formats/morrowind/mwCloakPhysics.js` groups the posed cloak vertices into cells in the rig’s X–Z plane. Each gear triangle visits the cells its bounds touch. The exact triangle test determines coverage, and the highest intersecting surface determines clearance. The cells are rebuilt for each pose.
+Wolf pelts use a connected hide support and attached geometric fur. Their motion filters gait
+and turning transitions, bends with melee strikes and resolves shared rear contact over a local
+grid. Joint weighting for each fully chest-bound layer uses one affine per pose.
+Contact spreads over adjacent bands and raises the hem as the hide bends. The animated pelt
+compresses between the body and the bone-mounted shield or slung weapon. The still pelt
+uses outer-surface clearance. The moving layers are skinned after deformation and before the
+render upload.
 
 ## Required behavior
 
@@ -48,48 +70,6 @@ The first divergence is the correction point. Preserve authored vertex positions
 - [ ] Check idle, walk, run, torso turn, and both arm swings.
 - [ ] Confirm missing skin bindings and unavailable physics are diagnostic-only failures, not silent model substitutions.
 - [ ] Run the focused cloak tests and inspect in-game screenshots before declaring the placement correct.
-
-## CLOAK-CONTACT and SHIELD-SEAT (2026-11-12)
-
-The owner, 2026-11-12: the animated cloak "stands very far from the back", gear slung on it "does not press
-it", and it costs frames. Read offline on the steel body (1949 cloth points): the live contact pass refitted the
-cloak to the whole body every frame, 14.4 ms, beside the cloth's own 2.2; standing still the cloth drifted 3.5 units
-off its fit and stayed there; the stowed shield stood 9.3 units behind the cloak.
-
-- The cloth met ten capsules on the live bones, in its own bind space; the per-frame refit is gone. (Replaced by
-  CLOAK-BODY below.)
-- Each free point goes a share of its way home to the fitted shape every frame
-  (src/formats/morrowind/mwCloakPhysics.js:"const MEMORY = Object.freeze(").
-- An animated cloak was fitted to four poses, a still one to eleven. (CLOAK-BODY below: both to eleven.)
-- The stowed shield sat where half its points cleared the cloak (SHIELD-SINK below). It is no longer re-tied to the
-  cloak every pose; the cloth under it is pressed in, four units at most. Its footprint is taken five times a second.
-
-Read after: 1.1 ms a frame; 0.45 units off the fit standing; nothing through the cloak in any pose of the sweep; the
-shield 1.7 units off the cloak. Seen in the lab on the woman in steel, standing and running. Open: slung weapons
-(a greatsword, a bow) still stand clear at every point; the man, other shields and the Simply mesh are not yet seen.
-All four hosts share fpArm. The port's own; OpenMW's pack swaps pre-bent meshes.
-Test: test/formats/morrowind/cloakcontact.test.js.
-
-## CLOAK-BODY and SHIELD-SINK (2026-11-13)
-
-The owner, 2026-11-13: after CLOAK-CONTACT, legs and armour came through the cloak, the walk looked worse, and the
-stowed shield sat wrong. Read offline on the steel body, moving: the capsules sat on the bones, thinner than the
-plate, and met 0-2 of 1949 points a stride. A walk sent 30 edges through, a sprint 202 (8.8 units deep). The pinned
-collar, fitted to four poses, took a pauldron on an arm swung back. Half the shield stood past the cloak, and the cloth
-came through the rest. The press read the pressed cloth, so it changed every footprint (2.38, 0.38, 2.00 units).
-
-- The cloth meets the worn pieces' own posed surface: their backmost y over each unit of the cloak's (x, z), in its
-  bind space, rounded two units sideways (src/formats/morrowind/mwCloakColliders.js:"export function cloakColliders(").
-  It costs 0.65 ms a frame.
-- Every cloak is fitted to the eleven poses
-  (src/formats/morrowind/mwCloakFit.js:"export const CLOAK_STILL_POSES = Object.freeze([").
-- The hem's shape memory is 0.015, not 0.035: the walk swing is 10.0 units again (8.6 before).
-- Over an animated cloak the shield is drawn in to 1 unit off the body, the cloth pressed 4 units at most
-  (src/formats/morrowind/mwCloakFit.js:"export const SHIELD_PRESS = 4;"). The press is read off the fitted cloth.
-
-Read after: walk and stride 0 edges through, sprint 18 (0.3 units deep); standing 0.54 off the fit; the steel shield
-4 units nearer than over a still cloak, 2.4 off the body, no cloth through it. Not yet seen in the game or the lab.
-Test: test/formats/morrowind/cloakcontact.test.js.
 
 ## Current known limitation
 

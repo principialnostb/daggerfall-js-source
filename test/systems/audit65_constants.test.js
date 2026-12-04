@@ -254,8 +254,8 @@ test('AUDIT 65 CV-2: an enemy shaft meets the player at 0.45 + 0.35, two-sided, 
 test('AUDIT 65 CV-2: EVERY player-side capsule call carries the player body, at all five sites', () => {
   // The seam is five direct calls: hostMagic's AoE arm and its enemy
   // missile contact, dungeonContext's two enemy-missile player arms, and
-  // the shared ArrowFlight the three world hosts fly (world.js:"import { inflictPoison }",
-  // exterior.js:"import { ArrowFlight, playerArrowHitFoe }", worldModes.js:"import { ArrowFlight, playerArrowHitFoe }"; the dungeon runs its own loop and
+  // the shared ArrowFlight the three world hosts fly (world.js:"const arrows = new ArrowFlight",
+  // exterior.js:"const arrows = new ArrowFlight", worldModes.js:"const interiorArrows = new ArrowFlight"; the dungeon runs its own loop and
   // takes the shared player-arrow LAW at dungeonContext.js:"import { playerArrowHitFoe }") - so
   // worldModes.js and exterior.js hold no arrow contact of their own.
   // THE FOUR HOSTS RULE: the sweep is the WHOLE of src/, not a list of

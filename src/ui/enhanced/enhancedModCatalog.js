@@ -1,8 +1,8 @@
+import { t } from '../../systems/textManager.js';
 import { emcText } from './emcLanguage.js';
 import { morrowindDataCount } from '../../scenes/dataSource.js';
 import { textureIntro } from './texturePresentation.js';
-import { animatedCloaksRequirement, extraAppearanceRequirements } from '../../systems/extraAppearance.js';
-import { wolfCloaksAvailable } from '../../characters/ownModels/wolfCloak.js';
+import { animatedCloaksRequirement } from '../../systems/extraAppearance.js';
 import { setPaperdollCustomization } from '../../systems/helmetPaperdollLooks.js';
 import { invalidatePaperDoll } from '../paperDoll.js';
 import { setInventory2D } from './inventoryPresentation.js';
@@ -46,15 +46,31 @@ function link(label,url){const a=node('a','act',label);a.href=url;a.target='_bla
 export function enhancedModCatalog({ section, render, openFiles, textureNodes, paperdollAttach, paperdollRemove, restart, rebuild }) {
   const page=node('div','emc-catalog');
   const intro=node('div','card emc-intro');
-  intro.append(node('h3',null,'Enhanced Mod Compatibility'),node('p','meta','Для модификаций на основе Morrowind обязательно подключите 3D-ресурсы в Mods & files.'),button('Открыть Mods & files',openFiles));
+  if (section !== 'textures') {
+    intro.append(node('h3',null,'Enhanced Mod Compatibility'),node('p','meta','Для модификаций на основе Morrowind обязательно подключите 3D-ресурсы в Mods & files.'),button('Открыть Mods & files',openFiles));
+  }
   if(resourcesChanged)intro.append(node('p','meta emc-pending','Изменения ресурсов применятся после перезапуска игры.'),button('Перезапустить',restart));
   if(resourceError)intro.append(node('p','meta emc-error','Хранилище ресурсов: '+resourceError));
-  page.append(intro);
+  if (intro.childNodes.length) page.append(intro);
   if(section==='bodies'){
     page.append(cosmeticsMenu(node));
     const inventory=node('div','card');
     inventory.append(node('h3',null,'Отображение инвентаря'),node('p','meta','Выберите 2D-карточку персонажа или 3D-инвентарь. В режиме 2D модели Morrowind продолжают работать в игровом мире, а персонаж и значки предметов в инвентаре остаются двумерными. Paperdoll Enhanced улучшает 2D-карточку.'),button(getPref('morrowindThirdPersonOnly')?'Инвентарь: 2D':'Инвентарь: 3D',()=>{setInventory2D(!getPref('morrowindThirdPersonOnly'));render();}));
     page.append(inventory);
+    for (const [key, title, description] of [
+      ['enhancedEnemies', 'Enhanced enemies', 'Use custom enemy models and outfits. Available Morrowind bodies stay active when disabled.'],
+      ['enhancedNpcs', 'Enhanced NPCs', 'Use custom appearances for townspeople and guards. Available Morrowind bodies stay active when disabled.'],
+    ]) {
+      const card = node('section', 'card');
+      const enabled = getPref(key) !== false;
+      const toggle = button(enabled ? 'Отключить' : 'Включить', () => {
+        setPref(key, !enabled);
+        render();
+      });
+      toggle.setAttribute('aria-pressed', String(enabled));
+      card.append(node('h3', null, t('features.' + key + '.title', title)), node('p', 'meta', t('features.' + key + '.note', description)), toggle);
+      page.append(card);
+    }
     for(const group of MOD_GROUPS){
       const box=node('section','card emc-group');
       const packs=MOD_PACKS.filter(p=>p.group===group.id);
@@ -122,7 +138,7 @@ export function enhancedModCatalog({ section, render, openFiles, textureNodes, p
     custom.append(node('h3',null,'Кастомизация paperdoll'),node('p','meta','Автор: BLOODBATH'),node('p','meta','Меняет 2D-облик предметов на карточке персонажа в инвентаре: лицо, броню в пределах её материала, одежду — любую того же типа: верх, полное облачение, низ, обувь, плащ (с учётом поднятого или опущенного капюшона), оружие и щиты в пределах их класса. Облик видите только вы: мир и другие игроки видят прежний. Работает с Paperdoll Enhanced и без него. Выберите предмет в инвентаре — вкладка «2D».'),boosts([[attachedDfmods().some((m)=>/paperdoll.*enhanced/i.test(m.title)&&m.enabled),'Paperdoll Enhanced','Перерисовывает 2D-облики в высоком разрешении (женские персонажи)']]),button(getPref('paperdollCustomization')!==false?'Отключить кастомизацию':'Включить кастомизацию',()=>{setPaperdollCustomization(getPref('paperdollCustomization')===false);invalidatePaperDoll();render();}));
     inventory.append(custom);
     const models=node('div','card');
-    models.append(node('h3',null,'Кастомизация 3D'),node('p','meta','Автор: BLOODBATH'),node('p','meta','Меняет 3D-модель предметов на вашем персонаже: броню — на любую модель Morrowind её весового класса, одежду и оружие — на модели того же типа, плюс дополнительные облики из раздела «Предметы и снаряжение», если они подключены. Облик видите только вы: другие игроки видят прежнюю модель. Выберите предмет в инвентаре — вкладка «3D».'),boosts([[modGroupReady('bodies')&&modGroupEnabled('bodies'),'Тела и руки','Better Bodies и Better Hands: броня и одежда сидят на улучшенных телах'],[[['armor','extraArmorLooks'],['weapon','extraWeaponLooks'],['cloak','extraCloakLooks']].some(([k,pref])=>getPref(pref)!==false&&!extraAppearanceRequirements(k).length),'Дополнительные облики','Комплекты снаряжения добавляют варианты во вкладку 3D']]),button(getPref('modelCustomization')===true?'Отключить кастомизацию 3D':'Включить кастомизацию 3D',async()=>{setPref('modelCustomization',getPref('modelCustomization')!==true);noteModPresentationChanged();await rebuild();render();}));
+    models.append(node('h3',null,'Кастомизация 3D'),node('p','meta','Автор: BLOODBATH'),node('p','meta','Меняет 3D-модель предметов на вашем персонаже: броню — на любую модель Morrowind её весового класса, одежду и оружие — на модели того же типа. Облик видите только вы: другие игроки видят прежнюю модель. Выберите предмет в инвентаре — вкладка «3D».'),boosts([[modGroupReady('bodies')&&modGroupEnabled('bodies'),'Тела и руки','Better Bodies и Better Hands: броня и одежда сидят на улучшенных телах']]),button(getPref('modelCustomization')===true?'Отключить кастомизацию 3D':'Включить кастомизацию 3D',async()=>{setPref('modelCustomization',getPref('modelCustomization')!==true);noteModPresentationChanged();await rebuild();render();}));
     inventory.append(models);
     const animation=button(modGroupEnabled('cloak-animation')?'Анимация плащей: включена':'Анимация плащей: выключена',async()=>{setModGroupEnabled('cloak-animation',!modGroupEnabled('cloak-animation'));await rebuild();render();});
     animation.disabled=!!animatedCloaksRequirement();
@@ -130,28 +146,32 @@ export function enhancedModCatalog({ section, render, openFiles, textureNodes, p
     models.append(requirements([[getPref('modelCustomization')===true,'Кастомизация 3D']]));
     if(!twoD)for(const anchor of paper.querySelectorAll('a')){anchor.removeAttribute('href');anchor.setAttribute('aria-disabled','true');}
 
-  } else if(section==='environment'){
-    const equipmentRequirements=()=>requirements([[getPref('modelCustomization')===true,'Кастомизация 3D включена'],[modGroupReady('bodies'),'Тела Better Bodies подключены и включены']]);
-    const toggleLook=(key,kind)=>{
-      const toggle=button(getPref(key)!==false?'Отключить':'Включить',async()=>{setPref(key,getPref(key)===false);noteModPresentationChanged();await rebuild();render();});
-      toggle.disabled=extraAppearanceRequirements(kind).length>0;
+  } else if(section==='environment' || section==='world-models'){
+    const morrowindRequirement = () => requirements([[morrowindDataCount() > 0, emcText('3D-ресурсы Morrowind подключены')]]);
+    const decorToggle = (key) => {
+      const enabled = getPref(key) !== false;
+      const toggle = button(enabled ? 'Отключить' : 'Включить', () => { setPref(key, !enabled); render(); });
+      toggle.setAttribute('aria-pressed', String(enabled));
       return toggle;
     };
-    const morrowindRequirement = () => requirements([[morrowindDataCount() > 0, emcText('3D-ассеты Morrowind подключены')]]);
-    const decorToggle = (key) => button(getPref(key) !== false ? 'Отключить' : 'Включить', () => {
-      setPref(key, getPref(key) === false);
-      render();
-    });
-    if (wolfCloaksAvailable) {
-      const cloaks=node('section','card');
-      cloaks.append(node('h3',null,'Дополнительный внешний вид плащей'),node('p','meta','Автор: BLOODBATH'),node('p','meta','Волчьи шкуры: коричневая, белая и чёрная.'),toggleLook('extraCloakLooks','cloak'),equipmentRequirements(),requirements([[!animatedCloaksRequirement() && modGroupEnabled('cloak-animation'),'Анимация плащей']]));
-      page.append(cloaks);
-    }
+    if (section === 'environment') {
     const axes=node('section','card');
     const axeToggle=button(getPref('enhancedBattleaxes')===true?'Отключить':'Включить',async()=>{setPref('enhancedBattleaxes',getPref('enhancedBattleaxes')!==true);noteModPresentationChanged();await rebuild();render();});
     axeToggle.disabled=morrowindDataCount() === 0;
     axes.append(node('h3',null,'Улучшенные секиры'),node('p','meta','Автор: BLOODBATH'),node('p','meta','Двуручные War Axe: длинные рукояти, исходные материалы и широкий хват.'),axeToggle,morrowindRequirement());
-    page.append(axes);
+      page.append(axes);
+      return page;
+    }
+    const landscape = node('section', 'card');
+    landscape.append(node('h3', null, 'Растительность и грядки'),
+      node('p', 'meta', 'Автор: SquidKamer (Low Poly Trees) · Интеграция: BLOODBATH'),
+      node('p', 'meta', 'Обновлённые деревья, кусты и растения открытого мира используют настройку «Пикселизация ландшафта». Часть растительности и грядок использует модели DFO Online.'));
+    page.append(landscape);
+    const ponds = node('section', 'card');
+    ponds.append(node('h3', null, 'Живые пруды'), node('p', 'meta', 'Автор: BLOODBATH'),
+      node('p', 'meta', 'У прудов есть объёмное дно, пологие берега и прибрежная растительность. У домов берег огибает стены. Требуется улучшенная вода.'),
+      decorToggle('enhancedPonds'), node('p', 'meta', 'Включение и отключение применяется после перезапуска игры.'));
+    page.append(ponds);
     const camp=node('div','card');
     camp.append(node('h3',null,'Объёмные источники света'),node('p','meta','Автор: BLOODBATH'),node('p','meta','Заменяет поддерживаемые источники света объёмными моделями. У горящих источников видно анимированное пламя.'),button(getPref('enhancedCampfire')!==false?'Отключить':'Включить',()=>{setPref('enhancedCampfire',getPref('enhancedCampfire')===false);render();}));
     camp.append(morrowindRequirement(), node('p','meta','Включение и отключение применяется после перезапуска игры.'));
@@ -160,36 +180,29 @@ export function enhancedModCatalog({ section, render, openFiles, textureNodes, p
     treasure.append(
       node('h3', null, 'Объёмный лут'),
       node('p', 'meta', 'Автор: BLOODBATH'),
-      node('p', 'meta', 'Заменяет поддерживаемые кучи сокровищ в подземельях объёмными моделями.'),
+      node('p', 'meta', 'Заменяет кучки сокровищ и отдельные находки в подземельях объёмными моделями, включая монеты, украшения, книги и снаряжение.'),
       morrowindRequirement(),
-      button(getPref('enhancedTreasurePiles') !== false ? 'Отключить' : 'Включить', () => {
-        setPref('enhancedTreasurePiles', getPref('enhancedTreasurePiles') === false);
-        render();
-      }),
+      decorToggle('enhancedTreasurePiles'),
     );
     page.append(treasure);
     const drops = node('section', 'card');
     drops.append(
-      node('h3', null, '3D-модели выпавших предметов'),
-      node('p', 'meta', 'Автор: BLOODBATH'),
+      node('h3', null, 'Реквизит поселений и выпавшие предметы'),
+      node('p', 'meta', 'Автор: BLOODBATH · Ресурсы Morrowind: Bethesda Game Studios'),
       node('p', 'meta', 'Выпавшие и брошенные вещи видны в мире как 3D-предметы. Для вещей без подходящей модели используется завязанный мешочек.'),
       node('p', 'meta', 'Выпадение отдельных вещей настраивается в Physical Items (demifiend000).'),
-      node('p', 'meta', 'Этот переключатель также включает 3D-модели для некоторых расставленных бочек, посуды, тары и инструментов. Некоторые предметы используют встроенные модели без ресурсов Morrowind.'),
-      morrowindRequirement(),
+      node('p', 'meta', 'Переключатель также управляет расставленной мебелью, посудой, инструментами и другими предметами в поселениях. Часть моделей встроена, остальным нужны ресурсы Morrowind.'),
       decorToggle('enhancedGroundLoot'),
     );
     page.append(drops);
     const props = node('section', 'card');
     props.append(
-      node('h3', null, 'Улучшенные предметы декора'),
-      node('p', 'meta', 'Автор: BLOODBATH'),
-      node('p', 'meta', 'Обновляет декор подземелий. Требуются 3D-ассеты Morrowind.'),
+      node('h3', null, '3D-декор подземелий'),
+      node('p', 'meta', 'Автор: BLOODBATH · Ресурсы Morrowind: Bethesda Game Studios'),
+      node('p', 'meta', 'Заменяет спрайты мебели, инструментов, останков и растений в подземельях. Растения используют настройку «Пикселизация ландшафта», реквизит — «Предметы и декор».'),
       morrowindRequirement(),
       node('p', 'meta', 'Чтобы увидеть все изменения, войдите в подземелье заново.'),
-      button(getPref('enhancedDungeonProps') !== false ? 'Отключить' : 'Включить', () => {
-        setPref('enhancedDungeonProps', getPref('enhancedDungeonProps') === false);
-        render();
-      }),
+      decorToggle('enhancedDungeonProps'),
     );
     page.append(props);
   } else {

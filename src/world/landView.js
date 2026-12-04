@@ -34,11 +34,10 @@
 // DFU's key capped at its own 4 - so the two lanes agree after every
 // press. The tiers now span both lanes, 1..6, because the row must be
 // able to name any value either lane can hold (an imported settings.ini
-// with TerrainDistance 2 shows 2 on the classic skin).
+// with TerrainDistance 2 shows 2 when Enhanced environments is off).
 
 import { getPref, setPref } from '../systems/uiPrefs.js';
 import { getInt, setValue, saveSettings } from '../systems/settings/settings.js';
-import { isEnhanced } from '../systems/uiSkin.js';
 import { registerFeatureLane } from '../systems/features.js'; // RF4: the row's lane is this module's
 
 export const LAND_VIEW_MIN = 1;
@@ -63,7 +62,7 @@ const clampInt = (v, lo, hi, fallback) => {
 };
 
 /** The streamed grid's radius for this boot. `enhanced` is the enhanced
- *  lane (isEnhanced() and the Enhanced environments switch); `pref` the
+ *  lane (the Enhanced environments switch); `pref` the
  *  pane's landViewDistance; `setting` DFU's Experimental/TerrainDistance
  *  as the settings store answers it (already 1..4). The 1:1 lane is
  *  DFU's number untouched. */
@@ -72,9 +71,9 @@ export function landViewDistance({ enhanced, pref, setting }) {
   return clampInt(pref, LAND_VIEW_MIN, LAND_VIEW_MAX, LAND_VIEW_DEFAULT);
 }
 
-/** Is this boot the enhanced outdoors - the enhanced skin with its
+/** Is this boot the enhanced outdoors - the game with its
  *  environments on? The world host's own question, asked once here. */
-export const enhancedOutdoors = () => isEnhanced() && !!getPref('enhancedEnvironments');
+export const enhancedOutdoors = () => !!getPref('enhancedEnvironments');
 
 /** FT2: the radius the current lane will use, off the live stores -
  *  what the world host reads at mount and what the Features row shows. */

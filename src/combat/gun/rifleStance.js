@@ -275,6 +275,7 @@ export function rifleStanceRequest(
  * the request solved by the climb rig's own solver on this frame's body. Answers the solver's fit, or null.
  */
 export function applyRifleStance(skeleton, pose, rootRef, skelMats, opts) {
-  const req = rifleStanceRequest(skeleton, skelMats(skeleton, pose, rootRef), opts);
-  return req ? applyClimbRig(skeleton, pose, rootRef, skelMats, req) : null;
+  const mats = skelMats(skeleton, pose, rootRef);
+  const req = rifleStanceRequest(skeleton, mats, opts);
+  return req ? applyClimbRig(skeleton, pose, rootRef, skelMats, req, mats) : null;
 }

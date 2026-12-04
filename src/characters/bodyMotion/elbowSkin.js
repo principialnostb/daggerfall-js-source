@@ -32,14 +32,14 @@ function helper(skeleton, side, fore) {
  * bend plane; the original forearm still carries the hand and distal skin.
  * Identity helper locals reproduce the original mesh in every ordinary pose. */
 export function bindElbowSkin(skeleton, bound) {
-  for (const batch of bound.skinned) {
-    if (!/bb[\\/]bb_skin/i.test(batch.material?.textureFile ?? '')) continue;
-    if (!/^Tri (Left|Right) (Upper Arm|Forearm|Wrist|Hand)$/i.test(batch.name)) continue;
-    const side = /Left/i.test(batch.name) ? 'L' : 'R';
+  for (const skinnedMesh of bound.skinned) {
+    if (!/bb[\\/]bb_skin/i.test(skinnedMesh.material?.textureFile ?? '')) continue;
+    if (!/^Tri (Left|Right) (Upper Arm|Forearm|Wrist|Hand)$/i.test(skinnedMesh.name)) continue;
+    const side = /Left/i.test(skinnedMesh.name) ? 'L' : 'R';
     const fore = skeleton.byName.get(`bip01 ${side.toLowerCase()} forearm`);
     const hand = skeleton.byName.get(`bip01 ${side.toLowerCase()} hand`);
     if (fore == null || hand == null) continue;
-    const source = batch.skin.bones.find((b) => b.ref === fore);
+    const source = skinnedMesh.skin.bones.find((b) => b.ref === fore);
     if (!source) continue;
     const axis = skeleton.nodes.get(hand).rest.translation,
       length2 = dot(axis, axis);
@@ -47,12 +47,12 @@ export function bindElbowSkin(skeleton, bound) {
     const indices = [],
       weights = [],
       original = Array.from(source.weights);
-    const counts = new Uint8Array(batch.positions.length / 3);
-    for (const b of batch.skin.bones)
+    const counts = new Uint8Array(skinnedMesh.positions.length / 3);
+    for (const b of skinnedMesh.skin.bones)
       for (let k = 0; k < b.indices.length; k++) if (b.weights[k] > 0) counts[b.indices[k]]++;
     for (let k = 0; k < source.indices.length; k++) {
       const v = source.indices[k],
-        p = batch.positions.slice(v * 3, v * 3 + 3);
+        p = skinnedMesh.positions.slice(v * 3, v * 3 + 3);
       const local = apply(source.invBind.a, p).map((x, i) => x + source.invBind.t[i]);
       // All twist is excluded at the crease, then introduced along the forearm.
       const t = clamp(dot(local, axis) / length2 / 0.65, 0, 1);
@@ -64,9 +64,9 @@ export function bindElbowSkin(skeleton, bound) {
     }
     if (!indices.length) continue;
     const ref = helper(skeleton, side, fore);
-    batch.skin = {
-      ...batch.skin,
-      bones: batch.skin.bones
+    skinnedMesh.skin = {
+      ...skinnedMesh.skin,
+      bones: skinnedMesh.skin.bones
         .map((b) => (b === source ? { ...b, weights: Float32Array.from(original) } : b))
         .concat({
           ...source,

@@ -117,8 +117,15 @@ const kinds = new Map([
   ['100:2', 'arm'], ['100:17', 'bones'], ['100:24', 'stake'], ['100:25', 'skull'],
 ]);
 
+const fittedRemains = new Map([
+  ['206:11', 'skeleton-hanging'], ['206:18', 'stake'],
+  ['100:18', 'ribs'], ['100:23', 'skull'], ['206:24', 'bones'], ['206:25', 'bones'],
+]);
+
+export const fittedDungeonRemains = (archive, record) => fittedRemains.get(archive + ':' + record);
+
 export function dungeonRemainsKind(archive, record) {
-  return kinds.get(archive + ':' + record) ?? null;
+  return kinds.get(archive + ':' + record) ?? fittedDungeonRemains(archive, record) ?? null;
 }
 
 export const dungeonRemainsRecords = () => [...kinds];

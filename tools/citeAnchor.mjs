@@ -52,7 +52,7 @@
 // After a merge of main into a branch that still wrote numbers: take main's side of each cite-only conflict, then run
 // --apply on the merged tree and --check; the branch's own new cites become anchors in the same pass.
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMain } from './lib/isMain.mjs';
@@ -593,19 +593,12 @@ export function citedLines(text, target, root = ROOT) {
 
 /** The docs a cite can stand in, and the code it can point at - git's tracked files, as citeShift reads them. */
 export function trackedSets(root = ROOT) {
-  const files = execFileSync('git', ['ls-files', 'bible', 'test', 'src', 'tools'], {
-    cwd: root,
-    encoding: 'utf8',
-    maxBuffer: GIT_MAX_BUFFER,
-  })
-    .split('\n')
-    .filter(Boolean);
-  const all = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8', maxBuffer: GIT_MAX_BUFFER })
-    .split('\n')
-    .filter(Boolean);
+  const files = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8', maxBuffer: GIT_MAX_BUFFER })
+    .split('\0')
+    .filter((f) => /\.(m?js|md|sh)$/.test(f) && existsSync(join(root, f)));
   return {
-    docs: files.filter((f) => /\.(js|mjs|md|sh)$/.test(f) && !SELF_DOCS.includes(f)),
-    code: all.filter((f) => /\.m?js$/.test(f)),
+    docs: files.filter((f) => /^(bible|test|src|tools)\//.test(f) && !SELF_DOCS.includes(f)),
+    code: files.filter((f) => /\.m?js$/.test(f)),
   };
 }
 

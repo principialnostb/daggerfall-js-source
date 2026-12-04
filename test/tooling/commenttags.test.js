@@ -3,13 +3,25 @@
 // without touching code.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { cleanText, isTag, isHistoryLine, historyLines } from '../../tools/commentRules.mjs';
 import { transform, KEEP_BYTES } from '../../tools/commentSweep.mjs';
 import { measure, verdict, BASELINE } from '../../tools/commentTags.mjs';
 import { sameProgram } from '../../tools/sameProgram.mjs';
 
 const base = JSON.parse(readFileSync(new URL(`../../${BASELINE}`, import.meta.url), 'utf8'));
+
+test('history counts authored sources and skips packaged desktop copies', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'dfo-comment-inputs-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const dir of ['app/lib', 'app/release/stage', 'app/release-mod/stage', 'src/release']) {
+    mkdirSync(join(root, dir), { recursive: true });
+    writeFileSync(join(root, dir, 'example.js'), '// PROF8: the reason\n');
+  }
+  assert.deepEqual(measure(root), { 'app/lib/example.js': 1, 'src/release/example.js': 1 });
+});
 
 test('HISTORY-OUT a tag is an uppercase token with a digit or a hyphen; names and rule labels are not tags', () => {
   for (const t of ['PROF8', 'DW-C', 'FB1029d', 'EG-ZP', 'TELL6', 'WORLD6a']) assert.ok(isTag(t), t);

@@ -1,5 +1,6 @@
 import { enhancedAxeRecord } from '../characters/ownModels/enhancedBattleaxe.js';
-import { noteModelDyePlayer } from './modelDye.js';
+import { isBarbarianSetModel, isBarbarianSetRecord } from '../characters/ownModels/barbarianSet.js';
+import { modelDyeOf, noteModelDyePlayer } from './modelDye.js';
 import { itemAppearanceKey } from './item/itemAppearanceKey.js';
 // MODEL-LOOKS (BLOODBATH, 2026-11-08; bible/10-UI/Enhanced-Mod-Compatibility.md "3D looks"): THE 3D LOOK OF A PIECE ON
 // THE PLAYER'S OWN BODY - the Morrowind record it is drawn as, chosen in the item card's 3D tab. Independent of the 2D
@@ -22,8 +23,8 @@ import { equipTableOf } from './equip.js';
 import { customItemClass, rriNativeMaterialValue } from './roleplayRealismItems/rriItems.js';
 import { familyOfNative } from './armorMaterials.js';
 import { drawnPiece } from '../net/appearanceLaw.js';
-import { setModelLookSource } from './modelLookSource.js';
-import { armorRowOf, armorWeightOf, armorWeightOfMaterial, armorStemOf, armorSideOf, armorLookRecords, mwArmorRecords, mwClothingRecord, DF_CLOTHING_ROWS, CLOTHING_NAME, WEREWOLF_ROBE_ID } from '../formats/morrowind/mwItemMap.js';
+import { setModelDyeSource, setModelLookSource } from './modelLookSource.js';
+import { armorRowOf, armorWeightOf, armorWeightOfMaterial, armorStemOf, armorSideOf, armorLookRecords, mwArmorRecords, mwClothingRecord, isReservedClothingLook, clothingFitsModelFamily, DF_CLOTHING_ROWS, CLOTHING_NAME, WEREWOLF_ROBE_ID } from '../formats/morrowind/mwItemMap.js';
 import { dfWeaponToMw, pickWeaponRecord, dfWeaponShape, MW_WEAPON_TYPE } from '../formats/morrowind/mwFirstPerson.js';
 import { WEAPONS } from '../characters/weapons.js';
 import { materialName } from './item/itemInfo.js';
@@ -55,13 +56,14 @@ export function modelLookOf(item) {
   const key = keyOf(item);
   if (!key) return null;
   const id = getPref(MODEL_LOOKS_PREF)?.[key];
-  return typeof id === 'string' && id ? id : null;
+  return typeof id === 'string' && id && !isReservedClothingLook(id) && !isBarbarianSetModel(id) ? id : null;
 }
 
 /** Choose a record (a choice's id) or null for the resolver's own. False when nothing changed. */
 export function setModelLook(item, id) {
   if (!item) return false;
   const want = typeof id === 'string' && id ? id : null;
+  if (want && (isReservedClothingLook(want) || isBarbarianSetModel(want))) return false;
   const key = keyOf(item, true);
   if ((getPref(MODEL_LOOKS_PREF)?.[key] ?? null) === want) return false;
   const looks = { ...(getPref(MODEL_LOOKS_PREF) ?? {}) };
@@ -79,7 +81,7 @@ const labelOf = (r) => (r.name && String(r.name).trim()) || r.id;
 /**
  * Every record the piece may be drawn as besides its own, without duplicates: [{ id, label, models }].
  * @param {any} item a piece (its group, template, material, dye)
- * @param {{ armors?: any[], clothes?: any[], weapons?: any[] } | null} catalog the rig's records (fpArm modelCatalog)
+ * @param {{ armors?: any[], clothes?: any[], weapons?: any[], clothingColour?: (record: any) => number[] | null }} catalog
  */
 export function modelLookChoices(item, catalog) {
   if (!item || !catalog) return [];
@@ -88,6 +90,7 @@ export function modelLookChoices(item, catalog) {
   const out = [];
   const seen = new Set();
   const offer = (id, label, models, records) => {
+    if (records.some(isBarbarianSetRecord)) return;
     const print = models.slice().sort().join('|');
     // Records with the same display name can still use distinct meshes.
     if (!print || seen.has(print)) return;
@@ -123,9 +126,10 @@ export function modelLookChoices(item, catalog) {
     const name = CLOTHING_NAME[piece.templateIndex];
     const row = DF_CLOTHING_ROWS[name];
     if (!row || /cloak/i.test(name)) return [];   // a cloak is the port's own model (ownClothingModels.js)
-    const own = mwClothingRecord(catalog.clothes, name, { dye: piece.dye ?? 0 }).record;
+    const own = mwClothingRecord(catalog.clothes, name, { dye: piece.dye ?? 0, colourOf: catalog.clothingColour }).record;
     if (own) seen.add(clothingPrint(own));
-    for (const c of (catalog.clothes ?? []).filter((x) => x.type === row.type && !x.enchanted && x.model && x.id !== WEREWOLF_ROBE_ID).sort(byId)) {
+    for (const c of (catalog.clothes ?? []).filter((x) => x.type === row.type && !x.enchanted && x.model && x.parts?.length &&
+      x.id !== WEREWOLF_ROBE_ID && clothingFitsModelFamily(x)).sort(byId)) {
       const print = clothingPrint(c);
       if (seen.has(print)) continue;
       seen.add(print);
@@ -149,7 +153,7 @@ export function modelLookOwnRecords(item, catalog) {
   const piece = drawnPiece(item);
   if (piece.group === 'Armor') return mwArmorRecords(catalog.armors, piece.templateIndex, piece.material ?? 0).records;
   if (piece.group === 'MensClothing' || piece.group === 'WomensClothing') {
-    const r = mwClothingRecord(catalog.clothes, CLOTHING_NAME[piece.templateIndex], { dye: piece.dye ?? 0 }).record;
+    const r = mwClothingRecord(catalog.clothes, CLOTHING_NAME[piece.templateIndex], { dye: piece.dye ?? 0, colourOf: catalog.clothingColour }).record;
     return r ? [r] : [];
   }
   if (piece.group === 'Weapons') {
@@ -199,3 +203,7 @@ function clothingPrint(c) {
 
 // The resolvers read the look through the leaf door - for the player's own pieces alone.
 setModelLookSource((item) => { const id = modelLookOf(item); return id && isPlayersOwn(item) ? id : null; });   // the cheap ask first
+setModelDyeSource((item) => {
+  const dye = modelDyeOf(itemAppearanceKey(item));
+  return dye != null && isPlayersOwn(item) ? dye : null;
+});

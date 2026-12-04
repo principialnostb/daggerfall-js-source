@@ -7,7 +7,7 @@ export async function openLab({ page, context, lab, base, out }) {
   const inject = async () => {
     await page.evaluate(() => { delete window.__pgKit; delete window.__labKit; });
     for (const file of ['../kit.js', './labKit.js']) await page.addScriptTag({ type: 'module', content: readFileSync(fileURLToPath(new URL(file, import.meta.url)), 'utf8') });
-    await page.waitForFunction(() => !!window.__pgKit && !!window.__labKit);
+    await page.waitForFunction(() => !!window.__pgKit && !!window.__labKit, null, { polling: 50 });
   };
   await inject();
   const kit = (fn, ...args) => page.evaluate(([name, values]) => window.__pgKit[name](...values), [fn, args]);

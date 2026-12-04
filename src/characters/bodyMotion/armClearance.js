@@ -20,7 +20,6 @@ const { sub, add, scale, dot, norm, len } = algebra;
  *  body's shoulders stand 21.75 units apart, its elbows hang 14 out: a hanging arm is clear, a crossed one is not. */
 export const ARM_CLEARANCE = Object.freeze({ width: 0.5, depth: 0.42, armor: 0.14, maxTurn: 0.9, step: 0.05 });
 
-/** How far out of the trunk's ellipse `p` stands (rig space: x the right, y the facing, z up; 1 on its edge). */
 /** TRUNK-SKIN: the ellipse's shortfall outweighs the skin's (a turn that clears it is taken as ARM-CLEARANCE took it),
  *  and a turn of the arm costs TURN_COST of shortfall a radian. */
 const ELLIPSE_WEIGHT = 10,
@@ -46,7 +45,6 @@ export const CLEAR_SMOOTH = Object.freeze({
   ease: Object.freeze({ still: 0.3, quick: 0.07 }),
 });
 
-const outOf = (p, c, a, b) => Math.hypot((p[0] - c[0]) / a, (p[1] - c[1]) / b);
 
 /** CLEAR THE ARMS of the trunk on a posed frame: `armor` the armour's weight 0..1 (bodyWeight.js bodyWeightOf's), `kind`
  *  the body's (bodyKindOf's: TRUNK-SKIN reads a woman's trunk for 'female'), `swinging` a blow or the return from one on
@@ -74,46 +72,37 @@ export function clearArms(
   if (!(A > 0 && Bd > 0)) return out;
   // The armour turns with the chest. Rig-space x/y only describes a facing,
   // upright body; a turned guard otherwise clears against the wrong ellipse.
-  const local = (p) => {
-    const d = sub(p, chest);
-    return [dot(d, frame.right), dot(d, frame.fwd), dot(d, frame.up)];
-  };
-  const offAxis = (p) => outOf(local(p), [0, 0, 0], A, Bd);
   const bottom = dot(sub(pelvis, chest), frame.up);
-  // TRUNK-SKIN: how far out of the trunk's own skin a point on a limb's bone stands, its limb's thickness on it (1 on the
-  // skin); the armour's pad as the ellipse's. Infinity where no trunk is (the shoulders' seam, below the hips).
-  const pad = extra;
-  const skinOut = (p, limb) => {
-    const [x, y, z] = local(p).map((v) => v / sw),
-      R = trunkRadius(kind, x, y, z);
-    return R > 0 ? Math.hypot(x, y) / (R + limb + pad) : Infinity;
+  // Evaluate each limb sample once in chest space. The ellipse search only
+  // needs the axial distances; the soft minimum also needs the skin profile.
+  let ellipse, shortfall;
+  function sample(a, aw, b, bw, limb, useEllipse, skin) {
+    const dx = a[0] * aw + b[0] * bw - chest[0];
+    const dy = a[1] * aw + b[1] * bw - chest[1];
+    const dz = a[2] * aw + b[2] * bw - chest[2];
+    const z = dx * frame.up[0] + dy * frame.up[1] + dz * frame.up[2];
+    if (!skin && (z < bottom || z > 0)) return;
+    const x = dx * frame.right[0] + dy * frame.right[1] + dz * frame.right[2];
+    const y = dx * frame.fwd[0] + dy * frame.fwd[1] + dz * frame.fwd[2];
+    if (useEllipse && z >= bottom && z <= 0) ellipse = Math.min(ellipse, Math.hypot(x / A, y / Bd));
+    if (skin) {
+      const nx = x / sw, ny = y / sw, radius = trunkRadius(kind, nx, ny, z / sw);
+      if (radius > 0) shortfall += Math.max(0, 1 - Math.hypot(nx, ny) / (radius + limb + extra));
+    }
+  }
+  const cost = (S, E, W, skin = true) => {
+    ellipse = 1;
+    shortfall = 0;
+    if (skin) sample(S, .5, E, .5, LIMB.upper, false, true);
+    sample(S, .25, E, .75, LIMB.upper, true, skin);
+    sample(E, 1, E, 0, LIMB.fore, true, skin);
+    sample(E, .75, W, .25, LIMB.fore, true, skin);
+    sample(E, .5, W, .5, LIMB.fore, true, skin);
+    return skin ? ELLIPSE_WEIGHT * (1 - ellipse) + shortfall : 1 - ellipse;
   };
-  // How deep a posed arm stands in the trunk: the ellipse's shortfall (ARM-CLEARANCE's, weighted so that a turn which
-  // clears it is taken as before) and TRUNK-SKIN's - each point's shortfall against the body's own skin, summed, so that
-  // a turn buys its way out of the breasts or the shoulder's front. A turn costs TURN_COST a radian: an arm the turn
-  // cannot free (a two-hander's hands held at the belly) is left as the clip and the carry put it, not wrung for a hair.
-  const cost = (S, E, W) => {
-    // Include the flesh between joints: a clear elbow can still leave most
-    // of the forearm inside the cuirass. Keep the fixed shoulder/wrist out.
-    const points = [
-      E,
-      add(scale(S, 0.25), scale(E, 0.75)),
-      add(scale(E, 0.75), scale(W, 0.25)),
-      add(scale(E, 0.5), scale(W, 0.5)),
-    ];
-    const trunk = points.filter((p) => local(p)[2] >= bottom && local(p)[2] <= 0);
-    const ellipse = trunk.length ? Math.min(1, ...trunk.map(offAxis)) : 1;
-    // TRUNK-SKIN: the upper arm's lower half too, at any height the trunk has - the shoulder's own seam excepted
-    const upper = [add(scale(S, 0.5), scale(E, 0.5)), add(scale(S, 0.25), scale(E, 0.75))].map((p) =>
-      skinOut(p, LIMB.upper),
-    );
-    const fore = [E, add(scale(E, 0.75), scale(W, 0.25)), add(scale(E, 0.5), scale(W, 0.5))].map((p) =>
-      skinOut(p, LIMB.fore),
-    );
-    return [1 - ellipse, [...upper, ...fore].reduce((sum, o) => sum + Math.max(0, 1 - o), 0)];
-  };
-  const total = (/** @type {number[]} */ c) => ELLIPSE_WEIGHT * c[0] + c[1];
+  let trialRotation, trialElbow, gridCosts;
   const gripped = !!(heldPoseAnatomy(pose) ?? held);
+  const paused = dt === 0 && previous && Number.isFinite(moving) && Number.isFinite(A + Bd + bottom) && frame.chest.every(Number.isFinite);
   for (const side of ['L', 'R']) {
     const b = body.bones[side];
     const S = at(mats, b.upper),
@@ -122,16 +111,32 @@ export function clearArms(
     if (!S || !E || !W) continue;
     const a = norm(sub(W, S));
     if (!(len(a) > 0.5)) continue;
+    // With no time advance, easing a finite target from zero cancels exactly.
+    // A nonzero previous turn still needs the original floating-point calculation.
+    if (paused && (previous[side] ?? 0) === 0 && S.every(Number.isFinite) && E.every(Number.isFinite) && W.every(Number.isFinite)) {
+      previous[side] = 0;
+      continue;
+    }
     const along = scale(a, dot(sub(E, S), a)),
       e0 = sub(sub(E, S), along);
-    const elbowAt = (th) => add(add(S, along), apply3(rotAxisAngle(a, th), e0));
+    const center = add(S, along);
+    const elbow = trialElbow ??= [0, 0, 0];
+    const elbowAt = th => {
+      const m = rotAxisAngle(a, th, trialRotation ??= new Float32Array(9));
+      for (let r = 0; r < 3; r++) {
+        const i = 3 * r;
+        elbow[r] = center[r] + (m[i] * e0[0] + m[i + 1] * e0[1] + m[i + 2] * e0[2]);
+      }
+      return elbow;
+    };
     // ARM-CLEARANCE's own turn first, as it always chose it: the least that clears the ellipse, or its best
     let base = 0,
-      baseD = 1 - cost(S, E, W)[0];
-    const clearOf = (th) => 1 - cost(S, elbowAt(th), W)[0];
+      baseD = 1 - cost(S, E, W, false);
+    const clearOf = (th) => 1 - cost(S, elbowAt(th), W, false);
     for (let k = 1; baseD < 1 && k * ARM_CLEARANCE.step <= ARM_CLEARANCE.maxTurn + 1e-9; k++) {
       let done = false;
-      for (const th of [k * ARM_CLEARANCE.step, -k * ARM_CLEARANCE.step]) {
+      for (let sign = 1; sign >= -1; sign -= 2) {
+        const th = (sign * k) * ARM_CLEARANCE.step;
         const d = clearOf(th);
         if (d > baseD + 1e-6) {
           baseD = d;
@@ -160,43 +165,47 @@ export function clearArms(
     // only while it swings - a blow, or the carry's return from one (SKIN_TURN_HELD): the hand kept on the hilt, the turn
     // wrings the wrist's and the elbow's skin, which ARM-ANATOMY's pins hold through the walks and the runs. A held guard
     // standing in the breasts is the carry's to place, not this.
-    let best = base,
-      bestC = total(cost(S, elbowAt(base), W));
     const reach = !gripped ? SKIN_TURN : swinging ? SKIN_TURN_HELD : 0;
-    for (let k = 1; bestC > 1e-9 && k * ARM_CLEARANCE.step <= reach + 1e-9; k++) {
-      for (const th of [base + k * ARM_CLEARANCE.step, base - k * ARM_CLEARANCE.step]) {
-        if (Math.abs(th) > ARM_CLEARANCE.maxTurn + 1e-9) continue;
-        const c = total(cost(S, elbowAt(th), W)) + TURN_COST * Math.abs(th - base);
-        if (c < bestC - 1e-6) {
-          bestC = c;
-          best = th;
-        }
-      }
-    }
-    if (reach > 0 && bestC > 1e-9) {
+    const baseCost = reach > 0 ? cost(S, elbowAt(base), W) : 0;
+    let best = base;
+    if (baseCost > 1e-9) {
       // CLEAR-SMOOTH: not the one best turn but every turn in reach weighted by how near the best it is (a soft minimum,
       // `temperature` in the cost's units) - where two ways out of the skin cost alike the turn stands between them, and
       // as one closes its weight goes and the turn flows to the other, where the best leapt
       const lo = Math.max(base - reach, -ARM_CLEARANCE.maxTurn),
         hi = Math.min(base + reach, ARM_CLEARANCE.maxTurn);
-      const ths = [],
-        cs = [];
+      const costs = gridCosts ??= new Float64Array(Math.ceil(2 * Math.max(SKIN_TURN, SKIN_TURN_HELD) / CLEAR_SMOOTH.grid) + 2);
+      let count = 0, cMin = Infinity;
       for (let th = lo; th <= hi + 1e-9; th += CLEAR_SMOOTH.grid) {
-        ths.push(th);
-        cs.push(total(cost(S, elbowAt(th), W)) + TURN_COST * Math.abs(th - base));
+        const c = cost(S, elbowAt(th), W) + TURN_COST * Math.abs(th - base);
+        costs[count++] = c;
+        cMin = Math.min(cMin, c);
       }
-      const cMin = Math.min(...cs),
-        T = CLEAR_SMOOTH.temperature;
-      let sw = 0,
-        st = 0;
-      for (let i = 0; i < ths.length; i++) {
-        const w = Math.exp(-(cs[i] - cMin) / T);
+      const T = CLEAR_SMOOTH.temperature;
+      let sw = 0, st = 0;
+      for (let i = 0, th = lo; i < count; i++, th += CLEAR_SMOOTH.grid) {
+        const w = Math.exp(-(costs[i] - cMin) / T);
         sw += w;
-        st += w * ths[i];
+        st += w * th;
       }
       // taken as far as the clearance's own turn is worse than the best: an arm best left where it is stays exactly there
-      const g = 1 - Math.exp(-(total(cost(S, elbowAt(base), W)) - cMin) / T);
+      const g = 1 - Math.exp(-(baseCost - cMin) / T);
       if (sw > 0) best = base + (st / sw - base) * Math.max(0, Math.min(1, g));
+      else {
+        // A weighted turn supersedes the coarse choice. Every coarse step pays a
+        // positive penalty above the cutoff, so only an invalid grid needs it.
+        let bestC = baseCost;
+        for (let k = 1; bestC > 1e-9 && k * ARM_CLEARANCE.step <= reach + 1e-9; k++) {
+          for (const th of [base + k * ARM_CLEARANCE.step, base - k * ARM_CLEARANCE.step]) {
+            if (Math.abs(th) > ARM_CLEARANCE.maxTurn + 1e-9) continue;
+            const c = cost(S, elbowAt(th), W) + TURN_COST * Math.abs(th - base);
+            if (c < bestC - 1e-6) {
+              bestC = c;
+              best = th;
+            }
+          }
+        }
+      }
     }
     // CLEAR-SMOOTH: standing, the turn eased slowly; walking or in a blow, quickly
     const tau = swinging
@@ -264,12 +273,4 @@ function refine(f, lo, hi, max) {
     }
   }
   return (a + b) / 2;
-}
-/** A row-major 3x3 applied to a column vector. */
-function apply3(m, v) {
-  return [
-    m[0] * v[0] + m[1] * v[1] + m[2] * v[2],
-    m[3] * v[0] + m[4] * v[1] + m[5] * v[2],
-    m[6] * v[0] + m[7] * v[1] + m[8] * v[2],
-  ];
 }

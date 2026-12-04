@@ -2,7 +2,7 @@
   {
     "name": "PEERDECODE-layered-strips-on-this-thread",
     "file": "src/net/peer/peerRiders.js",
-    "old": "{ ...strips, picture: decodeServedPng }",
+    "old": "{ ...strips, picture: decodeServedPng, basePicture: decodeServedPng }",
     "new": "{ ...strips }",
     "tests": [
       "test/net/peer/peerdecode.test.js"

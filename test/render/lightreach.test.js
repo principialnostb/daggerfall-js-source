@@ -267,13 +267,22 @@ test('LIGHT-REACH LR5: THE PASS\'S FAR TIER on a long street - the nearest WL_MA
   const ups = log.filter((c) => c[0] === 'bufferSubData');
   assert.ok(ups.some((c) => c[2] === 0 && c[5] === pass.farCount * WL_VEC4 * 4) && ups.some((c) => c[2] === WL_FAR_MAX * WL_VEC4 * 16 && c[4] === h && c[5] === 8), 'the far block: the rows written, and its two words');
   // by day the rooms are dark; in a building's frame the sun comes through, near only
+  assert.ok(pass._pool.some(c => c.s) && pass._farPool.some(c => c.s), 'the active street has both candidate tiers');
   assert.equal(run(2000, { lamp: null }), 0, 'by day: none');
+  assert.ok(pass._pool.every(c => !c.s && !c.ap && !c.t && !c.mask));
+  assert.ok(pass._farPool.every(c => !c.s && !c.sub && !c.t && !c.row && !c.mask));
   assert.equal(pass.farCount, 0);
   assert.equal(pass.farSpace.total, 0, 'and an empty band: no cell lists last night\'s rows');
   pass.note({ wl: [{ key: 'm', ap: sub.ap, cells: sub.cells }] }, identity(), null, 'inside', 2000);
   pass.setOutside({ at: 2000, sunDir: [0, 0.6, -0.8], sunColor: [1, 1, 1], sunScale: 1, moonDir: [0, -1, 0], moonColor: [0, 0, 0], moonScale: 0, sky: [0.4, 0.4, 0.4] });
   pass.frame({ kind: 'inside', eye, view, proj, now: 2000, glass: () => 'glass' });
   assert.equal(pass.farCount, 0, 'no rows indoors');
+  const streetMesh = pass.sources.street.keys().next().value;
+  run(2016);
+  assert.ok(pass._pool.some(c => c.s) && pass._farPool.some(c => c.s), 'windows return after dark');
+  pass.forget(streetMesh);
+  assert.ok(pass._pool.every(c => !c.s && !c.ap && !c.t && !c.mask));
+  assert.ok(pass._farPool.every(c => !c.s && !c.sub && !c.t && !c.row && !c.mask), 'unloading needs no later lighting frame to release its references');
   assert.ok(WL_FAR_MAX <= 255, 'a list entry is one byte');
   assert.ok((WL_FAR_MAX * WL_VEC4 + 2) * 16 <= 16384, 'the far block fits the 16 KB every WebGL2 block may hold');
   assert.notEqual(WL_FAR_UBO_BINDING, WL_UBO_BINDING);
@@ -320,8 +329,12 @@ test('LIGHT-REACH LR8 (AUDIT LIGHT-REACH S2): A SURFACE TURNED FROM THE LIGHT TA
   for (const fs of [EL_MESH_FS, EL_TERRAIN_FS, EL_CHAR_FS, EL_DECAL_FS]) {
     const loop = fs.slice(fs.indexOf('vec3 elPointLitWet('), fs.indexOf('vec3 elPointLit(vec3 wp, vec3 n) {'));
     const at = (t) => loop.indexOf(t);
-    const skip = at('if (dot(n, Ln) <= 0.0) continue;'), range = at('if (d >= uPointLights[i].w) continue;'), taps = at('int k = uCasterOf[i];');
-    assert.ok(range > 0 && skip > range && taps > skip, 'after the range test, before the caster');
+    const facing = at('float facing = dot(n, Ln);');
+    const skip = at(fs === EL_CHAR_FS ? 'if (facing <= 0.0 && twoSided == 0.0 && uFiberScatter == 0.0) continue;'
+      : 'if (facing <= 0.0 && twoSided == 0.0) continue;');
+    const range = at('if (d >= uPointLights[i].w) continue;'), taps = at('int k = uCasterOf[i];');
+    assert.ok(range > 0 && facing > range && skip > facing && taps > skip, 'one-sided back faces skip work before the caster');
+    assert.ok(at('twoSided > 0.0 && facing < 0.0 ? -n : n') > skip, 'two-sided hair can receive the back light with the reversed bias normal');
     assert.ok(at('float spec = elSpecLobe(') > skip && at('glint += att * g * wetFresnel(') > skip, 'before the glint and the wet glint');
   }
   // the leak: the lamp in the surface's plane (N.L = 0), the eye 5 degrees over it from the other side - the half
@@ -352,7 +365,7 @@ function recordingGl(log) {
   });
 }
 
-test('LIGHT-REACH LR9: THE RENDERER UPLOADS BOTH WINDOW BANDS - a lit street long enough for far rows puts the near lights\' grid and lists where WL1 put them and the far rows\' at their own band\'s rows and list base, every frame the street is lit (mutants: the far band\'s grid row, its list base)', async () => {
+test('LIGHT-REACH LR9: THE RENDERER UPLOADS BOTH WINDOW BANDS - a lit street long enough for far rows puts the near lights\' grid and lists where WL1 put them and the far rows\' at their own band\'s rows and list base, whenever their membership changes (mutants: the far band\'s grid row, its list base)', async () => {
   const { Renderer, WORLD_FRAME } = await import('../../src/render/renderer.js');
   const { windowEmissionRGB } = await import('../../src/render/windowEmission.js');
   const log = [];
@@ -368,11 +381,15 @@ test('LIGHT-REACH LR9: THE RENDERER UPLOADS BOTH WINDOW BANDS - a lit street lon
   const proj = perspective(1.1, 1.6, 0.1, 500), view = lookAt([0, 2, 0], [0, 2, -10], [0, 1, 0]);
   const draw = () => { r.beginFrame(proj, view, new Float32Array([0, 1, 0]), WORLD_FRAME); for (let i = 0; i < 70; i++) { const m = identity(); m[14] = -2 * i; r.drawMesh(mesh, m); } };
   for (let f = 0; f < 30; f++) draw();
-  log.length = 0;
-  draw();
   assert.ok(r._wl.count > 0 && r._wl.farCount > 0, `near ${r._wl.count}, far ${r._wl.farCount}`);
   const grids = log.filter((c) => c[0] === 'texSubImage2D' && c[5] === 144).map((c) => c[4]);
   assert.ok(grids.includes(WL_GRID_ROW) && grids.includes(WL_FAR_GRID_ROW), `the two window bands' grids (rows ${grids})`);
   const lists = log.filter((c) => c[0] === 'texSubImage2D' && c[5] === 256).map((c) => c[4]);
   assert.ok(lists.includes(WL_LIST_BASE / 256) && lists.includes(WL_FAR_LIST_BASE / 256), `and their lists (rows ${lists})`);
+  const revisions = [r._wl.space.revision, r._wl.farSpace.revision];
+  log.length = 0;
+  draw();
+  const rows = log.filter(c => c[0] === 'texSubImage2D' && c[5] === 144).map(c => c[4]);
+  assert.equal(rows.includes(WL_GRID_ROW), revisions[0] !== r._wl.space.revision);
+  assert.equal(rows.includes(WL_FAR_GRID_ROW), revisions[1] !== r._wl.farSpace.revision);
 });

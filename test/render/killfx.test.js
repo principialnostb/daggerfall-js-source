@@ -200,7 +200,7 @@ test('STOREFRONT THE KILL EFFECTS DRAWN ONCE THE OPAQUE WORLD IS WHOLE (AUDIT ST
     const at = needles.map((n) => { const i = s.indexOf(n); assert.ok(i >= 0, `${file}: ${n}`); assert.equal(s.indexOf(n, i + 1), -1, `${file}: one ${n}`); return i; });
     for (let k = 1; k < at.length; k++) assert.ok(at[k - 1] < at[k], `${file}: ${needles[k - 1].trim()} before ${needles[k].trim()}`);
   };
-  order('src/scenes/world.js', ['    if (livePersonBatches.length) renderer.drawBillboards(livePersonBatches, camRight, bbUp);', '    frameGrass();', '    frameBanners();',
+  order('src/scenes/world.js', ['    if (livePersonBatches.length) renderer.drawBillboards(livePersonBatches, camRight, bbUp);', '    renderer.withWorldFixtureDestination(frameGrass);', '    frameBanners();',
     '    if (windfall.particles && !tvf && windfall.draw(', '    frameHaze();', '    renderer.drawHeld(camRight, bbUp);', '    magic.drawFx?.();', '    drawFalling();   // RAIN-OVER-GRASS']);
   order('src/scenes/exterior.js', ['      if (personBatches.length) renderer.drawBillboards(personBatches, camRight, UP_Y);', '    if (windfall.particles && windfall.draw(',
     '      if (hz.visible && hazeGl.draw(', '    magic.drawFx?.();', '      precip.drawFall(precipShown,']);

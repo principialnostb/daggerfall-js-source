@@ -21,6 +21,7 @@
 
 import { deref, KEY_TYPE } from './mwNifFile.js';
 import { allWeaponShortGroups } from './mwFirstPerson.js';
+import { exposeClipKeys } from './mwPackedClipKeys.js';
 import { segment, sampleKeyGroup } from './mwKeys.js';
 
 // --- text keys and groups --------------------------------------------------
@@ -117,18 +118,20 @@ export function findAnimGroup(groups, name) {
 export function trackFromController(nif, ctrl) {
   const data = deref(nif, ctrl.data);
   if (!data || data.type !== 'NiKeyframeData') return null;
-  return {
+  const track = {
     startTime: ctrl.startTime,
     stopTime: ctrl.stopTime,
     frequency: ctrl.frequency,
     phase: ctrl.phase,
     rotationType: data.rotationType,
     axisOrder: data.axisOrder ?? 0,
-    rotationKeys: data.rotationKeys,
+    rotationKeys: data.packedKeys ?? data.rotationKeys,
     xyzRotations: data.xyzRotations,
     translations: data.translations,
     scales: data.scales,
   };
+  exposeClipKeys(track, 'rotationKeys', track.rotationKeys);
+  return track;
 }
 
 /**
@@ -175,19 +178,23 @@ export function extractTracks(nif) {
 // ramp is a KeyGroup too, and its own copy dropped the TCB tangents.
 
 /** Quaternion slerp on [w,x,y,z]. */
-function slerp(a, b, u) {
-  let dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
-  let bw = b;
+function slerp(a, b, u, ai = 0, bi = 0) {
+  const aw = a[ai], ax = a[ai + 1], ay = a[ai + 2], az = a[ai + 3];
+  let bw = b[bi], bx = b[bi + 1], by = b[bi + 2], bz = b[bi + 3];
+  let dot = aw * bw + ax * bx + ay * by + az * bz;
   if (dot < 0) {
-    bw = [-b[0], -b[1], -b[2], -b[3]];
+    bw = -bw;
+    bx = -bx;
+    by = -by;
+    bz = -bz;
     dot = -dot;
   }
   if (dot > 0.9995) {
     const out = [
-      a[0] + u * (bw[0] - a[0]),
-      a[1] + u * (bw[1] - a[1]),
-      a[2] + u * (bw[2] - a[2]),
-      a[3] + u * (bw[3] - a[3]),
+      aw + u * (bw - aw),
+      ax + u * (bx - ax),
+      ay + u * (by - ay),
+      az + u * (bz - az),
     ];
     const n = Math.hypot(...out);
     return out.map((v) => v / n);
@@ -196,7 +203,7 @@ function slerp(a, b, u) {
   const s = Math.sin(theta);
   const wa = Math.sin((1 - u) * theta) / s;
   const wb = Math.sin(u * theta) / s;
-  return [wa * a[0] + wb * bw[0], wa * a[1] + wb * bw[1], wa * a[2] + wb * bw[2], wa * a[3] + wb * bw[3]];
+  return [wa * aw + wb * bw, wa * ax + wb * bx, wa * ay + wb * by, wa * az + wb * bz];
 }
 
 function axisQuat(axis, angle) {
@@ -244,6 +251,13 @@ function sampleRotation(track, time) {
     q = quatMul(axisQuat(order[1], angles[order[1]]), q);
     q = quatMul(axisQuat(order[2], angles[order[2]]), q);
     return q;
+  }
+  const packed = track.packedKeys;
+  if (packed) {
+    const [left, right, u] = packed.segment(time);
+    const a = left * packed.stride + 1, b = right * packed.stride + 1;
+    if (left === right) return [packed.data[a], packed.data[a + 1], packed.data[a + 2], packed.data[a + 3]];
+    return slerp(packed.data, packed.data, u, a, b);
   }
   const keys = track.rotationKeys;
   if (!keys || !keys.length) return null;

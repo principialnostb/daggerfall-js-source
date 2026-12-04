@@ -88,6 +88,7 @@ export class MwBsaFile {
     const a = Object.create(MwBsaFile.prototype);
     a._bytes = null;
     a._blob = blob;
+    a.immutableEntryOwner = {}; // each Blob range has its own immutable file buffer
     a._loaded = new Map();
     a._loading = new Map();
     a._readDirectory(
@@ -199,16 +200,19 @@ export class MwBsaFile {
     if (start + entry.size > this._blob.size) {
       throw new Error(`MwBsaFile: entry overruns archive: ${path}`);
     }
+    // A released archive may be read again while an earlier range is in flight.
+    // Only the original generation receives that earlier result.
+    const owner = this.immutableEntryOwner;
     const read = this._blob
       .slice(start, start + entry.size)
       .arrayBuffer()
       .then((buf) => {
         const bytes = new Uint8Array(buf);
-        this._loaded.set(key, bytes);
+        if (this.immutableEntryOwner === owner) this._loaded.set(key, bytes);
         return bytes;
       })
       .finally(() => {
-        this._loading.delete(key);
+        if (this.immutableEntryOwner === owner) this._loading.delete(key);
       }); // a failed read is not kept: the next ask reads again
     this._loading.set(key, read);
     return read;
@@ -221,6 +225,9 @@ export class MwBsaFile {
 
   /** MW-LOAD: drop the loaded entries (a rebuild that no longer needs them). */
   release() {
+    if (!this._blob) return;
+    this.immutableEntryOwner = {};
     this._loaded.clear();
+    this._loading.clear();
   }
 }

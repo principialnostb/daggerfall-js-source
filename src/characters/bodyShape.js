@@ -28,7 +28,7 @@ const LEG_BONE = /thigh|calf|foot|toe|upper leg|knee|ankle/;
 const TAIL_BONE = /tail/;   // BEASTS: the Argonian's and the Khajiit's - neither trunk nor limb, and no slider's
 const sideOfBone = (name) => (/\bl\b|^left|\bleft\b/.test(name) ? 1 : /\br\b|^right|\bright\b/.test(name) ? -1 : 0);
 
-/** Per-vertex limb weights from the piece's skin: arm (hands included), hand, leg - each split left (+x) / right. */
+/** Per-vertex limb weights from the piece's skin, split by anatomical side. */
 function regionsOf(piece, skeleton) {
   const skin = piece.batch?.skin;
   if (piece._shapeRegions && piece._shapeRegions.skin === skin) return piece._shapeRegions;
@@ -163,7 +163,7 @@ export function bodyFrameFromBounds(bounds) {
  * skinned vertices (`mats`, the pose's skeleton-space matrices), the front, and the torso's half-width and
  * half-depth from the trunk's own vertices between the pelvis and the chest.
  */
-export function measureBodyFrame(pieces, skeleton = null, mats = null) {
+export function measureBodyFrame(pieces, skeleton = null, mats = null, needsVertexRegions = true) {
   const b = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity, minZ: Infinity, maxZ: -Infinity };
   for (const p of pieces) for (let i = 0; i + 2 < p.positions.length; i += 3) {
     const x = p.positions[i], y = p.positions[i + 1], z = p.positions[i + 2];
@@ -185,19 +185,34 @@ export function measureBodyFrame(pieces, skeleton = null, mats = null) {
     Object.assign(frame.z, { neck: neck[2], spine2: spine2[2], spine1: spine1[2], spine: (spine ?? spine1)[2], pelvis: pelvis[2] });
     frame.cx = spine1[0]; frame.cy = spine1[1];
   }
-  const leftArm = frame.arms[1], rightArm = frame.arms[-1];
-  if (leftArm && rightArm) {
-    const length = (a) => Math.hypot(a.shoulder[0] - a.elbow[0], a.shoulder[1] - a.elbow[1], a.shoulder[2] - a.elbow[2]);
-    frame.limbSpreadUnit = (length(leftArm) + length(rightArm)) / 2;
-  }
-  let toeY = 0, toes = 0;
+  // A bone-only morph still needs the original centre and the neck/pelvis distance for welded normals.
+  if (!needsVertexRegions) return frame;
+  let toeY = 0, toes = 0, measuredLegs = 0;
   for (const side of [1, -1]) {
     const s = side > 0 ? 'l' : 'r';
     const hip = bone(`bip01 ${s} thigh`), knee = bone(`bip01 ${s} calf`), ankle = bone(`bip01 ${s} foot`), toe = bone(`bip01 ${s} toe0`);
-    if (hip && knee && ankle) frame.legs[side] = { hip, knee, ankle };
+    if (hip && knee && ankle) {
+      frame.legs[side] = { hip, knee, ankle };
+      measuredLegs++;
+    }
     if (ankle && toe) { toeY += toe[1] - ankle[1]; toes++; }
     const shoulder = bone(`bip01 ${s} upperarm`), elbow = bone(`bip01 ${s} forearm`), wrist = bone(`bip01 ${s} hand`);
     if (shoulder && elbow && wrist) frame.arms[side] = { shoulder, elbow, wrist };
+  }
+  const leftHip = frame.legs[1].hip, rightHip = frame.legs[-1].hip;
+  const hipX = leftHip[0] - rightHip[0], hipY = leftHip[1] - rightHip[1];
+  const hipSpan = Math.hypot(hipX, hipY);
+  if (measuredLegs === 2 && hipSpan > 1e-5) {
+    frame.legDirection = [hipX / hipSpan, hipY / hipSpan];
+    frame.hipSpan = Math.hypot(hipSpan, leftHip[2] - rightHip[2]);
+  }
+  const l = frame.arms[1], r = frame.arms[-1];
+  if (l && r) {
+    // The retail skeleton's left shoulder is on -X. A positive slider must
+    // carry each weighted arm outward even when the animation turns the torso.
+    const dx = l.shoulder[0] - r.shoulder[0], dy = l.shoulder[1] - r.shoulder[1];
+    const span = Math.hypot(dx, dy);
+    if (span > 1e-5) frame.shoulderDirection = [dx / span, dy / span];
   }
   if (frame.legs[1].knee) frame.z.knee = (frame.legs[1].knee[2] + frame.legs[-1].knee[2]) / 2;
   if (frame.legs[1].ankle) frame.z.ankle = (frame.legs[1].ankle[2] + frame.legs[-1].ankle[2]) / 2;
@@ -278,16 +293,8 @@ export function wornBodyMorphSlot(partName) {
   return isMorphedBodySlot(slot) ? slot : null;
 }
 
-/**
- * Deform one posed body piece. `frame` is measureBodyFrame's answer (a bare bounding box is read through
- * bodyFrameFromBounds); `skeleton` names the skin's bones. Never reads already-moved coordinates: every
- * mask is taken from the vertex where the pose put it.
- */
-export function deformPlayerBodyGeometry(piece, morph, frame, skeleton = null) {
-  if (!isMorphedBodySlot(piece.morphSlot ?? piece.slot)) return;
-  const p = piece.positions;
-  if (!p || p.length < 3 || !frame) return;
-  const F = frame.z ? frame : bodyFrameFromBounds(frame);
+/** Resolve the vertex controls once for every body section and equipment donor in a pose. */
+export function bodyVertexMorph(morph) {
   const m = (key) => clampMorph(morph?.[key]);
   const width = m('bodyWidth'), fullness = m('bodyFullness');
   const shoulder = m('shoulderWidth'), ribcage = m('ribcageWidth');
@@ -295,7 +302,43 @@ export function deformPlayerBodyGeometry(piece, morph, frame, skeleton = null) {
   const waist = m('waistWidth'), waistDepth = m('waistDepth'), belly = m('abdomenVolume');
   const hip = m('hipWidth'), butt = m('buttockSize'), buttOut = m('buttockProjection'), buttLift = m('buttockLift');
   const thigh = m('thighThickness'), calf = m('calfThickness'), legGap = m('legGap'), arms = m('armThickness');
+  if (!(width || fullness || shoulder || ribcage || breast || breastOut || breastLift || breastSpacing || waist || waistDepth ||
+      belly || hip || butt || buttOut || buttLift || thigh || calf || legGap || arms)) return null;
+  return { width, fullness, shoulder, ribcage, breast, breastOut, breastLift, breastSpacing, waist, waistDepth,
+    belly, hip, butt, buttOut, buttLift, thigh, calf, legGap, arms };
+}
+
+/**
+ * Deform one posed body piece. `frame` is measureBodyFrame's answer (a bare bounding box is read through
+ * bodyFrameFromBounds); `skeleton` names the skin's bones. Never reads already-moved coordinates: every
+ * mask is taken from the vertex where the pose put it.
+ */
+export function deformPlayerBodyGeometry(piece, morph, frame, skeleton = null, shape = bodyVertexMorph(morph)) {
+  if (!isMorphedBodySlot(piece.morphSlot ?? piece.slot)) return;
+  const p = piece.positions;
+  if (!p || p.length < 3 || !frame) return;
+  const F = frame.z ? frame : bodyFrameFromBounds(frame);
+  if (!shape) {
+    // An unlabelled limb on a mod rig takes its side from the first pose in which the body is measured.
+    if (piece.batch?.skin && piece._shapeRegions?.skin !== piece.batch.skin) regionsOf(piece, skeleton);
+    // Keep the original arithmetic about the posed centre, including its Float32 rounding.
+    for (let i = 0; i + 2 < p.length; i += 3) {
+      if (!Number.isFinite(p[i] + p[i + 1] + p[i + 2])) continue;
+      p[i] = F.cx + (p[i] - F.cx) + 0;
+      p[i + 1] = F.cy + (p[i + 1] - F.cy) + 0;
+    }
+    recalculateMorphedNormals(piece);
+    return;
+  }
+  const { width, fullness, shoulder, ribcage, breast, breastOut, breastLift, breastSpacing, waist, waistDepth,
+    belly, hip, butt, buttOut, buttLift, thigh, calf, legGap, arms } = shape;
   const { cx, cy, front, torsoHalfX: hx, torsoHalfY: hy, z: Z } = F;
+  const axisX = F.legDirection?.[0] ?? 1, axisY = F.legDirection?.[1] ?? 0;
+  const leftHip = F.legs[1].hip, rightHip = F.legs[-1].hip;
+  const hipMidX = (leftHip[0] + rightHip[0]) / 2, hipMidY = (leftHip[1] + rightHip[1]) / 2;
+  // Covered torso sections can disappear from the posed fit, especially when
+  // both shirt and trousers are cached. The wearer's hip spacing stays the same.
+  const legSpread = legGap * (F.hipSpan != null ? 0.20 * F.hipSpan : 0.40 * hx);
   const u = Math.max(1e-5, Z.neck - Z.pelvis);   // the trunk's length: every vertical width below is a share of it
   // Measured on Better Bodies in retail's own pose (base_anim_female, its trunk u = neck - pelvis): the nipples stand
   // 0.73u over the pelvis at 0.67 of the torso's half-width, 1.08 of its half-depth in front; the buttocks' peak at the
@@ -318,21 +361,17 @@ export function deformPlayerBodyGeometry(piece, morph, frame, skeleton = null) {
     if (!Number.isFinite(ox + oy + oz)) continue;
     const side = ox >= cx ? 1 : -1;
     const lx = (ox - cx) / hx;
-    // the two breasts (and buttocks) swell from their own centres, apart by the midline - which never moves sideways,
-    // or the cleavage and the cleft would split down the middle
-    const midline = smoothstep(0.04, 0.3, Math.abs(lx));
     const depth = ((oy - cy) * front) / hy;   // + in front of the spine, - behind it
-    const frontness = smoothstep(0.05, 0.6, depth), rearness = smoothstep(0.05, 0.6, -depth);
     let armW, legW;
     if (r.weighted) {
       armW = r.armL[v] + r.armR[v]; legW = r.legL[v] + r.legR[v];
     } else {   // no skin: the trunk is what stands within it, the legs what stands below the pelvis
       armW = oz > Z.pelvis ? smoothstep(1.1, 1.5, Math.abs(lx)) : 0;
-      legW = oz < Z.pelvis ? smoothstep(0.05, 0.3, Math.abs(lx)) * smoothstep(Z.pelvis, Z.pelvis - 0.25 * u, oz) : 0;
+      const lateral = (ox - hipMidX) * axisX + (oy - hipMidY) * axisY;
+      legW = oz < Z.pelvis ? smoothstep(0.05, 0.3, Math.abs(lateral) / hx) * smoothstep(Z.pelvis, Z.pelvis - 0.25 * u, oz) : 0;
     }
     const tailW = r.tail ? r.tail[v] : 0;
     const trunk = clamp01(1 - armW - legW - tailW);
-    const upperThigh = legW * smoothstep(Z.knee + 0.45 * (Z.pelvis - Z.knee), Z.pelvis, oz);   // the buttock and hip flesh the thigh bones carry
     let x = cx + (ox - cx) * (1 + width * 0.15);
     let y = cy + (oy - cy) * (1 + fullness * 0.14);
     let z = oz;
@@ -346,43 +385,52 @@ export function deformPlayerBodyGeometry(piece, morph, frame, skeleton = null) {
     }
 
     // shoulders: the trunk widens and the arms go with it, so the joint never tears
-    const spread = F.limbSpreadUnit || hx;
-    const shoulderDelta = shoulder * 0.22 * spread;
-    x += Math.max(-1.3, Math.min(1.3, lx)) * shoulderDelta * gauss(oz, zShoulder, 0.10 * u) * trunk;
-    x += shoulderDelta * (r.weighted ? r.armL[v] - r.armR[v] : side * armW);
-    x += (ox - cx) * ribcage * 0.12 * gauss(oz, zRib, 0.10 * u) * trunk;
+    if (shoulder) {
+      const shoulderDelta = shoulder * 0.22 * hx;
+      x += Math.max(-1.3, Math.min(1.3, lx)) * shoulderDelta * gauss(oz, zShoulder, 0.10 * u) * trunk;
+      if (r.weighted) {
+        const shift = shoulderDelta * (r.armL[v] - r.armR[v]);
+        x += shift * (F.shoulderDirection?.[0] ?? 1);
+        y += shift * (F.shoulderDirection?.[1] ?? 0);
+      } else x += shoulderDelta * side * armW;
+    }
+    if (ribcage) x += (ox - cx) * ribcage * 0.12 * gauss(oz, zRib, 0.10 * u) * trunk;
 
-    // breasts: two spheres in front of the chest - size swells each from its own centre, the rest move it whole
+    // Two spheres move about their own centres and keep the cleavage intact at the midline.
     const sB = (breast || breastOut || breastLift || breastSpacing) && trunk > 1e-3 && depth > -0.2 ? sphere(breastC, ox, oy, oz, side) : null;
     if (sB) {
       const w = sB.w * trunk * smoothstep(-0.2, 0.4, depth);
       const swell = breast * 0.10 * u * w;
-      x += (sB.dx * swell + side * breastSpacing * 0.06 * u * w) * midline;
+      x += (sB.dx * swell + side * breastSpacing * 0.06 * u * w) * smoothstep(0.04, 0.3, Math.abs(lx));
       y += sB.dy * swell + front * breastOut * 0.10 * u * w;
       z += sB.dz * swell + breastLift * 0.06 * u * w;
     }
 
     // waist and belly
-    const mW = gauss(oz, zWaist, 0.12 * u) * trunk;
-    x += (ox - cx) * 0.22 * waist * mW;
-    y += (oy - cy) * 0.18 * waistDepth * mW;
-    y += front * hy * 0.35 * belly * gauss(oz, zBelly, 0.13 * u) * gauss(lx, 0, 0.7) * frontness * trunk;
+    if (waist || waistDepth) {
+      const mW = gauss(oz, zWaist, 0.12 * u) * trunk;
+      x += (ox - cx) * 0.22 * waist * mW;
+      y += (oy - cy) * 0.18 * waistDepth * mW;
+    }
+    if (belly) y += front * hy * 0.35 * belly * gauss(oz, zBelly, 0.13 * u) * gauss(lx, 0, 0.7) * smoothstep(0.05, 0.6, depth) * trunk;
 
     // hips and buttocks: the pelvis and the top of the thighs together
-    const hipFlesh = trunk + upperThigh;
-    x += (ox - cx) * 0.20 * hip * gauss(oz, zHip, 0.16 * u) * hipFlesh;
+    const hipFlesh = hip || butt || buttOut || buttLift
+      ? trunk + legW * smoothstep(Z.knee + 0.45 * (Z.pelvis - Z.knee), Z.pelvis, oz) : 0;
+    if (hip) x += (ox - cx) * 0.20 * hip * gauss(oz, zHip, 0.16 * u) * hipFlesh;
     const sBt = (butt || buttOut || buttLift) && hipFlesh > 1e-3 && depth < 0.2 ? sphere(buttC, ox, oy, oz, side) : null;
     if (sBt) {
       const w = sBt.w * Math.min(1, hipFlesh) * smoothstep(0.2, -0.4, depth);
       const swell = butt * 0.10 * u * w;
-      x += sBt.dx * swell * midline;
+      x += sBt.dx * swell * smoothstep(0.04, 0.3, Math.abs(lx));
       y += sBt.dy * swell - front * buttOut * 0.10 * u * w;
       z += sBt.dz * swell + buttLift * 0.06 * u * w;
     }
 
     // legs: thickened around each leg's own axis, spread from the hip
     if ((thigh || calf || legGap) && legW > 1e-4) {
-      const legSide = r.weighted ? (r.legL[v] >= r.legR[v] ? 1 : -1) : side;
+      const legSide = r.weighted ? (r.legL[v] >= r.legR[v] ? 1 : -1)
+        : ((ox - hipMidX) * axisX + (oy - hipMidY) * axisY >= 0 ? 1 : -1);
       const L = F.legs[legSide];
       if (oz > L.knee[2] - 0.02 * u) {
         const a = along(L.hip, L.knee, oz);
@@ -393,7 +441,10 @@ export function deformPlayerBodyGeometry(piece, morph, frame, skeleton = null) {
         const mC = legW * Math.sin(Math.PI * Math.min(1, a.t * 1.15));
         x += (ox - a.x) * 0.25 * calf * mC; y += (oy - a.y) * 0.25 * calf * mC;
       }
-      x += legSide * legGap * 0.40 * spread * legW * clamp01((L.hip[2] - oz) / ((L.hip[2] - L.ankle[2]) || 1e-6));
+      const spread = (r.weighted ? r.legL[v] - r.legR[v] : legSide * legW) * legSpread *
+        clamp01((L.hip[2] - oz) / ((L.hip[2] - L.ankle[2]) || 1e-6));
+      x += axisX * spread;
+      y += axisY * spread;
     }
 
     // arms: thickened around the upper arm and forearm, never the hand

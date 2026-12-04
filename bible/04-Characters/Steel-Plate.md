@@ -21,8 +21,8 @@ them on their own body, on other players and on NPCs who wear those pieces, when
 - **Rigging.** The steel and ebony meshes ship skinned to Morrowind's bones, weighted at bake time, and bind exactly
   as retail armour does. The brigandine is skinned at bind time from the body under it (`skinFrom`,
   `src/formats/morrowind/mwSkinTransfer.js`) and moved onto the wearer's chest first (`fitTo`).
-- **What a piece covers** (`hides`). A gauntlet hides the wrist and forearm, a boot the ankle and knee, a pauldron the
-  upper arm to the elbow, a closed helm the head. Their skin is not drawn. The open helm shows the face and keeps the
+- **What a piece covers** (`hides`). A gauntlet hides the wrist and forearm, a boot the ankle, a pauldron the
+  upper arm to the elbow, a closed helm the head. The knee under the open poleyn stays skinned or clothed as the leg bends. The open helm shows the face and keeps the
   head.
 - **Shipping.** The meshes and textures ship under `meshes/` and `textures/` through `src/systems/ownMwAssets.js`.
 

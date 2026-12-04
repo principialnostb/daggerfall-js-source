@@ -13,10 +13,13 @@
 import { mat33Apply, mat33Mul } from './mwNifMesh.js';
 
 /** A NIF transform ({rotation, translation, scale}) as an affine. */
-export function affineOfTransform(tr) {
-  const a = new Float32Array(9);
+export function affineOfTransform(tr, out = { a: new Float32Array(9), t: [0, 0, 0] }) {
+  const a = out.a;
   for (let i = 0; i < 9; i++) a[i] = tr.rotation[i] * tr.scale;
-  return { a, t: [tr.translation[0], tr.translation[1], tr.translation[2]] };
+  out.t[0] = tr.translation[0];
+  out.t[1] = tr.translation[1];
+  out.t[2] = tr.translation[2];
+  return out;
 }
 export const AFFINE_IDENTITY = Object.freeze({ a: Float32Array.from([1, 0, 0, 0, 1, 0, 0, 0, 1]), t: [0, 0, 0] });
 /** out = p ∘ q  (apply q first, then p). */

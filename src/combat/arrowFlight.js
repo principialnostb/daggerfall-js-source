@@ -79,7 +79,15 @@ export function stickable(m) {
 }
 
 /** The stuck shafts' piles of `loot`, oldest first - every one the pool still holds, emptied or not. */
-const stuckPilesOf = (loot) => (loot?._piles ?? []).filter((p) => p.owner === STUCK_ARROW_OWNER && !p.dead);
+const NO_STUCK_PILES = Object.freeze([]);
+function stuckPilesOf(loot) {
+  if (loot?._pilesForOwner) {
+    const group = loot._pilesForOwner(STUCK_ARROW_OWNER);
+    if (!group) return NO_STUCK_PILES;
+    return Array.from(group).filter((p) => !p.dead && p.owner === STUCK_ARROW_OWNER);
+  }
+  return (loot?._piles ?? []).filter((p) => p.owner === STUCK_ARROW_OWNER && !p.dead);
+}
 const _struck = [];   // TRUNK-FOES: a step's struck points
 /** The shafts still standing - the ones drawn and pressed. */
 export const liveStuckArrows = (loot) => stuckPilesOf(loot).filter((p) => !p.inactive && p.items.length > 0);
@@ -160,6 +168,11 @@ export function techniquePierces(m, ref) {
   (t.struck ??= []).push(ref);
   return t.struck.length < t.pierce;
 }
+/** Collect live collision targets in the pool's order, preserving their feet and actor references. */
+export function arrowFoeTargets(foes) {
+  return foes.filter((t) => !t.dead && t.ai).map((t) => ({ feet: t.ai.feet, ref: t }));
+}
+
 /** AUDIT FB1031 F2: the bodies shaft `m` may strike, and no other (TRUNK-FOES' cover law reads them - a body it flies
  *  through held cover open for it). A drawn one any body; a foe's me (`meetsMe`) and every foe but its shooter
  *  (`meetsFoes`: DoCollision stops it on whatever it meets); mine the foes but a defender, a shipmate and a body its

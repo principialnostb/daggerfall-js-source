@@ -330,7 +330,9 @@ test('AUDIT TACT B2: no one-way hiding place - a tree is a trunk and a crown, an
   // ECOTONE1: PIN MOVED - any of the pixel's nature archives (a climate border stands its neighbour's too), its Trees
   // named by that archive's SUMMER set: the season's own number names none in winter, so a winter wood's trees were cover
   // as flats until then
-  assert.match(hostText('src/scenes/world.js'), /coverProxies\(c, size, \{ tree: g\.natureSet\.has\(archive\) && isTreeRecord\(g\.natureBase\(archive\), record\) \}\)/);
+  const world = hostText('src/scenes/world.js');
+  assert.match(world, /const propTree = g\.natureSet\.has\(archive\) && isTreeRecord\(g\.natureBase\(archive\), record\);/);
+  assert.match(world, /coverProxies\(c, size, \{ tree: propTree \}\)/);
   assert.match(hostText('src/scenes/world.js'), /const natureBase = \(a\) => \(a === natureArchive \? climate\.natureArchive : borderNature\.get\(a\)\);/);
 });
 

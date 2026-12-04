@@ -582,8 +582,8 @@
   {
     "name": "PIXEL-FADE-stamped-with-the-door-shut",
     "file": "src/scenes/pixelBuild.js",
-    "old": "if (key === pkey && isEnhanced() && !midRingDisabled()) stampPixelFade(",
-    "new": "if (key === pkey && isEnhanced() && midRingDisabled()) stampPixelFade(",
+    "old": "if (key === pkey && !midRingDisabled()) stampPixelFade(",
+    "new": "if (key === pkey && midRingDisabled()) stampPixelFade(",
     "tests": [
       "test/render/midring.test.js"
     ]
@@ -699,8 +699,8 @@
   {
     "name": "FAR-FIELD-clim-unassembled",
     "file": "src/world/terrain/terrainGenClient.js",
-    "old": "high.set(m.high, j0 * side); low.set(m.low, j0 * side); clim.set(m.clim, j0 * side);",
-    "new": "high.set(m.high, j0 * side); low.set(m.low, j0 * side);",
+    "old": "          if (width === side) field[key].set(m[key], j0 * side);",
+    "new": "          if (key === 'clim') continue;\n          if (width === side) field[key].set(m[key], j0 * side);",
     "tests": [
       "test/render/midring.test.js"
     ]

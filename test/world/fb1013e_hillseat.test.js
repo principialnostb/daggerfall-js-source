@@ -290,8 +290,8 @@ test('HILL-SEAT: the pads ride the pixel\'s own static merge - one GPU mesh with
 
 test('HILL-SEAT by source: THE FOUR HOSTS - world.js lays the pads into its pixel\'s static merge and its collider bucket (both freed in destroyPixel and on a failed build) before its flats read the seat; exterior.js draws and collides them before its flats; worldModes.js and dungeonContext.js stand no hill', () => {
   const w = hostText('src/scenes/world.js');
-  const seatAt = w.indexOf('const hillSeat = blockHillSeat(b.layout.models);');
-  const wPatch = 'const hillPatch = blockHillPatch(hillSeat, b.layout.models, (m) => (m.enhancedOnly && !isEnhanced() ? null : cpuModels.get(m.modelIdNum)));';
+  const seatAt = w.indexOf('const hillSeat = blockHillSeat(b.layout.models, hillArt);');
+  const wPatch = 'const hillPatch = blockHillPatch(hillSeat, b.layout.models, (m) => (m.enhancedOnly && !isEnhanced() ? null : cpuModels.get(m.modelIdNum)), hillArt);';
   const wWire = 'if (hillPatch) { addStatic(hillPatch, originMatrix, false); collider.addMesh(key, hillPatch.positions, hillPatch.indices, originMatrix, onFloatingFrame(host.state, ((o) => () => host.state.pixelTranslation(px, py, o))([0, 0, 0]))); unionBox(transformedAabb(localAabb(hillPatch.positions), originMatrix)); }';
   assert.ok(seatAt > 0 && w.indexOf(wPatch) > seatAt, 'world.js: the pads, off the block\'s seat and the meshes it drew');
   assert.ok(w.indexOf(wWire) > w.indexOf(wPatch), 'world.js: merged with the pixel\'s statics, solid in the pixel\'s bucket, inside its culling box');
@@ -302,8 +302,8 @@ test('HILL-SEAT by source: THE FOUR HOSTS - world.js lays the pads into its pixe
   assert.match(w, /function destroyPixel\([^]*?collider\.removeBucket\(key\);/, 'world.js destroyPixel drops the pixel\'s bucket');
   assert.match(w, /if \(m\.staticBatch\) renderer\.destroyMesh\(m\.staticBatch\);/, 'world.js: a failed build frees its batch too');
   const e = src('src/scenes/exterior.js');
-  const eSeat = e.indexOf('hillSeat = blockHillSeat(b.layout.models);');
-  const ePatch = e.indexOf('const hillPatch = blockHillPatch(hillSeat, b.layout.models, (m) => ((m.enhancedOnly && !isEnhanced()) || !gpuMeshes.get(m.modelIdNum) ? null : cpuModels.get(m.modelIdNum)));');
+  const eSeat = e.indexOf('hillSeat = blockHillSeat(b.layout.models, hillArt);');
+  const ePatch = e.indexOf('const hillPatch = blockHillPatch(hillSeat, b.layout.models, (m) => ((m.enhancedOnly && !isEnhanced()) || !gpuMeshes.get(m.modelIdNum) ? null : cpuModels.get(m.modelIdNum)), hillArt);');
   const eWire = e.indexOf('if (hillPatch) { drawList.push({ mesh: renderer.createMesh(hillPatch), matrix: originMatrix, order: -2, box: transformedAabb(localAabb(hillPatch.positions), originMatrix) }); collider.addMesh(\'world\', hillPatch.positions, hillPatch.indices, originMatrix);');
   assert.ok(eSeat > 0 && ePatch > eSeat && eWire > ePatch, 'exterior.js: the pads drawn and solid in the location\'s frame');
   assert.ok(eWire < e.indexOf('seatNatureFlat(hillSeat, flat.x, flat.z, NATURE_FLATS_Y)'), 'exterior.js: before the trees read the seat');

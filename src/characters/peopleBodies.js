@@ -8,22 +8,24 @@
 // dark clothes, everyone else the street's own) - MWNPC17 (section 25): each DRESSED off their name seed by the
 // wardrobe's role (characters/wardrobe.js dressPerson), the cut, the garments, the dyes, the cloak, the rung of
 // Morrowind's ladder and the armour's metal their own, and the look's `npc` hint their own picks, head and hair. A child
-// keeps their sprite (no Morrowind body is a child's), and so does a vampire's people: AUDIT MW-NPC II K6 - MWNPC14 gave
-// a vampire its race's vampire head where the look KNOWS it is one (a foe's mobile, a roster's), but a standing person's
-// faction row is all that says it here, and the supernatural social group is wider than the vampires; they keep their
-// pictures rather than a guess (section 21's NOT HERE). They stand idle and turn to face the player, as Daggerfall's
-// billboards always did, at a person's pace.
+// keeps their sprite (no Morrowind body is a child's). MWNPC14 gave
+// a vampire its race's vampire head when the actor is explicitly identified. Unique adult NPCs without custom models
+// use an existing dressed body. They stand idle and turn to face the player at a person's pace.
 import { GENDERS } from './nameHelper.js';
 import { isChildNPCData, isChildNPCTexture, staticNpcData } from './staticNpc.js'; // MWNPC18: and a child's picture, a figure's; AUDIT PROVINCE-FOLK A2: a room's person's record
 import { flatGender } from '../formats/flatsFile.js'; // MWNPC18: a figure's sex, FLATS.CFG's column
 import { textSeed } from '../systems/livingWorld/seed.js'; // MWNPC18: a figure's seed, its piece's id
 import { RACES } from '../systems/races.js';
 import { SOCIAL_GROUPS, GUILD_GROUPS, FACTION_TYPES } from '../formats/factionFile.js';
-import { isNpcFlat } from '../world/npcFlatArchives.js'; // STALL-FLATS: RDBLayout.NPCFlatArchives, the people's pictures
-import { dressPerson } from './wardrobe.js'; // MWNPC17: the wardrobe's roles
+import { isGuardFlat, isNpcFlat } from '../world/npcFlatArchives.js'; // STALL-FLATS: RDBLayout.NPCFlatArchives, the people's pictures
+import { WARDROBE_BEAST_RACES } from './wardrobe.js'; // MWNPC17: the wardrobe's roles
+import { flatPersonDress } from './flatPersonDress.js';
+import { flatNudeBodyOf } from './flatNudePose.js';
 import { nativeAt } from './provinceFolk.js'; // PROVINCE-FOLK: the place's own people past the Bay
 
 const RACE_NAME = Object.freeze(Object.fromEntries(Object.entries(RACES).map(([k, v]) => [v, k])));
+const flatIdentityOf = (dress, archive, record, gender) =>
+  dress.flatIdentity ?? (archive === 184 && gender === 'female' && flatNudeBodyOf(record) ? record : null);
 
 /** MWNPC17: the wardrobe's role (characters/wardrobe.js WARDROBE_ROLES) each kind of person is dressed by. */
 export const KIND_ROLE = Object.freeze({
@@ -89,13 +91,13 @@ export function wardrobeOf(f) {
 }
 
 /**
- * The person's look, or null when they keep their sprite (a child, a vampire, a race the data cannot name) or have
+ * The person's look, or null when they keep their sprite (a child) or have
  * none to keep (an editor marker). `data` is
  * staticNpcData's record; `faction` its faction's FACTION.TXT row. Kept on the person: a standing person is one build
  * for as long as they stand. MWNPC17: dressed by their kind's role off their name seed (characters/wardrobe.js).
  * @param {any} pn @param {any} data @param {any} faction
  */
-export function personLook(pn, data, faction, feet = null) {
+export function personLook(pn, data, faction, feet = null, flat = null) {
   if (pn._mwLook !== undefined) return pn._mwLook;
   if (!data || isChildNPCData(data)) return (pn._mwLook = null);
   // MWNPC8b: an EDITOR flat (a marker DFU never renders, whatever faction it carries) is no one to stand a body for -
@@ -106,13 +108,33 @@ export function personLook(pn, data, faction, feet = null) {
   // (FlatTypes.NPC, DaggerfallBillboard) and the rest as their billboards - AUDIT WD3 G1's click law, the body's now. A
   // quest's person is one by the quest's word, whatever FLATS.CFG pictures them with (`questPerson`). The editor's 199 is
   // no person's archive, so this one law keeps the marker's sprite-less flat bodiless too.
-  if (!data.questPerson && !isNpcFlat(data.billboardArchiveIndex)) return (pn._mwLook = null);
+  const guard = isGuardFlat(data.billboardArchiveIndex, data.billboardRecordIndex);
+  if (!guard && !data.questPerson && !isNpcFlat(data.billboardArchiveIndex)) return (pn._mwLook = null);
   const kind = wardrobeOf(faction);
-  const race = standingRace(data, faction, feet); // PROVINCE-FOLK: past the Bay the place's own people - AUDIT TAMRIEL-WIDE E2: where they stand
-  if (kind === 'none' || !race) return (pn._mwLook = null);
-  const gender = data.gender === GENDERS.Female ? 'female' : 'male';
+  const race = standingRace(data, faction, feet) ?? nativeAt(feet) ?? 'Breton';
+  const gender = !guard && data.gender === GENDERS.Female ? 'female' : 'male';
   const seed = mix((data.nameSeed | 0) ^ mix(data.hash | 0));
-  const d = dressPerson({ role: KIND_ROLE[kind], gender, seed });
+  const smith = data.billboardArchiveIndex === 182 && data.billboardRecordIndex === 59;
+  const caption = flat?.caption ?? '';
+  const namedRole = figureRole(caption);
+  const role = smith ? 'smith' : kind === 'common' || kind === 'none' ? namedRole : KIND_ROLE[kind];
+  const batch = pn.standBatch ?? pn.batch;
+  const d = flatPersonDress(
+    { role, gender, seed, caption, archive: data.billboardArchiveIndex, record: data.billboardRecordIndex },
+    batch?.archive ?? pn.drawArchive, batch?.record ?? pn.drawRecord,
+  );
+  if (!d) return (pn._mwLook = null);
+  const flatIdentity = flatIdentityOf(d, data.billboardArchiveIndex, data.billboardRecordIndex, gender);
+  const body = flatNudeBodyOf(flatIdentity);
+  if (body) return (pn._mwLook = {
+    race: body.race, gender, faceIndex: 1, items: d.items, npc: d.npc, flatIdentity,
+    ...('flatNude' in d ? { flatNude: true, fallbackItems: d.fallbackItems } : {}),
+  });
+  if (!guard && !caption && !('guard' in d) && !('flatWardrobe' in d.npc) && seed % 4 === 0 && !WARDROBE_BEAST_RACES.includes(race)) {
+    const outfit = role === 'priest' ? (gender === 'female' ? 398 : [381, 383][seed & 1])
+      : role === 'merchant' && gender === 'male' ? [385, 386][seed & 1] : null;
+    if (outfit) return (pn._mwLook = { race, gender, faceIndex: mix(seed ^ 0xfa) % 10, items: [], npc: d.npc, outfit: 'townsfolk_' + outfit });
+  }
   return (pn._mwLook = { race, gender, faceIndex: mix(seed ^ 0xfa) % 10, items: d.items, npc: d.npc });
 }
 
@@ -123,8 +145,8 @@ export function personLook(pn, data, faction, feet = null) {
  * StaticNPC record - no faction, no flags - so what it IS is read off its picture: its sex off FLATS.CFG's gender column
  * (formats/flatsFile.js flatGender), its role off FLATS.CFG's caption (figureRole - a judgement, words to a wardrobe
  * role), its race the region's, and its seed its piece's id, so every visitor sees the same person and a second copy of
- * one picture is a second person. A child keeps their picture, and so does a figure no row names a sex for and the
- * Daedra Princes' archive (TEXTURE.175 - Azura is no person in clothes). `fig` keeps the answer (a standing piece is one
+ * one picture is a second person. Unfinished adult figures use an existing wardrobe. A child keeps their picture.
+ * `fig` keeps the answer (a standing piece is one
  * build); `ctx.flats` is FLATS.CFG (null: not read yet - asked again), `ctx.race` the region's - read only when a figure
  * is first looked at (a host hands one object for every frame, its members getters).
  * @param {any} fig a standing piece ({ piece }) @param {{ flats?: any, race?: any } | null} [ctx]
@@ -135,20 +157,30 @@ export function figureLook(fig, ctx = null, feet = null) {
     flat = piece?.flat;
   if (!Array.isArray(flat)) return (fig._mwLook = null);
   const [a, r] = flat;
-  if (a === DAEDRA_PRINCES_ARCHIVE || isChildNPCTexture(a, r)) return (fig._mwLook = null);
+  if (isChildNPCTexture(a, r)) return (fig._mwLook = null);
+  const guard = isGuardFlat(a, r);
   const flats = ctx?.flats ?? null;
-  if (!flats) return null;
-  const row = flats.getFlatData?.(a, r) ?? null;
-  const gender = row ? flatGender(row.gender) : null;
-  if (!gender) return (fig._mwLook = null);
+  if (!guard && !flats) return null;
+  const row = flats?.getFlatData?.(a, r) ?? null;
+  if (!guard && !row && !(Number.isInteger(fig.batch?.record) && isNpcFlat(a))) return (fig._mwLook = null);
+  const gender = guard ? 'male' : flatGender(row?.gender) ?? (a === DAEDRA_PRINCES_ARCHIVE && r === 0 ? 'female' : 'male');
   const seed = textSeed(`decor:${piece.id}`);
-  const d = dressPerson({ role: figureRole(row.caption), gender, seed });
+  const caption = row?.caption ?? '';
+  const d = flatPersonDress(
+    { role: figureRole(caption), gender, seed, caption, archive: a, record: r },
+    fig.batch?.archive, fig.batch?.record,
+  );
+  if (!d) return (fig._mwLook = null);
+  const flatIdentity = flatIdentityOf(d, a, r, gender);
+  const body = flatNudeBodyOf(flatIdentity);
   return (fig._mwLook = {
-    race: nativeAt(feet) ?? raceNameOf(ctx?.race ?? null),
+    race: body?.race ?? nativeAt(feet) ?? raceNameOf(ctx?.race ?? null),
     gender,
-    faceIndex: seed % 10,
+    faceIndex: body ? 1 : seed % 10,
     items: d.items,
     npc: d.npc,
+    ...(body ? { flatIdentity } : {}),
+    ...('flatNude' in d ? { flatNude: true, fallbackItems: d.fallbackItems } : {}),
   }); // PROVINCE-FOLK: past the Bay the place's own people
 }
 /** PROVINCE-FOLK (bible/03-World/World-Wide.md): A STANDING PERSON'S BODY'S RACE - their record's (GetRaceFromFaction), but
@@ -177,10 +209,11 @@ export function standingPersonLook(pn, sceneCtx, dict, regionRace) {
   return personLook(
     pn,
     staticNpcData(pn, { ...sceneCtx, getFaction, raceOfCurrentRegion: () => regionRace ?? 0 }),
-    getFaction(pn.factionID),
+    getFaction(pn.factionID), null,
+    sceneCtx.flats?.getFlatData(pn.textureArchive, pn.textureRecord) ?? null,
   );
 }
-/** MWNPC18: TEXTURE.175, the Daedra Princes as their quests summon them - never a person's body. */
+/** TEXTURE.175 holds the summoned Daedra Princes. */
 export const DAEDRA_PRINCES_ARCHIVE = 175;
 /** MWNPC18: a race the host names (a RACES id, or a name) as the look spells it - the Bay's Breton when it names none. */
 const raceNameOf = (race) =>
@@ -204,6 +237,7 @@ export const FIGURE_ROLE_WORDS = Object.freeze([
     /\b(?:noble|lords?\b|lady|ladies|kings?\b|queen|prince|baron|duke|duchess|count(?:ess)?\b|regent|courtier|elegant|royal|emperor|empress|aristocra)/i,
   ],
   ['rogue', /\b(?:thief|thieves|rogue|assassin|cutthroat|bandit|brotherhood|smuggler|pirate|cowl)/i],
+  ['smith', /\b(?:blacksmith|smith)\b/i],
   ['merchant', /\b(?:merchant|shopkeep|trader|vendor|innkeep|barkeep|bartender|banker|tailor|grocer)|smith/i],
   ['scholar', /\b(?:scholar|sages?\b|librarian|scribe|teacher|professor|clerk|historian)/i],
 ]);
@@ -227,6 +261,7 @@ let _ids = 0;
  */
 export function personActor(pn, look, feet, eye, dt) {
   const a = (pn._mwActor ??= {
+    passivePopulation: true,
     id: `p${++_ids}`,
     look: null,
     feet: null,
@@ -245,7 +280,7 @@ export function personActor(pn, look, feet, eye, dt) {
   a.feet = feet;
   const want = Math.atan2(eye[0] - feet[0], eye[2] - feet[2]);
   if (pn._mwYaw == null) pn._mwYaw = want;
-  else {
+  else if (!look.flatNude) {
     const d = wrap(want - pn._mwYaw),
       step = PERSON_TURN_RATE * Math.max(0, dt);
     pn._mwYaw = wrap(pn._mwYaw + (Math.abs(d) <= step ? d : Math.sign(d) * step));

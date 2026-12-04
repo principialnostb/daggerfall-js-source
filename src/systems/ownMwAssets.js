@@ -42,7 +42,7 @@ const IN_BROWSER = typeof window !== 'undefined';
 // EAGER, for AUDIT-WS's reason: a lazy glob emits one chunk per file,
 // each holding a single URL string, and a request apiece to fetch them.
 const FILES = IN_BROWSER
-  ? import.meta.glob('../assets/mw/**/*.{nif,dds}', { eager: true, query: '?url', import: 'default' })
+  ? import.meta.glob(['../assets/mw/**/*.{nif,dds}', '!../assets/mw/{meshes,textures}/{iron_*,steel_plate_helm_horned,skyrim_steel_battleaxe,wolf_armor_*}.{nif,dds}'], { eager: true, query: '?url', import: 'default' })
   : {};
 
 /**
@@ -66,7 +66,11 @@ export const OWN_MW_URLS = Object.freeze(
   Object.fromEntries(Object.entries(FILES).map(([p, url]) => [ownMwDataPath(p), url])),
 );
 
-const fetchBytes = async (url) => new Uint8Array(await (await fetch(url)).arrayBuffer());
+const fetchBytes = async (url) => {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error('Own model asset HTTP ' + response.status + ' at ' + url);
+  return new Uint8Array(await response.arrayBuffer());
+};
 
 let _archive = null;
 /** The port's own archive, one per page. Empty (has() false for all) in node. */

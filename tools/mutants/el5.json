@@ -137,8 +137,8 @@
   {
     "name": "record-never-bounded",
     "file": "src/render/shadowPass.js",
-    "old": "    r.bounded = !!mesh.bounds;\n    if (r.bounded) {\n      const sc = matrixScale(matrix);",
-    "new": "    r.bounded = false;\n    if (r.bounded) {\n      const sc = matrixScale(matrix);",
+    "old": "    r.bounded = !!mesh.bounds;\n    if (r.bounded && !sameBounds) {",
+    "new": "    r.bounded = false;\n    if (r.bounded && !sameBounds) {",
     "tests": [
       "test/render/el5_field.test.js"
     ]
@@ -285,8 +285,17 @@
   {
     "name": "terrain-no-bounds",
     "file": "src/render/renderer.js",
-    "old": "    return { vao, buffers, indexCount: indexSet.count, bounds: boundsOf(positions) };   // EL5: the replays cull by it",
-    "new": "    return { vao, buffers, indexCount: indexSet.count };",
+    "old": "    const surface = { vao, buffers, indexCount: indexSet.count, indexType: indexSet.indexType, bounds: boundsOf(positions) };",
+    "new": "    const surface = { vao, buffers, indexCount: indexSet.count, indexType: indexSet.indexType };",
+    "tests": [
+      "test/render/el5_field.test.js"
+    ]
+  },
+  {
+    "name": "water-draw-ignores-the-surfaces-16-bit-index-buffer",
+    "file": "src/render/renderer.js",
+    "old": "      this._bindVao(surface.vao);\n      gl.drawElements(gl.TRIANGLES, surface.indexCount, surface.indexType ?? gl.UNSIGNED_INT, 0);",
+    "new": "      this._bindVao(surface.vao);\n      gl.drawElements(gl.TRIANGLES, surface.indexCount, gl.UNSIGNED_INT, 0);",
     "tests": [
       "test/render/el5_field.test.js"
     ]

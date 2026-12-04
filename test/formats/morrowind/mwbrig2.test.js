@@ -16,7 +16,7 @@ import { buildSkeleton, poseSkeleton, skeletonSpaceMatrices, skinBatch, GRAPH_RO
 import { transferSkin, sourceSkin } from '../../../src/formats/morrowind/mwSkinTransfer.js';
 import { assembleFirstPersonArm, poseAssembly } from '../../../src/formats/morrowind/mwFirstPerson.js';
 import { composeWornArmor, itemMapCoverage } from '../../../src/formats/morrowind/mwItemMap.js';
-import { collectArmTextures } from '../../../src/combat/fpArm.js';
+import { collectArmTextures, ownBodyPart, ownBodyPaths } from '../../../src/combat/fpArm.js';
 import { ARMOR_MATERIAL } from '../../../src/systems/armorMaterials.js';
 import { RRI_TEMPLATES, rriVariantWord } from '../../../src/systems/roleplayRealismItems/rriItems.js';
 import { OWN_MW_ARMOR, RRI_JERKIN_TEMPLATE, ownArmorModelFor, ownArmorModelPaths } from '../../../src/characters/ownModels/ownArmorModels.js';
@@ -215,12 +215,18 @@ test('MW-BRIG2: the item - the Steel Brigandine Jerkin (since MW-BRIG4 every bri
   // The build loads the body under it - shadowed or not - and hands it to the binder with the part, through
   // ownBodyPaths and ownBodyPart (MW-STEEL4: the third person's alone - no model skinned from the body reaches the first).
   const fp = sourceText('src/combat/fpArm.js');
-  assert.match(fp, /  return \(add\.skinFrom \?\? \[\]\)\.flatMap\(\(slot\) => rows\n/);
+  const add = worn.adds[0];
+  const rows = add.skinFrom.map((slot) => ({ slot, record: { model: slot + '.nif' } }));
+  const paths = ownBodyPaths(add, rows);
+  assert.deepEqual(paths, rows.map(({ slot, record }) => ({ slot, path: 'meshes/' + record.model })));
+  const archive = new Map(paths.map(({ path }, i) => [path, Uint8Array.of(i + 1)]));
+  const bound = ownBodyPart(add, rows, () => archive);
+  assert.deepEqual(bound.skinFrom, paths.map(({ slot, path }) => ({ slot, path, bytes: archive.get(path) })));
+  const rebound = ownBodyPart(add, rows, () => archive);
+  bound.skinFrom.forEach((part, i) => assert.equal(part.bytes, rebound.skinFrom[i].bytes));
   assert.match(fp, /const bodyUnder = \(add\) => ownBodyPaths\(add, rows\);/);
-  assert.match(fp, /\.\.\.worn\.adds\.flatMap\(bodyUnder\)\.map\(\(b\) => b\.path\),   \/\/ MW-BRIG2/);
-  assert.match(fp, /\.\.\.ownBodyPart\(row, rows, find\) \}\);/);
-  // PIN MOVED (MWNPC3): the body's bytes are the archive's one copy (nifBytes), where each build sliced its own
-  assert.match(fp, /if \(!add\.skinFrom\) return \{\};\n  return \{\n    skinFrom: ownBodyPaths\(add, rows\)\.map\(\(b\) => \(\{ slot: b\.slot, bytes: nifBytes\(find\(b\.path\), b\.path\) \}\)\)\.filter\(\(b\) => b\.bytes\),/);
+  assert.match(fp, /\.\.\.worn\.adds\.flatMap\(bodyUnder\)\.map\(\(b\) => b\.path\)/);
+  assert.match(fp, /\.\.\.ownBodyPart\(row, rows, find\)/);
 });
 
 test('MW-BRIG2: the shipped files are re-made from the committed sources, byte for byte, and read back', () => {

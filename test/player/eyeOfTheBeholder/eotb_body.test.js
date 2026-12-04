@@ -274,6 +274,28 @@ test('EOTB-IL: the body PRELOADS every frame of every table at attach, as Initia
   assert.equal(b.state().cached, expected);
 });
 
+test('a body hidden behind the model primes idle, then uploads exactly the same sprites on reveal or gradual warmup', async () => {
+  const playerState = () => ({});
+  const art = { count: () => 3035, urlFor: key => key, decode: async () =>
+    ({ width: 2, height: 1, colors: new Uint32Array([0x12345678, 0x87654321]) }) };
+  const ready = () => new Promise(resolve => setTimeout(resolve, 1));
+  const pictures = r => new Map(r.uploads.map(u => [u.archive + ':' + u.rec, [...u.img.colors]]));
+  const ref = renderer();
+  createEotbBody(art).attach(ref, playerState);
+  await ready();
+  for (const reveal of [true, false]) {
+    const r = renderer(), body = createEotbBody(art);
+    body.attach(r, playerState, true);
+    await ready();
+    assert.equal(r.uploads.length, 8);
+    if (reveal) body.attach(r, playerState, false);
+    else for (let i = 0; i < ref.uploads.length; i++) body.attach(r, playerState, true);
+    await ready();
+    assert.deepEqual(pictures(r), pictures(ref));
+    assert.equal(r.uploads.length, ref.uploads.length);
+  }
+});
+
 test('EOTB5: in node there is no art, so the body can never claim to be ready', () => {
   assert.equal(spriteCount(), 0, 'no glob under node');
   assert.equal(eotbSpriteUrl('112364_0-0'), null);
@@ -481,7 +503,7 @@ test('EOTB-IL: UpdateMaterial - invisible white at 0.4, a shade BLACK at 0.6, bl
 });
 
 test('EOTB5: THE FOUR HOSTS are named, and the wiring is ONE site because all four reach it', () => {
-  assert.match(weaponRig, /const bindBody = \(\) => eotbBody\.attach\(renderer, eotbState\);/, 'the body attaches in the weapon rig, with the state only the rig can answer');
+  assert.match(weaponRig, /const bindBody = \(\) => eotbBody\.attach\(renderer, eotbState, fpArm\.canThirdPerson\(\)\);/, 'the body attaches in the weapon rig, with the state only the rig can answer');
   assert.match(weaponRig, /fpArm\.attach\(renderer, camera\)/, '...beside the arm');
   const hosts = ['exterior', 'world', 'worldModes', 'dungeonContext'];
   for (const h of hosts) {
@@ -537,7 +559,7 @@ test('MAC-O3: attach is RE-CLAIMED by the stepping rig - the same pair is a no-o
   await new Promise((res) => setTimeout(res, 5));
   assert.equal(r.uploads.length, uploads, 'the same renderer and thunk redo nothing - no second preload');
   // the rig re-claims it every frame, beside the arm
-  assert.match(weaponRig, /const bindBody = \(\) => eotbBody\.attach\(renderer, eotbState\);/, 'one thunk, one bind');
+  assert.match(weaponRig, /const bindBody = \(\) => eotbBody\.attach\(renderer, eotbState, fpArm\.canThirdPerson\(\)\);/, 'one thunk, one bind');
   assert.match(weaponRig, /bindArm\(\);[^\n]*\n\s*bindBody\(\);/, 'frame() re-claims the body right after the arm');
   assert.doesNotMatch(weaponRig, /eotbBody\.attach\(renderer, \(\) => \(\{/, 'and the construction-only attach is gone');
   b.attach(null, null);

@@ -29,7 +29,7 @@ import * as relay from '../../server/src/relay.js';
 import { fakeRoom } from '../fakeRoom.mjs';
 import { fakeSocketClass } from '../fakeSocket.mjs';
 import { OnlineSession } from '../../src/net/online.js';
-import { PeerBodies, PENDING_FRAMES, BODY_RANGE } from '../../src/net/peer/peerBodies.js';
+import { PeerBodies, peerBuildOpts, PENDING_FRAMES, BODY_RANGE } from '../../src/net/peer/peerBodies.js';
 import { EQUIP_SLOTS } from '../../src/systems/equip.js';
 
 const rd = (p) => readFileSync(new URL('../../' + p, import.meta.url), 'utf8');
@@ -147,7 +147,7 @@ function rigFactory(log) {
 }
 const ARM0 = { wd: 0, an: 0, as: 0, am: 0, sr: 0, cn: 0, cr: 0 };
 const shown = (x, arm = {}) => ({ x, y: 0, z: -10, yaw: 0, pitch: 0, mv: 0, ...ARM0, ...arm });
-const BOW = { templateIndex: 4, group: 'Weapons', material: 1, equipSlot: EQUIP_SLOTS.RightHand };
+const BOW = { templateIndex: 130, group: 'Weapons', material: 1, equipSlot: EQUIP_SLOTS.RightHand };
 const peer = (id, s, items = [BOW]) => ({ id, name: id, look: { race: 'Nord', gender: 'male', faceIndex: 0, items }, shown: s });
 const toScene = (p) => [p.x, p.y, p.z];
 const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0)); };
@@ -252,4 +252,34 @@ test('AUDIT WORLD: the hosts by source - the dungeon host stamps its memory and 
   assert.match(wire, /A pose is \{x, y, z, yaw, pitch, mv, wd, an, as, am, sr, cn, cr, ce, ar\}/, 'D11 (SPELLFX1: plus ce and ar)');
   // the record
   assert.doesNotMatch(rd('server/wrangler.toml'), /It stores nothing past\n# the connection/, 'the worker\'s own head');
+});
+
+test('population melee equipment ignores changing arrow inventory', async () => {
+  const log = { builds: 0, rigs: [] };
+  const pb = new PeerBodies({ renderer: {}, createRig: rigFactory(log), warn: () => {} });
+  const p = peer('swordsman', shown(3), [{ ...BOW, templateIndex: 120 }]);
+  const near = [0, 0, 0];
+  pb.sync([p], toScene, .016, near);
+  await settle();
+  const body = log.rigs[0];
+  body.calls.length = 0;
+  for (const am of [1, 1, 1, 0, 1]) {
+    p.shown = shown(3, { wd: 1, am });
+    pb.sync([p], toScene, .016, near);
+  }
+  assert.deepEqual(body.calls.filter(c => c[0] === 'weapon'), []);
+  pb.destroy();
+});
+
+test('a peer keeps the identity of a replacement with the same worn appearance', () => {
+  const pb = new PeerBodies({ renderer: {} });
+  const item = { group: 'Weapons', templateIndex: 120, equipSlot: EQUIP_SLOTS.RightHand, material: 1, ap: [121, 7, 0] };
+  const p = peer('actor', shown(3, { wd: 1 }), [item]);
+  const { weapon } = peerBuildOpts(p.look);
+  let swaps = 0;
+  const b = { weapon, ammo: 0, rig: { setWeapon: () => { swaps++; return false; }, handSettled: () => true } };
+  const change = { ...p.look, items: [{ ...item, material: 7 }] };
+  for (let i = 0; i < 4; i++) pb._arm(b, p.shown, change);
+  assert.equal(b.weapon.material, 7);
+  assert.equal(swaps, 1);
 });

@@ -5,7 +5,7 @@
 // sixteen of the RMB Resource Pack's rocks (53029-53039), nine of them on water tiles - six in the stream down its west
 // side, two more where it runs on through RESIAS06, one in RESIAS06's pond.
 // The port draws no pack mesh; each rock is the port's own stand-in, a boulder over the pack mesh's box at its prefab's
-// scale (world/townStandIns.js rockMesh / boulderMesh), dressed in the climate's rock (302_3). The boulder was drawn
+// scale (world/townStandIns.js rockMesh / boulderMesh), dressed in the town boulder texture. The boulder was drawn
 // INSIDE OUT: 40 of its 48 faces (its sides and its underside) took a normal looking into the rock, and MeshBuilder winds
 // a face to look along its normal, so under the world's back-face culling the near side of every rock was culled and
 // the inside of its far side drawn - a hollow grey shell, an "arch", and a pole standing in it seen through it. And its
@@ -111,23 +111,23 @@ test('ROCK-SMEAR: every RMB Resource Pack rock stand-in takes its picture with n
     const faces = uvStretch(rockMesh(id));
     assert.equal(faces.length, 48, `${id}: a boulder's faces - eight sides of two bands, a crown and an underside`);
     for (const f of faces) {
-      assert.ok(f.sMin >= 1 / Math.sqrt(3) - 1e-6, `${id}: a face smeared (${f.sMin.toFixed(4)} : ${f.sMax.toFixed(4)} repeats a metre)`);
-      assert.ok(f.sMax <= 1 + 1e-6, `${id}: a face's picture finer than a repeat a metre (${f.sMax.toFixed(4)})`);
+      assert.ok(f.sMin >= .38 / Math.sqrt(3) - 1e-6, `${id}: a face smeared (${f.sMin.toFixed(4)} : ${f.sMax.toFixed(4)} repeats a metre)`);
+      assert.ok(f.sMax <= .38 + 1e-6, `${id}: a face's picture finer than the material scale (${f.sMax.toFixed(4)})`);
     }
   }
 });
 
-test('ROCK-SMEAR: the underside and the crown are mapped from above, and every side keeps the picture\'s rows level - its v falls a repeat a metre up the rock, as it did', () => {
+test('ROCK-SMEAR: the underside and the crown are mapped from above, and every side keeps the picture\'s rows level - its v keeps the rock material scale', () => {
   for (const id of Object.keys(RMBRP_ROCKS)) {
     for (const f of uvStretch(rockMesh(id))) {
-      if (Math.abs(f.ny) > Math.SQRT1_2 + 0.05) { assert.ok(f.sMin > 0.7, `${id}: a face that looks up or down, mapped from above (${f.sMin.toFixed(3)})`); continue; }
-      if (Math.abs(f.ny) < 0.5 && f.dvUp !== null) assert.ok(Math.abs(f.dvUp + 1) < 1e-6, `${id}: a side's rows not level (dv ${f.dvUp.toFixed(4)} a metre up)`);
+      if (Math.abs(f.ny) > Math.SQRT1_2 + 0.05) { assert.ok(f.sMin > 0.7 * .38, `${id}: a face that looks up or down, mapped from above (${f.sMin.toFixed(3)})`); continue; }
+      if (Math.abs(f.ny) < 0.5 && f.dvUp !== null) assert.ok(Math.abs(f.dvUp + .38) < 1e-6, `${id}: a side's rows not level (dv ${f.dvUp.toFixed(4)} a metre up)`);
     }
   }
   // the underside in particular: a fan at one height, the face the old plan smeared to a single row
   const flat = uvStretch(boulderMesh(4, 1, 0.5, 3, 7)).filter((f) => f.ny < -0.99);
   assert.ok(flat.length >= 8, 'the boulder\'s underside');
-  for (const f of flat) assert.ok(Math.abs(f.sMin - 1) < 1e-6 && Math.abs(f.sMax - 1) < 1e-6, `the underside, a repeat a metre each way (${f.sMin.toFixed(4)}, ${f.sMax.toFixed(4)})`);
+  for (const f of flat) assert.ok(Math.abs(f.sMin - .38) < 1e-6 && Math.abs(f.sMax - .38) < 1e-6, `the underside, the material scale in both axes (${f.sMin.toFixed(4)}, ${f.sMax.toFixed(4)})`);
 });
 
 test('ROCK-SMEAR: the report - Ipsmoth\'s four blocks stand the pack\'s rocks, nine of them on its water\'s tiles, every one a stand-in this law dresses', () => {

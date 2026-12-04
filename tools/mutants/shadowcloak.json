@@ -1347,7 +1347,7 @@
   {
     "name": "SHADOWCLOAK-a-stage-compiled-lazily",
     "file": "test/glsl.mjs",
-    "old": "  if (eager) for (const Fn of fnTable.values()) if (Fn.body && !Fn.impl) compileFn(Fn);\n",
+    "old": "    if (eager) for (const fn of defined) if (!fn.impl) compileFn(fn);\n",
     "new": "",
     "tests": [
       "test/tree/glslEval.test.js",

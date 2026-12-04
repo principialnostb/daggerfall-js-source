@@ -27,6 +27,7 @@ import { lawWatersInk } from '../tamriel/watersInk.js';   // MAP-WATERS: the map
 import { createLandforms } from '../landforms.js';
 import { buildRoadsFromSettlements } from '../roadsProducer.js';   // AUDIT ROADS F2
 import { cachedNetwork, roadsCacheKey } from '../roadsCache.js';   // ROADS 19
+import { emptyTerrainRoads } from './roadByteGrid.js';
 import { setArenaRoads, arenaRoadsLayer, unpackArenaRoads, mergeArenaRoads } from '../arenaRoads.js';   // TESA4/TESA14: the roads past the Bay
 
 let woods = null;
@@ -160,7 +161,7 @@ function handle(m) {
  *  one installed for every job from now on (`reset` drops it first). Built by the roads' own worker; nothing is built
  *  here. */
 function answerArenaRoads(m) {
-  const layer = m.reset || !arenaRoadsLayer() ? { roads: new Map(), tracks: new Map(), join: new Map() } : arenaRoadsLayer();
+  const layer = m.reset || !arenaRoadsLayer() ? emptyTerrainRoads() : arenaRoadsLayer();
   if (m.layer) mergeArenaRoads(layer, unpackArenaRoads(m.layer));
   setArenaRoads(layer);
 }
@@ -198,7 +199,7 @@ function answerFarField(m) {
   try {
     if (!woods) throw new Error('terrain worker got a far field before init');
     const cellAt = (cx, cy) => keptFar(`${cx},${cy},${m.cell},${m.seaByte},${m.relief ? 1 : 0}`, () => farFieldCell(woods, cx, cy, m.cell, m.seaByte, farCellClimate, !!m.relief));
-    const { high, low, clim, ground } = buildFarFieldBytes({ woods, baseCX: m.baseCX, baseCY: m.baseCY, radius: m.radius, cell: m.cell, seaByte: m.seaByte, rows: m.rows ?? null, cellAt });
+    const { high, low, clim, ground } = buildFarFieldBytes({ woods, baseCX: m.baseCX, baseCY: m.baseCY, radius: m.radius, cell: m.cell, seaByte: m.seaByte, rows: m.rows ?? null, cols: m.cols ?? null, cellAt });
     globalThis.postMessage({ t: 'far', id: m.id, high, low, clim, ground }, [high.buffer, low.buffer, clim.buffer, ground.buffer]);
   } catch (e) {
     globalThis.postMessage({ t: 'farError', id: m.id, message: e?.message ?? String(e) });

@@ -16,16 +16,17 @@ import {
 } from '../src/world/road/roadNetwork.js';
 import {
   TAMRIEL_ROADS_VERSION, GROUND_ROLL_VERSION, regionPrefix, REGION_APRON, REGION_CORE_W, REGION_CORE_H, LAND_LOOK, regionLattice, regionOf, regionAt, inCore, regionHasLand,
-  regionsByNearness, buildTamrielRegion, rollSpec, rollTypeAt, regionKey, inputsPrint,
+  regionsByNearness, buildTamrielRegion, rollSpec, rollTypeAt, regionKey, inputsPrint, roadHeightPrint,
 } from '../src/world/tamrielRoads.js';
-import { beyondKey, beyondPixel, joinLayer, mergeArenaRoads, arenaRoadsLayer, setArenaRoads, packArenaRoads, unpackArenaRoads } from '../src/world/arenaRoads.js';
+import { beyondKey, beyondPixel, joinLayer, mergeArenaRoads, arenaRoadsLayer, setArenaRoads, packArenaRoads, unpackArenaRoads, arenaRoadTiles, arenaRoadTilePixels, arenaRoadsVersion } from '../src/world/arenaRoads.js';
 import { packPastBayPlaces } from '../src/world/pastBayPlaces.js';
 import { CAPITALS, GATE_STEPS, capitalGates, capitalSpanPixels } from '../src/world/tamrielCapitals.js';
 import { countryStandsAt, COUNTRY_TYPES } from '../src/world/tamrielCountry.js';
-import { lairStandsAt, lairPlanned, lairBlockCount, lairPools, LAIR_TYPES } from '../src/world/tamrielDungeons.js';
+import { lairStandsAt, lairPlanned, lairBlockCount, lairPools, pooledBlockCounts, LAIR_TYPES } from '../src/world/tamrielDungeons.js';
 import { createTamrielRoadsClient, roadsWorkerCount } from '../src/world/tamrielRoadsClient.js';
 import { createRoadsWorkerState } from '../src/world/tamrielRoadsWorker.js';
 import { createTamrielRoadsHost } from '../src/scenes/tamrielRoadsHost.js';
+import { packedTerrainRoads } from '../src/world/terrain/roadByteGrid.js';
 import { TerrainGenClient } from '../src/world/terrain/terrainGenClient.js';
 import { GENERATOR_VERSION } from '../src/world/roadsCache.js';
 import { LOCATION_TYPES } from '../src/formats/mapsFile.js';
@@ -236,6 +237,7 @@ test('TESA14 the roll carried: rollSpec\'s numbers and rollTypeAt answer every p
   const lairRates = new Map([[230, [[LAIR_TYPES[0], 0.004], [LAIR_TYPES[1], 0.008]]], [226, [[LAIR_TYPES[2], 0.01], [LAIR_TYPES[3], 0.0156]]]]);
   const world = { climateAt: (x, y) => ((x >> 5) + (y >> 5)) % 2 ? 230 : 226, heightAt: (x, y) => ((x * 7 + y * 3) % 11 ? 40 : 2), ground: (x, y) => (x ^ y) % 13 !== 0 };
   const spec = rollSpec({ countryRates, countryTemplates, lairRates, lairTemplates, lairPools: pools });
+  assert.deepEqual(rollSpec({ countryRates, countryTemplates, lairRates, lairTemplates, lairPools: pools, blockCounts: pooledBlockCounts(pools) }), spec);
   const carried = rollTypeAt(JSON.parse(JSON.stringify(spec)), world);   // plain data: a worker's message
   const country = { rates: countryRates, templates: countryTemplates, ...world }, lair = { rates: lairRates, templates: lairTemplates, ...world };
   let stood = 0;
@@ -256,6 +258,13 @@ test('TESA14 the build\'s print and a region\'s key: the law\'s version, the bui
   const base = { woodsBytes: woods, fit: { ox: 1, oy: 2, ppu: 15.5 }, trace: { land: new Uint8Array([0, 1, 1]), province: new Uint8Array([0, 3, 4]) },
     spec: { country: { rates: [], counts: [] }, lair: { rates: [], templates: [], pools: [] } }, nodes: [{ x: 1, y: 2, type: 0 }], obstacles: [{ x: 3, y: 4 }], gates: [] };
   const p = inputsPrint(base);
+  const heights = woods.subarray(woods.length - 500_000);
+  assert.equal(inputsPrint(base, roadHeightPrint(woods, heights)), p);
+  const otherDetail = woods.slice();
+  otherDetail[144] ^= 1;  // A 5x5 detail offset, outside the region membership predicate.
+  assert.equal(roadHeightPrint(otherDetail), roadHeightPrint(woods, heights));
+  assert.notEqual(roadHeightPrint(moved), roadHeightPrint(woods, heights));
+  assert.equal(inputsPrint({ ...base, woodsBytes: otherDetail }), p);
   assert.equal(inputsPrint({ ...base }), p);
   for (const [k, v] of [['woodsBytes', moved], ['fit', { ox: 1, oy: 2, ppu: 15 }], ['trace', { land: new Uint8Array([1, 1, 1]), province: new Uint8Array([0, 3, 4]) }],
     ['spec', { ...base.spec, country: { rates: [[1, []]], counts: [] } }], ['nodes', [{ x: 1, y: 3, type: 0 }]], ['obstacles', []], ['gates', [{ x: 0, y: 0, into: [1, 0] }]]]) {
@@ -401,6 +410,62 @@ test('TESA14 the client\'s queue: `near` puts the nearest region next; a worker 
   two.dispose();
 });
 
+test('Packed region landing preserves terrain lookups, mask order, overlap and map ink', () => {
+  const road = beyondKey(-64, -64), overlap = beyondKey(64, 64);
+  const layers = [
+    { roads: new Map([[road, 1], [overlap, 2]]), tracks: new Map([[0, 4], [road, 8], [0xffffffff, 16]]), join: new Map([[road, 0], [1, 32]]) },
+    { roads: new Map([[road, 64], [0xffffffff, 128]]), tracks: new Map([[1, 1], [overlap, 2]]), join: new Map([[1, 4]]) },
+    { roads: new Map([[180, 1], [40, 2], [16, 4], [100, 8]]), tracks: new Map(), join: new Map() },
+    joinLayer([]),
+  ].map(packArenaRoads);
+  const queries = [0, 1, road, road - 1, overlap, overlap + 1, 0xffffffff, 16, 40, 100, 180, -1, 0x100000000];
+  function land(read) {
+    const client = new TerrainGenClient({ woods: null });
+    const result = [];
+    client.addArenaRoads(joinLayer([]), null, { reset: true });
+    for (const packed of layers) {
+      const add = read(packed);
+      client.addArenaRoads(add, null, { packed });
+      const installed = arenaRoadsLayer();
+      const kinds = ['roads', 'tracks', 'join'];
+      result.push({
+        delta: kinds.map(kind => [add[kind].size, [...add[kind]], [...add[kind].keys()], queries.map(k => add[kind].get(k))]),
+        merged: kinds.map(kind => [...installed[kind]]),
+        ink: [...arenaRoadTiles()].map(([id, version]) => [id, version - arenaRoadsVersion(), [...arenaRoadTilePixels((id % 8192) - 4096, Math.floor(id / 8192) - 4096)]]),
+      });
+    }
+    return result;
+  }
+  assert.deepEqual(land(packedTerrainRoads), land(unpackArenaRoads));
+});
+
+test('Installed terrain road masks preserve every byte and key across page and order-buffer boundaries', () => {
+  const c = new TerrainGenClient({ woods: null });
+  const expected = joinLayer([]);
+  c.addArenaRoads(joinLayer([]), null, { reset: true });
+  const keys = [0, 0xffffffff, beyondKey(-64, -64), beyondKey(64, 64)];
+  for (let i = 0; i < 9600; i++) keys.push(beyondKey((i % 120) - 62, Math.floor(i / 120) - 68));
+  for (let start = 0; start < keys.length; start += 3100) {
+    const region = joinLayer([]);
+    for (let j = Math.max(0, start - 30); j < Math.min(start + 3100, keys.length); j++) {
+      region.roads.set(keys[j], 1 << ((j + start) % 8));
+      if (j % 3 === 0) region.tracks.set(keys[j], 0x80);
+    }
+    mergeArenaRoads(expected, region);
+    c.addArenaRoads(region);
+  }
+  const actual = arenaRoadsLayer();
+  for (const kind of ['roads', 'tracks']) {
+    assert.equal(actual[kind].size, expected[kind].size);
+    assert.deepEqual([...actual[kind]], [...expected[kind]]);
+    assert.deepEqual([...actual[kind].keys()], [...expected[kind].keys()]);
+    for (const [key, mask] of expected[kind]) assert.equal(actual[kind].get(key), mask);
+    assert.equal(actual[kind].get(-1), undefined);
+    assert.equal(actual[kind].get(0x100000000), undefined);
+  }
+  assert.deepEqual(packArenaRoads(actual), packArenaRoads(expected));
+});
+
 test('TESA14 the terrain client: each add merged into the one installed and posted on - a reset first drops it - every add an epoch, told as it lands (mutant: the merge, the reset, the epoch)', () => {
   const c = new TerrainGenClient({ woods: null });
   const told = [];
@@ -463,13 +528,13 @@ test('TESA14 the host\'s module: nothing before the trace or while the Bay\'s ne
   host.frame(null);
   assert.equal(starts.length, 2, 'the places moved: again');
   const src = read('src/scenes/tamrielRoadsHost.js');
-  assert.match(src, /const walkable = \(x, y\) => !inBay\(x, y\) && heightAt\(x, y\) > WATER_BYTE && !capitalOnPixel\(x, y\);\n[^]*?gates\.push\(\.\.\.capitalGates\(k, \{ walkable \}\)\);/, 'a gate on land past the Bay, the host\'s own - PIN MOVED (AUDIT TESA II R2: walked out over it)');
+  assert.match(src, /const walkable = \(x, y\) => !inBay\(x, y\) && heightAt\(x, y\) > WATER_BYTE && !capitalOnPixel\(x, y\);\r?\n[^]*?gates\.push\(\.\.\.capitalGates\(k, \{ walkable \}\)\);/, 'a gate on land past the Bay, the host\'s own - PIN MOVED (AUDIT TESA II R2: walked out over it)');
   assert.match(src, /const nodes = \[\.\.\.towns, \.\.\.gates\.map\(\(g\) => \(\{ x: g\.x, y: g\.y, type: LOCATION_TYPES\.TownCity \}\)\), \.\.\.joins\.map/, 'Arena\'s towns, the gates, the crossings\' gates');
 });
 
 test('TESA14 the world\'s wiring: the host made where the land past the Bay streams, on the frame with Arena\'s towns (a capital\'s own place its gates while the capitals stand), the roll\'s numbers and the player\'s pixel; the roll reads no road (mutant: the towns\' filter, the spec)', () => {
   const W = hostText('src/scenes/world.js');
-  assert.match(W, /const _tamrielRoads = tamrielLand \? createTamrielRoadsHost\(\{ terrainGen, woodsBytes, heightAt: \(x, y\) => host\.woods\.getHeightMapValue\(x, y\), joinLand: arenaJoinLand, onLanded: arenaRoadsLanded,\n\s+standing: \{ pixels: arenaPixels, towns: tamrielRoadTowns, spec: tamrielRoadsSpec, capitals: \(\) => !!_capitalBase, held: tamrielRoadHeld \} \}\) : null;/);
+  assert.match(W, /const _tamrielRoads = tamrielLand \? createTamrielRoadsHost\(\{ terrainGen, woodsBytes, heightAt: \(x, y\) => host\.woods\.getHeightMapValue\(x, y\), joinLand: arenaJoinLand, onLanded: arenaRoadsLanded,\r?\n\s+standing: \{ heightMap: \(\) => host\.woods\.heightMapBuffer, pixels: arenaPixels, towns: tamrielRoadTowns, spec: tamrielRoadsSpec, capitals: \(\) => !!_capitalBase, held: tamrielRoadHeld \} \}\) : null;/);
   assert.match(W, /if \(_tamrielRoads\) _tamrielRoads\.frame\(state\.current\);/, 'on the frame, with the player\'s pixel (PERF-V8: what stands read by the host)');
   assert.match(W, /now\.stood\.filter\(\(p\) => !\(p\.pinned && _capitalBase\) && arenaTemplateOf\(_arenaTemplates, p\)\)/, 'a capital\'s place is its gates; a place with no template stands none');
   assert.match(W, /countryRates: countryRatesNow\(\), countryTemplates: _countryTemplates, lairRates: lairRatesNow\(\), lairTemplates: _lairTemplates, lairPools: _lairPools/);

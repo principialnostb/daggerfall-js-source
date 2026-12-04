@@ -229,3 +229,20 @@ test('CSA-B: the renderer\'s two new doors - a flat marked emissionOff binds no 
   r.updateMeshVertices(mesh, moved, normals);
   assert.equal(log.subData.length, 0, 'a destroyed mesh takes no write');
 });
+
+test('billboard materials reuse a shared emission map across different albedos', async () => {
+  const { r, log } = await stubRenderer();
+  const albedos = [{ name: 'hull' }, { name: 'sail' }];
+  const glow = {};
+  const batches = albedos.map((albedo, record) => {
+    const key = '210_' + record;
+    r.textures.set(key, albedo);
+    r.emissionTextures.set(key, glow);
+    return { archive: 210, record, vao: {}, indexCount: 6, size: { w: 1, h: 1 } };
+  });
+  r.beginFrame(identity(), identity(), new Float32Array([0, 1, 0]));
+  log.binds.length = 0;
+  r.drawBillboards(batches, [1, 0, 0], [0, 1, 0]);
+  assert.deepEqual(log.binds.filter(texture => albedos.includes(texture)), albedos);
+  assert.equal(log.binds.filter(texture => texture === glow).length, 1);
+});

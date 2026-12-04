@@ -1,4 +1,5 @@
 // @ts-check
+import { fitToTextureLimit } from '../../formats/resample.js';
 // BLOOD2b - THE PORT'S OWN BLOOD ART, GENERATED AT BOOT (2026-09-21,
 // Mac: "make it even more visceral and detailed").
 //
@@ -73,15 +74,8 @@ export const ATLAS_KINDS = Object.freeze(['pool', 'spatter', 'streak', 'drip', '
  *  both real colours, both under one on every channel - which is also
  *  what keeps the lane's decode honest, since decode(ink) x decode(tint)
  *  is decode(ink x tint) only while both stay inside the curve. */
-/** BLOOD4 (2026-09-22, Mac from a lit interior: "blood could be a tad
- *  bit darker"). The old colour was [0.58, 0.05, 0.04]; this is that
- *  colour times 0.81 on ALL THREE CHANNELS, which is a pure darkening
- *  and not a new red - G/R stays 0.085 where it was 0.086, so every
- *  law downstream that reads the hue (freshShade's factor, the dried
- *  stain's relationship to it) is untouched. A scale was the whole
- *  ask: "a tad darker" is a luminance note, and re-mixing the channels
- *  by eye would have answered a question nobody asked. */
-export const BLOOD_BASE = Object.freeze([0.47, 0.04, 0.032]);
+/** Deep red at full thickness under the scene's lighting. */
+export const BLOOD_BASE = Object.freeze([0.325, 0.028, 0.022]);
 /** How much a fresh mark's tint wanders from the base - ALL THREE
  *  CHANNELS TOGETHER, so the variance is a shade of the same red and
  *  never a hue (BLOOD AUDIT 4: the red used to wander half as far as
@@ -90,7 +84,7 @@ export const FRESH_VARIANCE = 0.12;
 /** Dried blood: the port's own rust brown, THE COLOUR ITSELF - about
  *  the fresh red's luminance, with the green and blue a dried stain
  *  has and a wet one does not. */
-export const DRIED_TINT = Object.freeze([0.3, 0.13, 0.09, 1]);
+export const DRIED_TINT = Object.freeze([0.20, 0.077, 0.058, 1]);
 /** Seconds from fresh to fully dried, and the steps it takes. */
 export const DRY_TIME = 180;
 export const DRY_STAGES = 8;
@@ -266,7 +260,7 @@ function poolField(rng, noise) {
   const ox = rng() * 64,
     oy = rng() * 64;
   const rough = roughen(noise, ox, oy);
-  const main = { x: (rng() - 0.5) * 0.12, y: (rng() - 0.5) * 0.12, r: 0.38 + rng() * 0.1 };
+  const main = { x: (rng() - 0.5) * 0.12, y: (rng() - 0.5) * 0.12, r: 0.45 + rng() * 0.1 };
   // the lobes it spread into - a pool finds the floor's low side
   const lobes = Array.from({ length: 2 + Math.floor(rng() * 4) }, () => {
     const ang = rng() * TAU,
@@ -306,7 +300,7 @@ function poolField(rng, noise) {
     let d = body(x, y);
     if (d < ROUGH_REACH) {
       const { wx, wy, edge } = rough(x, y);
-      d = body(wx, wy) + edge;
+      d = body(wx, wy) + 1.6 * edge + 0.048 * noise.n(wx * 19 + ox, wy * 23 + oy);
     }
     for (const s of sats) d = Math.min(d, len(x - s.x, y - s.y) - s.r);
     return fromField(d, DEPTH_REACH.pool, 0.024);
@@ -317,7 +311,7 @@ function spatterField(rng, noise) {
   const ox = rng() * 64,
     oy = rng() * 64;
   const rough = roughen(noise, ox, oy);
-  const core = { x: (rng() - 0.5) * 0.1, y: (rng() - 0.5) * 0.1, r: 0.2 + rng() * 0.08 };
+  const core = { x: (rng() - 0.5) * 0.1, y: (rng() - 0.5) * 0.1, r: 0.24 + rng() * 0.08 };
   const blobs = Array.from({ length: 1 + Math.floor(rng() * 3) }, () => {
     const ang = rng() * TAU,
       d = core.r * (0.5 + rng() * 0.6),
@@ -423,7 +417,9 @@ function streakField(rng, noise) {
     let d = run(x, y);
     if (d < ROUGH_REACH) {
       const { wx, wy, edge } = rough(x, y);
-      d = run(wx, wy) + edge * 0.6;
+      // Grooves follow the direction of travel and split the thin tail.
+      const groove = noise.n(wx * 3 + ox, wy * 24 + oy);
+      d = run(wx, wy) + edge + groove * (0.055 + 0.13 * smooth(hx - hr, end, wx));
     }
     for (const t of trail) d = Math.min(d, len(x - t.x, y - t.y) - t.r);
     for (const c of crown) d = Math.min(d, len(x - c.x, y - c.y) - c.r);
@@ -601,10 +597,20 @@ export function atlasBuilder({ size = ATLAS_SIZE, cells = ATLAS_CELLS, seed = 0x
           const x = ((px + 0.5) / cell) * 2 - 1,
             y = ((py + 0.5) / cell) * 2 - 1;
           const { a, depth } = inBorder ? EMPTY : at(x, y);
-          const g =
-            inBorder || !(a > 0)
-              ? 1
-              : 1 + 0.1 * noise.fbm(x * 7 + gx, y * 7 + gy, 2) + 0.05 * noise.n(x * 23 + gy, y * 23 + gx);
+          let g = 1;
+          let coverage = a;
+          if (a > 0) {
+            const coarse = noise.fbm(x * 7 + gx, y * 7 + gy, 2);
+            const fine = noise.n(x * 23 + gy, y * 23 + gx);
+            if (kind === 'pool' || kind === 'streak' || kind === 'spatter') {
+              g += 0.42 * coarse + 0.22 * fine;
+              // Thin patches reveal the surface beneath the film.
+              const edgeCoverage = kind === 'pool' ? 0.38 : 0.62;
+              coverage *= edgeCoverage + (1 - edgeCoverage) * smooth(0, 0.68, depth + 0.32 * coarse + 0.14 * fine);
+            } else {
+              g += 0.1 * coarse + 0.05 * fine;
+            }
+          }
           const o = ((y0 + py) * size + (x0 + px)) * 4;
           // BLOOD AUDIT 4: white ink - the shape and its grain; the colour
           // is the tint's (see BLOOD_BASE).
@@ -621,7 +627,7 @@ export function atlasBuilder({ size = ATLAS_SIZE, cells = ATLAS_CELLS, seed = 0x
           colors[o] = ink;
           colors[o + 1] = ink;
           colors[o + 2] = ink;
-          colors[o + 3] = Math.round(255 * Math.max(0, Math.min(1, a)));
+          colors[o + 3] = Math.round(255 * Math.max(0, Math.min(1, coverage)));
         }
       }
       out.push({
@@ -641,6 +647,11 @@ export function atlasBuilder({ size = ATLAS_SIZE, cells = ATLAS_CELLS, seed = 0x
  *  finished on first ask from wherever an idle prewarm left it. */
 let _atlas = null;
 let _builder = null;
+let pixelSheet = null;
+export function pixelBloodAtlas() {
+  return pixelSheet ??= fitToTextureLimit(bloodAtlas(), ATLAS_SIZE / 4);
+}
+
 export function bloodAtlas() {
   if (_atlas) return _atlas;
   _builder ??= atlasBuilder();

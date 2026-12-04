@@ -21,6 +21,7 @@ test('PERF5 pins: the context adds each static placement to the builder after it
   assert.match(c, /configureDungeonFurnitureDraw\(drawList\[drawList\.length - 1\], staticBuilder, collider, p\.modelIdNum, cpu, matrix, climateFree \? ownTexKey : resolveTexKey\)/, "the furniture helper receives the draw entry and resolved texture key");
   const loop = c.slice(c.indexOf("if (cls === 'move') {"), c.indexOf('drawList.push({ mesh: gpu, matrix, key: `${bi}:${p.position}`, aabb, '));
   assert.ok(!loop.includes('staticBuilder.add'), 'the move and specialDoor arms `continue` before the add: an action object is never batched');
+  assert.ok(c.includes('individualDraws: individualStaticDraws(drawList)'));
   assert.match(c, /get staticBatch\(\) \{[^\n]*\n\s+if \(!staticBuilt\) \{ staticBuilt = true; const m = staticBuilder\.finish\(\); staticBatch = m \? renderer\.createMesh\(m, LEVEL_MESH\) : null; \}/, 'merged once, on the first frame that asks');
   assert.match(c, /^const LEVEL_MESH = Object\.freeze\(\{ prepass: true \}\);$/m, 'and drawn depth first from its cells (test/render/depthprepass.test.js)');
   assert.match(c, /if \(staticBatch\) \{ renderer\.destroyMesh\(staticBatch\); staticBatch = null; \}/, 'freed with the level');
@@ -33,6 +34,7 @@ test('PERF5 pins: both dungeon hosts draw the merge with the identity before the
     assert.match(s, /^const BATCH_IDENTITY = identity\(\);/m, `${f}: the merged level is in world space`);
     const batchDraw = s.indexOf(`renderer.drawMesh(${ctx}.staticBatch, BATCH_IDENTITY, null)`);
     const movers = s.indexOf(`for (const d of ${ctx}.dynamicDraws)`, batchDraw);
-    assert.ok(batchDraw >= 0 && batchDraw < movers, `${f}: static geometry draws before movable objects`);
+    const individuals = s.indexOf(`for (const d of ${ctx}.individualDraws) renderer.drawMesh(d.mesh, d.matrix, d.texRemap ?? ${ctx}.texRemap)`, batchDraw);
+    assert.ok(batchDraw >= 0 && batchDraw < individuals && individuals < movers, `${f}: static geometry draws before movable objects`);
   }
 });

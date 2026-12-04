@@ -17,22 +17,22 @@ export const BASELINE = 'tools/commentTagsBaseline.json';
 export const DIRS = Object.freeze(['src', 'server/src', 'server-account/src', 'test', 'tools', 'scripts', 'app']);
 const SKIP = new Set(['node_modules', 'fixtures', 'mutants', 'private']); // app/private: build output (scripts/privateRelay.mjs)
 
-function walk(dir, out = []) {
-  if (!existsSync(join(ROOT, dir))) return out;
-  for (const e of readdirSync(join(ROOT, dir), { withFileTypes: true })) {
-    if (SKIP.has(e.name)) continue;
+function walk(root, dir, out = []) {
+  if (!existsSync(join(root, dir))) return out;
+  for (const e of readdirSync(join(root, dir), { withFileTypes: true })) {
+    if (SKIP.has(e.name) || (dir === 'app' && (e.name === 'release' || e.name === 'release-mod'))) continue;
     const p = `${dir}/${e.name}`;
-    if (e.isDirectory()) walk(p, out);
+    if (e.isDirectory()) walk(root, p, out);
     else if (/\.(?:m?js|cjs)$/.test(e.name)) out.push(p);
   }
   return out;
 }
 
 /** Every measured file's count of history lines, files with none left out. */
-export function measure() {
+export function measure(root = ROOT) {
   const out = {};
-  for (const f of DIRS.flatMap((d) => walk(d)).sort()) {
-    const n = historyLines(readFileSync(join(ROOT, f), 'utf8'));
+  for (const f of DIRS.flatMap((d) => walk(root, d)).sort()) {
+    const n = historyLines(readFileSync(join(root, f), 'utf8'));
     if (n) out[f] = n;
   }
   return out;

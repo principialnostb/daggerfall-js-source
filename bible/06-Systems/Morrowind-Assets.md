@@ -27,7 +27,16 @@ it through the Features home's assets card (**Attach** and **Remove data**); it 
    then the textures they name. Texture decoding (DDS to RGBA8) runs in a pool of module Workers
    (`src/formats/morrowind/mwTextureClient.js`, one fewer than the cores, at most `TEXTURE_WORKERS_MAX` 4), idle
    workers closing after `TEXTURE_IDLE_MS`. With no Worker, or `?texturethread=off`, the same decoder runs on the main
-   thread. The build logs `[mw] arm built in N ms` with stage timings.
+   thread. Ordinary play keeps RGBA mip levels. In the proving ground, `--character-texture-rgb` enables a
+   storage experiment. For character textures with at least 1,024 pixels in the largest level, the worker can omit
+   the alpha byte when every texel of every requested mip is fully opaque. The renderer uploads the cached RGB
+   levels directly. A CPU consumer requesting writable RGBA restores the original channels on demand and the
+   cache releases the old RGB array for that level. The cache retains the decoded texture across location changes.
+   Robert's Bodies and Better Hands can supply the same DDS under separate material names.
+   `registerBetterHandsTextures` compares their original bytes once per pair of source buffers. Matching
+   files with the same mip selection share the decoded image and its WebGL texture. The original names
+   still select mod overrides, and colour transforms keep their own pixels.
+   The build logs `[mw] arm built in N ms` with stage timings.
 6. **Early start**. The world's boot knows which save it will restore, so `src/combat/weapon/weaponRig.js`
    `prebuildArmsForSave` starts the build from that snapshot during the world's own loading. When the restore's
    `autoBuildArms` arrives, `armsStandFor` counts a build under way for the same race, sex, face and form as

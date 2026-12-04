@@ -52,6 +52,8 @@ terrain, billboard batches) and replays it depth-only from the light at the star
   room reads a lower-detail map of static casters, so no light ever lights through walls.
 - **Static cache.** A lamp's still casters are drawn once into a cache. Its map is the cache with the movers drawn on
   top, drawn again only when a mover in its reach changed, so a tavern where nothing moved pays almost nothing.
+  Before the six moving-caster faces replay, the renderer drops static meshes and flats from their shared list.
+  A billboard record binds its shadow program only when a surviving batch has a resident texture.
   `?shadowcache=off` turns the cache off.
 - **Reach.** Casters the view cull rejects still cast (a tree behind the camera shadows the view).
 - **Steady shadows** (a part of the row, on by default): no frame-skipping cadence and a stickier caster hold, at some

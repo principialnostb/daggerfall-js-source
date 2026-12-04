@@ -1,4 +1,4 @@
-import { clothingDisplayTemplate } from './clothingDisplay.js';
+import { clothingDisplayLook } from './clothingDisplay.js';
 // E1 economy: item templates (DFU ItemHelper over ItemTemplates.txt,
 // MIT Daggerfall Workshop). The 288-template table and the per-group
 // template-index arrays live in itemTemplatesData.js (GENERATED - see
@@ -399,10 +399,10 @@ export const templateLore = (item) => _templateLore.get(item?.templateIndex) ?? 
 export function inventoryItemImage(item, identity = undefined) {
   // PAPERDOLL-LOOKS (systems/paperdollLooks.js): a weapon or shield drawn in another template's record of its class
   // shows that record in the list too; a style look is read in the variants block below
-  const look = paperdollLookFor(item);
+  const look = paperdollLookFor(item, identity);
   if (look?.t !== undefined) item = { ...item, templateIndex: look.t };
   if (Number.isInteger(look?.d)) item = { ...item, dye: look.d };
-  const t = clothingDisplayTemplate(templateByIndex(item.templateIndex), identity?.gender, ITEM_TEMPLATES);
+  const { template: t, variant: displayVariant } = clothingDisplayLook(templateByIndex(item.templateIndex), identity?.gender, ITEM_TEMPLATES, look?.v ?? item.variant);
   if (!t) return null;
   // THUNDERLOCK-ART: a weapon of the port's own draws its own picture in a list, never its doll layer
   {
@@ -503,7 +503,7 @@ export function inventoryItemImage(item, identity = undefined) {
       const v =
         item.group === 'Armor'
           ? clampArmorVariant(item.templateIndex, item.material ?? 0, look?.v ?? item.variant ?? 0)
-          : Math.min(look?.v ?? item.variant ?? 0, t.variants - 1);
+          : Math.min(displayVariant, t.variants - 1);
       // NT3 (F006): the record law runs from its ONE home now -
       // resolvePaperdollRecord IS GetInventoryTextureRecord's variant
       // resolution (start + variant, cloaks skipping their

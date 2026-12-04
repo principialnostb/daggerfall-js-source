@@ -1,8 +1,8 @@
 import { MeshBench, prism } from './ships/galleonMesh.js';
 
 const caveProps = new Map([
-  ...[6, 7, 8, 9, 11, 12, 13, 14, 15].map(record => ['300:' + record, 'Натёк кальцита']),
-  ...['213:7', '213:8', '213:9', '213:10', '100:20', '100:21'].map(id => [id, 'Свисающие корни']),
+  ...[6, 7, 8, 9, 10, 11, 12, 13, 14, 15].map(record => ['300:' + record, 'Натёк кальцита']),
+  ...['213:7', '213:8', '213:9', '213:10', '100:19', '100:20', '100:21', '100:22'].map(id => [id, 'Свисающие корни']),
 ]);
 export const dungeonCaveRecords = () => [...caveProps];
 export const isDungeonCaveProp = id => caveProps.has(id);
@@ -33,7 +33,7 @@ function calcite(b, record) {
 }
 
 function roots(b, record) {
-  const count = 2 + record % 3;
+  const count = record === 19 ? 1 : record === 22 ? 2 : 2 + record % 3;
   for (let i = 0; i < count; i++) {
     const x = (i - (count - 1) / 2) * .23, phase = record + i * 2.36;
     const base = .03 + (i % 3) * .18;

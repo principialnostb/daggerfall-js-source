@@ -67,6 +67,11 @@ test('MWNPC2a three bodies in a batch are TWO framebuffer binds - into the targe
   }
   const clears = calls.filter((c) => c[0] === 'clear').length;
   assert.equal(clears, 3, 'each tile\'s depth cleared');
+  const duringTiles = calls.slice(calls.findIndex(c => c[0] === 'bindFramebuffer'), calls.findLastIndex(c => c[0] === 'bindFramebuffer'));
+  assert.equal(duringTiles.filter(c => c[0] === 'uniform3fv' && c[1] === 'uLightDir').length, 1);
+  for (const matrix of ['uProj', 'uView']) {
+    assert.equal(duringTiles.filter(c => c[0] === 'uniformMatrix4fv' && c[1] === matrix).length, 3);
+  }
   const colours = calls.filter((c) => c[0] === 'clearBufferfv').map((c) => c[3]);
   assert.deepEqual(colours, [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]], 'and its colour, to transparent, by value - the clear colour never borrowed');
   assert.equal(calls.filter((c) => c[0] === 'clearColor').length, 0, 'not once');
@@ -108,7 +113,9 @@ test('MWNPC2d every body pass of the hosts the game boots opens a batch around i
   const world = rd('src/scenes/world.js');
   const modes = rd('src/scenes/worldModes.js');
   const between = (src, from, to) => { const a = src.indexOf(from); return a >= 0 ? src.slice(a, src.indexOf(to, a)) : ''; };
-  const ext = between(world, 'renderer.beginCharacterSpriteBatch?.();', '} finally { renderer.flushCharacterSpriteBatch?.(); }');
+  const ext = between(world, 'renderer.withWorldBodyBatch(() => {', '    });');
+  const draw = between(rd('src/render/renderer.js'), '  withWorldBodyBatch(draw) {', '  withWorldFixtureDestination(draw) {');
+  assert.ok(draw.includes('this.beginCharacterSpriteBatch();') && draw.includes('try { return draw(); }') && draw.includes('finally { this.flushCharacterSpriteBatch(); }'));
   assert.ok(ext.includes('mwViewDrawBody(canvas,') && ext.includes('drawPeerBodies(proj, view, mwv.eye'), 'the street: the player and the others in one batch, flushed whatever throws');
   const opens = modes.split('renderer.beginCharacterSpriteBatch?.();').slice(1);
   assert.equal(opens.length, 2, 'the dungeon and the building');

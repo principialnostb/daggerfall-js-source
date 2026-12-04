@@ -195,7 +195,7 @@ function cleanLayer(l, i) {
 // ---- the meshes where the pose put them -------------------------------------------------------------------------------
 /** A piece's vertices in the rig's space this pose: the CPU skin's own when it ran, else skinned or placed here. */
 function posed(p, body) {
-  if (body.cpuSkinned && p.positions) return p.positions;
+  if ((body.cpuSkinned || body.wolfPeltMotion?.moving.has(p)) && p.positions) return p.positions;
   const { skeleton, pose, mats, fns } = body;
   let out;
   if (p.kind === 'skinned') {
@@ -453,7 +453,7 @@ window.__labKit = {
    * THE MESHES THIS FRAME: each skinned piece's edges against their authored lengths (a stretch, a crush), and one
    * layer through another - the body out through cloth or plate, a blade or a shield inside the body.
    */
-  async geometry({ stretch = 1.8, crush = 0.4, pokeCm = 1.2, reachCm = 5 } = {}) {
+  async geometry({ stretch = 1.8, crush = 0.4, pokeCm = 1.2, reachCm = 5, cloakArms = false, cloakArmor = false } = {}) {
     await mods();
     const body = findBody();
     if (!body?.mats) return { status: 'unmeasured', why: 'the third-person body was not posed this frame' };
@@ -498,7 +498,45 @@ window.__labKit = {
         if (hit.count) pokes.push({ kind: 'held-inside', inner: held.row.slot, outer: shell.row.slot, vertices: hit.count, cm: +((hit.worst / M.unit) * 100).toFixed(1), at: where(hit.at) });
       }
     }
-    return { status: 'measured', skin: body.cpuSkinned ? 'cpu' : 'gpu', pieces: rows, pokes,
+    const armProjection = {};
+    const armorThroughCloak = [];
+    if (cloakArms || cloakArmor) {
+      const { cloakSheet } = await mod('/src/formats/morrowind/mwCloakFit.js');
+      const cloth = shells.filter(s => /^cloak\b/.test(s.row.slot));
+      const sheets = cloth.map(s => cloakSheet(s.pos, s.piece.indices));
+      const rearAt = (x, z) => Math.min(...sheets.map(s => s.at(x, z)?.back ?? Infinity));
+      if (cloakArms) for (const { pos, shape } of shells) {
+        for (let v = 0; v < shape.owner.length; v++) {
+          const bone = nameOf(body.skeleton, shape.owner[v])?.toLowerCase() ?? '';
+          if (!/^bip01 [lr] (forearm|hand|finger)/.test(bone)) continue;
+          const stats = armProjection[bone.slice(6, 7)] ??= { sampled: 0, occluded: 0, near: 0 };
+          const i = v * 3;
+          const rear = rearAt(pos[i], pos[i + 2]);
+          stats.sampled++;
+          if (rear < pos[i + 1]) stats.occluded++;
+          if (Math.abs(rear - pos[i + 1]) < .03 * M.unit) stats.near++;
+        }
+      }
+      if (cloakArmor) for (const { pos, row, piece } of shells) {
+        if (row.layer !== 2) continue;
+        let count = 0, deepest = .5, at = null;
+        for (let i = 0; i < pos.length; i += 3) {
+          const rear = rearAt(pos[i], pos[i + 2]);
+          if (!Number.isFinite(rear)) continue;
+          const depth = rear - pos[i + 1];
+          if (depth <= .5) continue;
+          count++;
+          if (depth > deepest) {
+            deepest = depth;
+            at = where([pos[i], pos[i + 1], pos[i + 2]]);
+          }
+        }
+        if (count) armorThroughCloak.push({ slot: row.slot, count, deepest, at,
+          collider: cloth.some(s => s.piece.clothPhysicsUnderSlots?.has(piece.slot)) });
+      }
+    }
+    return { status: 'measured', skin: body.cpuSkinned ? 'cpu' : 'gpu', pieces: rows, pokes, ...(cloakArms ? { armProjection } : {}),
+      ...(cloakArmor ? { armorThroughCloak } : {}),
       worstStretch: Math.max(1, ...rows.map((r) => r.maxStretch ?? 1)), worstCrush: Math.min(1, ...rows.map((r) => r.minStretch ?? 1)),
       worstPokeCm: Math.max(0, ...pokes.map((p) => p.cm)) };
   },
@@ -560,6 +598,16 @@ window.__labKit = {
     const built = await rig.buildArmsFor(e);
     return { ...(M.arm.builtFor?.() ?? {}), ok: !!built?.ok };
   },
+  async appearanceSet(value) {
+    const entity = window.__playerEntity;
+    const [{ selectAppearanceSet, appearanceSetFor }, { buildArmsFor }] = await Promise.all([
+      mod('/src/characters/ownModels/barbarianSet.js'), mod('/src/combat/weapon/weaponRig.js'),
+    ]);
+    selectAppearanceSet(value);
+    // The lab clock is parked here. Its next frames let the rebuild finish.
+    void buildArmsFor(entity);
+    return appearanceSetFor(entity);
+  },
   /** Every worn slot taken off, then exactly `names` put on (each `a|b` the first pack item naming either). */
   async outfit(names = []) {
     const e = window.__playerEntity, eq = await mod('/src/systems/equip.js');
@@ -577,5 +625,61 @@ window.__labKit = {
     }
     eq.rebuildEquipState?.(e);
     return done;
+  },
+  async equipStudioShield(spec, workshopBaseline = false) {
+    await mods();
+    globalThis.__shieldStudioOldMount = workshopBaseline;
+    globalThis.__axeExportTextures = textures => { lab.shieldTextures = textures; };
+    const entity = window.__playerEntity;
+    const [{ armorOfMaterial }, { equipItem }, { buildArmsFor }] = await Promise.all([
+      mod('/src/combat/enemyEquipment.js'), mod('/src/systems/equip.js'), mod('/src/combat/weapon/weaponRig.js'),
+    ]);
+    const previous = M.arm.thirdMesh()?.ranges?.find(r => /^shield-back\b/i.test(r.slot))?.piece;
+    const item = armorOfMaterial(spec.templateIndex, spec.material, 0);
+    item.ownStyle = spec.style;
+    entity.items.push(item);
+    equipItem(entity, item);
+    const old = lab.studioShield?.item;
+    const oldIndex = entity.items.indexOf(old);
+    if (oldIndex >= 0) entity.items.splice(oldIndex, 1);
+    lab.studioShield = { item, previous, error: null };
+    const pending = lab.studioShield;
+    buildArmsFor(entity).then(result => {
+      if (result?.ok === false) pending.error = result.error ?? 'Не удалось собрать персонажа';
+    }).catch(error => { pending.error = error.message; });
+    M.arm.setSheathed(true);
+  },
+  studioShield() {
+    const pending = lab.studioShield;
+    if (pending?.error) throw Error(pending.error);
+    const ranges = M.arm.thirdMesh()?.ranges ?? [];
+    const row = ranges.find(r => !r.hidden && /^shield-back\b/i.test(r.slot));
+    if (!row || row.piece === pending?.previous || !ranges.some(r => !r.hidden && /cloak/i.test(r.slot))) return null;
+    if (!findBody()?.pieces.includes(row.piece)) return null;
+    const model = row.piece.model?.split(/[\\/]/).at(-1)?.toLowerCase() ?? null;
+    return { slot: row.slot, model };
+  },
+  studioShieldMesh() {
+    const body = findBody();
+    const ranges = M.arm.thirdMesh()?.ranges?.filter(r => !r.hidden) ?? [];
+    const shield = ranges.find(r => /^shield-back\b/i.test(r.slot));
+    const pivot = shield && body?.mats?.get(shield.piece.attachRef)?.t;
+    if (!pivot || !lab.shieldTextures) throw Error('Запусти Proving Ground с --shield-capture');
+    const textures = {};
+    const pieces = ranges.map(range => {
+      const p = range.piece;
+      const texture = range.textureFile;
+      const mip = lab.shieldTextures.get(texture)?.image?.mips?.[0];
+      if (mip?.rgba && !textures[texture]) {
+        const canvas = document.createElement('canvas');
+        canvas.width = mip.width; canvas.height = mip.height;
+        canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(mip.rgba), mip.width, mip.height), 0, 0);
+        textures[texture] = canvas.toDataURL('image/png');
+      }
+      return { kind: 'rigid', slot: /^shield-back\b/i.test(p.slot) ? 'weapon' : p.slot,
+        source: Array.from(posed(p, body)), indices: Array.from(p.indices), uvs: p.uvs && Array.from(p.uvs),
+        texture, material: { diffuse: p.material?.diffuse && Array.from(p.material.diffuse) } };
+    });
+    return { pivot: Array.from(pivot), pieces, textures };
   },
 };

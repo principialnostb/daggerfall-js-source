@@ -409,7 +409,7 @@ export function setSnowGroundLaw(on) { _snowGroundOverride = on == null ? null :
 export function snowGroundLawOn() {
   if (_snowGroundOverride !== null) return _snowGroundOverride;
   _snowGroundUrlDoor ??= new URLSearchParams(globalThis.location?.search ?? '').get('snowground') !== 'off';
-  return _snowGroundUrlDoor && isEnhanced() && !!getPref('enhancedEnvironments');
+  return _snowGroundUrlDoor && !!getPref('enhancedEnvironments');
 }
 /** The word the sky may wear over THIS ground now: rain or a storm on a
  *  ground that wears snow is snow. Pure over the lane's answer. */

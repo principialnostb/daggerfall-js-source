@@ -620,7 +620,7 @@ test('BLOOD1a/BLOOD2b: the mark wears the PORT’S OWN ART, made at boot - and t
   assert.doesNotMatch(mk, /_texKey/, 'no splash frame key remains');
   // the atlas: uploaded ONCE through the renderer's own cache, by one
   // key every host spells the same, LINEAR so a splat's edge is soft
-  assert.match(mk, /_atlasTex = renderer\.uploadTexture\(BLOOD_ATLAS_ARCHIVE, BLOOD_ATLAS_RECORD, atlas\(\), \{ smooth: true \}\) \?\? null;/);   // BLOOD AUDIT 4: built when first worn
+  assert.match(mk, /_atlasTex = renderer\.uploadTexture\(BLOOD_ATLAS_ARCHIVE, BLOOD_ATLAS_RECORD, pixelBloodAtlas\(\), \{ clamp: true \}\) \?\? null;/);   // BLOOD AUDIT 4: built when first worn
   assert.match(mk, /const markTexture = texture \?\? \(\(\) => _atlasTex\);/);
   // the port ships NO blood picture: the only archive named is the
   // classic one the splash already reads out of the player's ARENA2
@@ -2712,7 +2712,7 @@ test('BLOOD2b: a mark wears a cell of its KIND, is born a fresh red of its own, 
   fx.showBloodSplash(0, [0, 1, 0], null, { damage: 80, maxHealth: 40, fromPlayer: true, heavy: false, throw: [0.001, 0] });
   const ds = marks._pool().decals();
   assert.equal(ds.length, 24, 'the top rung, every drop landed somewhere');
-  assert.deepEqual(uploads, [{ archive: BLOOD_ATLAS_ARCHIVE, record: BLOOD_ATLAS_RECORD, w: ATLAS_SIZE, opts: { smooth: true } }], 'the atlas, uploaded ONCE with the first mark, smooth');
+  assert.deepEqual(uploads, [{ archive: BLOOD_ATLAS_ARCHIVE, record: BLOOD_ATLAS_RECORD, w: ATLAS_SIZE / 4, opts: { clamp: true } }], 'the atlas, uploaded ONCE with the first mark, point sampled');
   const pool = ds.find((d) => d.pos[0] === 0 && d.pos[2] === 0 && d.normal[1] > 0);
   assert.equal(pool.uv.kind, 'pool', 'the pool wears a pool');
   assert.ok(ds.some((d) => d.stretch > 1.5 && d.uv.kind === 'streak'), 'a drop that flew wears a streak');
@@ -3570,7 +3570,7 @@ test('BLOOD2e: blood on the lens - a real blow throws drops that slide and fade,
   const spat = hud.indexOf("if (blow && bloodScreenOn() && lastHealthLostPercent() >= SCREEN_SPATTER_MIN) playerBloodScreen.spatter(lastHealthLostPercent(), bloodAtlas());");
   assert.ok(hud.indexOf('const blow = playerDamageFlash.takeBlow();') > 0 && hud.indexOf('const blow = playerDamageFlash.takeBlow();') < spat, 'BLOOD AUDIT 5: and a BLOW - the RemoveHealth latch, read once, before the amount');
   const tick = hud.indexOf('playerBloodScreen.tick(dt);');
-  const draw = hud.indexOf('playerBloodScreen.draw(renderer, canvas, renderer.uploadTexture(BLOOD_ATLAS_ARCHIVE, BLOOD_ATLAS_RECORD, bloodAtlas(), { smooth: true }));');
+  const draw = hud.indexOf('playerBloodScreen.draw(renderer, canvas, renderer.uploadTexture(BLOOD_ATLAS_ARCHIVE, BLOOD_ATLAS_RECORD, pixelBloodAtlas(), { clamp: true }));');
   const detector = hud.indexOf('const rig = updateHudVitals(');
   const artReturn = hud.indexOf('  if (!art) return;');
   assert.ok(detector > 0 && spat > detector && tick > spat && draw > tick && draw < artReturn, 'after the detector, before the art return');

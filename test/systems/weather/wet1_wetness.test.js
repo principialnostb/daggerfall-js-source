@@ -2,6 +2,7 @@
 // clock, and the lane's ground and walls draw it. The law is place-free - it reads the front at the player, wherever in
 // Tamriel that is - so no case here names a place.
 import '../../modsOff.js';
+import { createBuildingCenterLookup, createStreamedBuildingTargets } from '../../../src/world/staticBuildings.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -222,4 +223,59 @@ test('WET1c: packShelters keeps the nearest boxes and the lab culls floor-to-roo
   const many = Array.from({ length: SHELTER_MAX + 5 }, (_, i) => ({ aabb: { min: [i, 1, i], max: [i + 1, 5, i + 1] } }));
   assert.equal(packShelters(xz, y, many, eye), SHELTER_MAX, 'cap at SHELTER_MAX');
   assert.ok(LAB_WX_VS.includes('p.y > yy.x - 0.2 && p.y < yy.y + 0.4'), 'cull is inside the volume, not under a floating roof');
+});
+
+test('the moving rain camera uploads the same shelter uniforms after spatial selection', (t) => {
+  const row = (x, z, id) => ({ id, aabb: { min: [x - 2, id, z - 3], max: [x + 2, id + 4, z + 3] } });
+  const rows = Array.from({ length: 1024 }, (_, i) => row((i % 32 - 16) * 20, (Math.floor(i / 32) - 16) * 20, i));
+  // More equal-distance roofs than uniform slots, straddling positive and negative cell boundaries.
+  for (let i = 0; i < 32; i++) rows.unshift(row(i % 2 ? 48 : -48, 0, 1024 + i));
+  const site = { px: 0, py: 0, buildings: rows };
+  const pixels = new Map([['a', site]]);
+  const offset = [0, 0, 0];
+  const buildings = createStreamedBuildingTargets(pixels, { pixelTranslation: () => offset });
+  const uniforms = () => ({ xz: new Float32Array(SHELTER_MAX * 4), y: new Float32Array(SHELTER_MAX * 2) });
+  const old = uniforms(), next = uniforms(), counted = new WeakSet();
+  let reads = 0, originalReads = 0, nextReads = 0, frames = 0, submitted = 0;
+  function compare(eye) {
+    const all = buildings();
+    for (const b of all) if (!counted.has(b)) {
+      const box = b.aabb;
+      Object.defineProperty(b, 'aabb', { get() { reads++; return box; } });
+      counted.add(b);
+    }
+    const start = reads, want = packShelters(old.xz, old.y, all, eye);
+    const split = reads;
+    const n = packShelters(next.xz, next.y, buildings(eye, SHELTER_REACH_M), eye);
+    originalReads += split - start;
+    nextReads += reads - split;
+    assert.equal(n, want);
+    assert.deepEqual(next.xz, old.xz);
+    assert.deepEqual(next.y, old.y);
+    frames++;
+    submitted += n;
+  }
+  for (let i = 0; i < 120; i++) {
+    if (i === 50) { offset[0] = -96; offset[1] = 17; }
+    if (i === 86) site.buildings = [row(-48, 0, 1100), ...rows.slice(29)];
+    const x = i * 4 - 192, z = i < 60 ? 0 : -96;
+    compare([x, 1.65, z]);
+    compare([x - 2.7, 3.85, z + 5.6]);
+  }
+  // Query the exact edge of the 48 m circle and the two corners around it, including representable one-ULP steps.
+  for (const x of [-96, -48, 0, 48, 96]) for (const delta of [0, Number.EPSILON * 48, -Number.EPSILON * 48]) compare([x + delta, 0, 0]);
+  pixels.clear();
+  compare([0, 0, 0]);
+  assert.ok(submitted > 1000);
+  assert.ok(nextReads < originalReads * 0.35);
+  t.diagnostic(`${frames} synthetic first/third-person eye samples including replacements and rebases: AABB reads ${originalReads} → ${nextReads} (index construction included), ${submitted} shelter records and all uniform bytes matched`);
+});
+
+test('a malformed building centre or nonfinite eye keeps the full shelter query', () => {
+  const rows = Array.from({ length: 64 }, () => ({ aabb: { min: [0,0,0], max: [1,2,1] } }));
+  rows[21] = { aabb: { min: [NaN,0,300], max: [NaN,2,301] } };
+  const near = createBuildingCenterLookup();
+  assert.equal(near(rows, [0,0,0], 48), rows);
+  assert.equal(near(rows, [0,0,0], 48), rows);
+  assert.equal(near(rows, [Infinity,0,0], 48), rows);
 });

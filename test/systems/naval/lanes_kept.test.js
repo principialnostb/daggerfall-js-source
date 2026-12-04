@@ -105,6 +105,26 @@ test('SEA-LANES KEPT a lane asked again draws no packet and measures no leg - he
   }
 });
 
+test('distant lane proximity agrees with the complete route before its geometry is requested', { skip: HAVE ? false : 'ARENA2_PATH not set' }, async () => {
+  const { nearWay } = await import('../../../src/scenes/naval/worldLanes.js');
+  const { lanes } = await worldLanesOn(ARENA2);
+  const long = lanes.all().filter(lane => lane.long);
+  assert.ok(long.length > 0);
+  for (const lane of long) {
+    const samples = [];
+    for (let i = 0; i <= 12; i++) {
+      const a = lane.a.road, b = lane.b.road;
+      for (const offset of [-512, -32, 0, 32, 512]) {
+        const at = { x: a.x + (b.x - a.x) * i / 12 + 0.5, y: a.y + (b.y - a.y) * i / 12 + offset + 0.5 };
+        for (const pad of [0, 4, 48]) samples.push({ at, pad, near: lanes.near(lane, at, pad) });
+      }
+    }
+    const route = lanes.way(lane);
+    assert.ok(route);
+    for (const {at, pad, near} of samples) assert.equal(near, nearWay(route.pts, at, pad), lane.key);
+  }
+});
+
 test('SEA-LANES KEPT with ARENA2: every lane of the world\'s book, the Bay\'s and past it, sails as a fresh draw has her', { skip: HAVE ? false : 'ARENA2_PATH not set' }, async () => {
   const { lanes } = await worldLanesOn(ARENA2);
   const sailed = lanes.all().filter((lane) => lanes.way(lane));

@@ -21,6 +21,7 @@
 //     `dd`, the death (playRandomDeath) - see combat/fpArm.js `hurt`/`die`.
 //
 // The populations' adapters (which actor wears what - MWNPC5 onward) fill the actor; this module never reads a host.
+import { baseActorLook } from './baseActorLook.js';
 import { PeerBodies, BODY_BUILD_GATE } from '../net/peer/peerBodies.js';
 import { getPref } from '../systems/uiPrefs.js';
 import { isEnhanced } from '../systems/uiSkin.js';
@@ -42,7 +43,7 @@ export const WATCH_BODY_TIERS = Object.freeze({
   all: Object.freeze({ max: 8, range: 60, skinBudget: 4, spareMax: 4 }),
 });
 /** The tier a player who never chose stands under. */
-export const NPC_BODIES_DEFAULT = 'near';
+export const NPC_BODIES_DEFAULT = 'all';
 
 /** MWNPC11 (bible/04-Characters/Morrowind-NPCs.md section 16): EVERY NPC LANE'S ONE FRAME, by the same tier - the most
  *  bodies standing (stepped, skinned on their cadence, drawn) across every population's lane, nearest first, and the
@@ -147,9 +148,15 @@ const count = (v) => (Number.isFinite(v) ? v | 0 : 0);
 export function npcShown(a) {
   return {
     x: finite(a.feet[0]), y: finite(a.feet[1]), z: finite(a.feet[2]),
+    ...(a.passivePopulation ? { passivePopulation: true } : {}),
     yaw: finite(a.yaw), pitch: 0,
-    mv: a.moving ? (a.running ? 2 : 1) : 0,
+    // The native aquatic movement cycle is filed under walkforward, even when it is a swim.
+    mv: a.moving ? (a.running && !a.look?.swims ? 2 : 1) : 0,
+    ...(a.look?.swims || a.look?.glides ? { mair: a.look.swims ? 2 : 3 } : {}),
+    ...(Number.isFinite(a.centerLift) ? { centerLift: a.centerLift, centerScale: a.scale ?? 1 } : {}),
     wd: a.drawn ? 1 : 0,
+    ...(a.ammo ? { am: 1 } : {}),
+    ...(a.attackMode ? { npcAttackMode: a.attackMode } : {}),
     an: count(a.swings), as: count(a.strike),
     cn: count(a.casts), cr: count(a.castRange),
     ht: count(a.hits),
@@ -245,9 +252,11 @@ export function createNpcBodies({ renderer, enabled = () => true, generation = (
      */
     stand(laneName, actor, conceal = null, flash = 0, fx = null, anchored = false) {
       if (!actor?.look || !actor.feet || npcBodiesHeld()) return;   // AUDIT MW-NPC II H2: none under the Overworld
+      const enemy = actor.enemy ?? (laneName === 'foe' || laneName === 'gate' || laneName === 'siege');
+      const look = getPref(enemy ? 'enhancedEnemies' : 'enhancedNpcs') === false ? baseActorLook(actor.look) : actor.look;
       conceal ??= actor.look.veil ?? null;   // MWNPC13: a spectral's standing veil - the host's concealment first
       const id = npcPeerId(laneName, actor.id);
-      peers.push({ id, name: '', told: true, look: actor.look, shown: npcShown(actor) });
+      peers.push({ id, name: '', told: true, look, shown: npcShown(actor) });
       let r = info.get(id);
       if (!r) info.set(id, (r = { conceal: null, flash: 0, fx: null, dead: false, scale: 1, frame: 0, anchored: false }));
       r.conceal = conceal; r.flash = flash > 0 ? flash : 0; r.fx = fx; r.dead = !!actor.dead; r.frame = frame; r.anchored = !!anchored;

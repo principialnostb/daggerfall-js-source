@@ -92,8 +92,8 @@
   {
     "name": "AUDIT-FB1031-Y1-the-sides-unplaced",
     "file": "src/scenes/homeYards.js",
-    "old": "m[5] * y0 + m[13], m[5] * y1 + m[13]]),",
-    "new": "y0, y1]),",
+    "old": "m[5] * low + m[13] - origin[1], m[5] * high + m[13] - origin[1],",
+    "new": "low - origin[1], high - origin[1],",
     "tests": [
       "test/scenes/fb1031_yard.test.js"
     ]
@@ -101,8 +101,8 @@
   {
     "name": "AUDIT-FB1031-Y1-the-sides-unframed",
     "file": "src/scenes/homeYards.js",
-    "old": "l[4] - origin[1], l[5] - origin[1]]),",
-    "new": "l[4], l[5]]),",
+    "old": "bz - origin[2], low - origin[1], high - origin[1]]);",
+    "new": "bz - origin[2], low, high]);",
     "tests": [
       "test/scenes/fb1031_yard.test.js"
     ]

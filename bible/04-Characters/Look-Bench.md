@@ -1,5 +1,8 @@
 # The Look Bench - pixelated bodies, looks from the pack, the camera round the body, the horned helm
 
+The inventory offers the complete Barbarian outfit on the Sets tab. The worn pieces use the character's own skeleton.
+See `src/characters/ownModels/barbarianSet.js`.
+
 (CHAR-PIX1, LOOK-VARIANTS, LOOK-THUMBS, LOOK-AROUND, LOOK-AROUND2 and MW-HORN1..5, the owner, 2026-10-27, branch
 `equipment`; the iron set it led to: `04-Characters/Skyrim-Iron-Set.md`)
 
@@ -149,3 +152,7 @@ Failures met on this branch and NOT made by this work: the HOST-SPLIT ceiling on
 earlier `fpArm.js` work), CLIMB4's `createWorldModes` handle, MW-FIT1's pauldron row, MW-STEEL1's two rows, MW-STEEL4's
 export list, MW-BRIG2, MW-EBONY1, FT18's declared-pref count, ORG2, doctrine's two raster rows (the capes), and the
 features list's other rows.
+
+The inventory’s Sets tab applies a complete cosmetic outfit. The Barbarian set uses fitted Pixal meshes and the brown wolf pelt. No set restores the character’s equipped appearance. The selection travels with the player look. See `src/characters/ownModels/barbarianSet.js` and `src/ui/enhanced/inventoryAppearanceSets.js`.
+
+For the fitted Pixal Barbarian set, see the [creature and equipment integration guide](../../docs/Pixal-Creatures-and-Equipment.md).

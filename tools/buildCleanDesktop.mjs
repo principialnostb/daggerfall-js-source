@@ -8,6 +8,11 @@ import { execFileSync } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+const ownerGlobs = new Map([
+  ['../assets/mw/**/*.{nif,dds}', '!../assets/mw/{meshes,textures}/shield_sky_*.{nif,dds}'],
+  ['../assets/mw/looks/*.png', '!../assets/mw/looks/shield_sky_*.png'],
+]);
+
 export function withoutBundledMods(source, mode = 'none') {
   const tree = parse(source, { ecmaVersion: 'latest', sourceType: 'module' });
   const spans = [];
@@ -17,6 +22,14 @@ export function withoutBundledMods(source, mode = 'none') {
       && node.callee.object?.type === 'MetaProperty' && node.callee.property?.name === 'glob') {
       const arg = node.arguments[0];
       const paths = arg?.type === 'ArrayExpression' ? arg.elements : [arg];
+      // These owner-converted Skyrim assets live alongside the original game models for local development.
+      // The desktop package resolves them from the owner's loose-file mount.
+      const excludes = paths.map(path => ownerGlobs.get(path?.value)).filter(Boolean);
+      if (excludes.length) {
+        if (paths.some(path => typeof path?.value !== 'string')) throw new Error('Unsupported model glob');
+        spans.push([arg.start, arg.end, JSON.stringify([...new Set([...paths.map(path => path.value), ...excludes])])]);
+        return;
+      }
       if (paths.some(path => typeof path?.value === 'string' && /(^|\/)Mods\//.test(path.value))) {
         if (!paths.every(path => typeof path?.value === 'string' && /(^|\/)Mods\//.test(path.value))) throw new Error('Mixed optional and built-in glob: review before packaging.');
         const kept = mode === 'testers' ? paths.filter(path => !/High Resolution Better Body Female Textures|Westly's Faces Refurbished|Better Bodies 3\.2/i.test(path.value)) : [];
@@ -39,7 +52,7 @@ export function withoutBundledMods(source, mode = 'none') {
 
 export function resourceBuildPlugin(mode, changed = () => {}) {
   return { name: `desktop-resources-${mode}`, enforce: 'pre', transform(source, id) {
-    if (!id.endsWith('.js') || !source.includes('import.meta.glob') || !source.includes('Mods/')) return;
+    if (!id.endsWith('.js') || !source.includes('import.meta.glob') || !source.includes('Mods/') && !source.includes('assets/mw/')) return;
     const code = withoutBundledMods(source, mode);
     if (code !== source) { changed(); return { code, map: null }; }
   }, generateBundle(_options, bundle) {
@@ -81,7 +94,7 @@ async function main() {
   const output = join(root, 'app', testers ? 'release-testers' : 'release-clean', ...(testers ? [releaseTag] : []));
   mkdirSync(app, { recursive: true });
   const paperdollPath = process.env.PAPERDOLL_PATH || resolve(root, '../daggerfall-js-source/paperdoll enhanced.dfmod');
-  const savesPath = process.env.TEST_SAVES_PATH || 'C:/Users/user/Desktop/Saves';
+  const savesPath = process.env.TEST_SAVES_PATH || resolve(root, '../Saves');
   let paperdollIndex;
   if (testers) {
     if (!existsSync(paperdollPath) || !existsSync(savesPath)) throw new Error('Set PAPERDOLL_PATH and TEST_SAVES_PATH to the test content.');

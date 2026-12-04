@@ -1,57 +1,30 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
-import { CLOAK_TEMPLATES, WOLF_CLOAK_LOOKS, wolfCloakModel, CLOAK_LOOKS_PREF } from '../../src/characters/ownModels/wolfCloak.js';
-import { MOD_PACKS } from '../../src/systems/enhancedModCatalog.js';
-import { modResourceGlob } from '../../src/systems/enhancedModResources.js';
+import { CLOAK_TEMPLATES, CLOAK_LOOKS_PREF } from '../../src/characters/ownModels/wolfCloak.js';
+import { BARBARIAN_SET, applyAppearanceSet } from '../../src/characters/ownModels/barbarianSet.js';
 import { lookChoices, setLookVariant } from '../../src/systems/lookVariants.js';
-import { getPref, setPref, _resetForTests } from '../../src/systems/uiPrefs.js';
+import { setPref, _resetForTests } from '../../src/systems/uiPrefs.js';
 import { composeWornArmor, dfWornEquipment } from '../../src/formats/morrowind/mwItemMap.js';
 import { parseNif } from '../../src/formats/morrowind/mwNifFile.js';
 import { flattenNif } from '../../src/formats/morrowind/mwNifMesh.js';
 import { skinnedMeshesToNif } from '../../tools/nifWrite.mjs';
 
-test('a saved cloak item look overrides the older template setting, survives reload and restores after disabling', (t) => {
-  const previousStore = globalThis.localStorage;
-  const data = new Map();
-  globalThis.localStorage = { getItem: k => data.get(k) ?? null, setItem: (k,v) => data.set(k,v) };
-  t.after(() => { globalThis.localStorage = previousStore; _resetForTests(); });
-  _resetForTests();
+test('a legacy cloak stays ordinary until the full barbarian set supplies its pelt', t => {
+  t.after(_resetForTests);
   setPref('modelCustomization', true);
-  for (const pack of MOD_PACKS.filter(p => p.group === 'bodies')) {
-    modResourceGlob('../../Mods/**/*', { [`../../Mods/${pack.folder}/test.nif`]: 'local' });
-  }
+  setPref(CLOAK_LOOKS_PREF, {154: 'wolf-white'});
   for (const templateIndex of CLOAK_TEMPLATES) {
-    assert.deepEqual(lookChoices({ templateIndex }).map(c => c.value), ['classic', ...WOLF_CLOAK_LOOKS]);
+    const item = {templateIndex, ownStyle: 'wolf-black', dye: 6};
+    assert.equal(lookChoices(item), null);
+    assert.equal(setLookVariant(item, 'wolf-white'), false);
+    const worn = dfWornEquipment([item], {Cloak1: 0}, {});
+    const models = selection => composeWornArmor({pieces: applyAppearanceSet(worn, selection), armors: [], bodyPool: []}).adds.map(a => a.model);
+    assert.deepEqual(models(null), ['cloak_white.nif']);
+    assert.equal(models(BARBARIAN_SET).length, 9);
+    assert.ok(models(BARBARIAN_SET).includes('pixal_wolf_cloak.nif'));
+    assert.ok(models(BARBARIAN_SET).includes('pixal_barbarian_cuirass.nif'));
   }
-  const saved = { 154: 'wolf-grey' };
-  setPref(CLOAK_LOOKS_PREF, saved);
-  const item = { templateIndex: 154, dye: 6 }, sibling = { ...item };
-  assert.equal(lookChoices(item).find(c => c.on).value, 'wolf-brown');
-  assert.equal(lookChoices({ templateIndex: 155, ownStyle: 'wolf-grey' }).find(c => c.on).value, 'wolf-brown');
-  assert.equal(setLookVariant(item, 'wolf-white'), true);
-  assert.ok(item.localLookId);
-  const restored = JSON.parse(JSON.stringify(item));
-  _resetForTests();
-  const modelOn = (worn) => {
-    const pieces = dfWornEquipment([worn], { Cloak1: 0 }, {});
-    const { adds } = composeWornArmor({ pieces, cloakLooks: getPref(CLOAK_LOOKS_PREF), armors: [], bodyPool: [] });
-    return adds.find(a => a.partName === 'cloak').model;
-  };
-  assert.equal(lookChoices(restored).find(c => c.on).value, 'wolf-white');
-  assert.equal(modelOn(restored), 'wolf_pelt_white.nif');
-  assert.equal(modelOn(sibling), 'wolf_pelt_brown.nif');
-  setPref('extraCloakLooks', false);
-  assert.equal(lookChoices(restored), null);
-  assert.equal(setLookVariant(restored, 'wolf-black'), false);
-  assert.equal(modelOn(restored), 'cloak_white.nif');
-  assert.equal(wolfCloakModel('wolf-grey'), null);
-  setPref('extraCloakLooks', true);
-  assert.equal(modelOn(restored), 'wolf_pelt_white.nif');
-  assert.equal(setLookVariant(restored, 'classic'), true);
-  assert.equal(modelOn(restored), 'cloak_white.nif');
-  assert.deepEqual(getPref(CLOAK_LOOKS_PREF), saved);
-  assert.equal(modelOn(sibling), 'wolf_pelt_brown.nif');
 });
 
 test('NIF writer round-trips cutout shells with correctly resolved skin bones', () => {
@@ -149,36 +122,15 @@ test('low rear nape bridges shoulders without enclosing the front neck', { skip:
   assert.ok(nape.positions.some((p) => p[0] < -12) && nape.positions.some((p) => p[0] > 12), 'fan reaches both rear shoulders');
 });
 
-test('a backpack cloak shows its baked fur image and renders its model with the chosen dye', async (t) => {
+test('the standalone cloak card shows the ordinary garment', async t => {
   const { fakeDom } = await import('../invdrag.mjs');
   const { modelLookRow } = await import('../../src/ui/enhanced/modelLookRow.js');
-  const { modelDyeKey, setModelDye } = await import('../../src/systems/modelDye.js');
-  const previousDocument = globalThis.document;
+  const previous = globalThis.document;
   globalThis.document = fakeDom().doc;
-  t.after(() => { globalThis.document = previousDocument; _resetForTests(); });
+  t.after(() => { globalThis.document = previous; _resetForTests(); });
   setPref('modelCustomization', true);
-  for (const pack of MOD_PACKS.filter(p => p.group === 'bodies')) {
-    modResourceGlob('../../Mods/**/*', { [`../../Mods/${pack.folder}/test.nif`]: 'local' });
-  }
   const item = { templateIndex: 154, group: 'MensClothing' };
-  const brown = lookChoices(item).find(look => look.value === 'wolf-brown');
-  const calls = [];
-  const makeRow = () => modelLookRow({
-    item, catalog: { clothes: [] }, ownLooks: [{ ...brown, thumb: 'authored-brown.png' }],
-    onChange() {}, thumb: (records, kind, catalog, options) => { calls.push([records[0].model, options.dye]); return null; },
-  });
-  const original = makeRow();
-  await Promise.resolve();
-  assert.equal(original.querySelector('img').src, 'authored-brown.png');
-  assert.equal(calls.length, 0);
-  original.querySelector('.look-pick').onclick();
-  assert.equal(lookChoices(item).find(look => look.on).value, 'wolf-brown');
-  const key = modelDyeKey(item, brown);
-  assert.equal(setModelDye(key, 2), true);
-  makeRow();
-  assert.deepEqual(calls, [['wolf_pelt_brown.nif', 2]]);
-  assert.equal(setModelDye(key, null), true);
-  const reset = makeRow();
-  await Promise.resolve();
-  assert.equal(reset.querySelector('img').src, 'authored-brown.png');
+  const row = modelLookRow({ item, catalog: { clothes: [] }, ownLooks: lookChoices(item), onChange() {}, thumb: () => null });
+  assert.equal(row.querySelector('.look-cards').children.length, 1);
+  assert.equal(setLookVariant(item, 'wolf-brown'), false);
 });

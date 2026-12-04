@@ -44,11 +44,12 @@ import {
 } from '../../world/tamriel/tamrielFrame.js';
 import { tamrielTrace, landLaw, landLabelAt } from '../../world/tamriel/tamrielLand.js'; // SMOOTH-LAND: the land's one law
 import { pictureLakes } from '../../world/arenaPlaces.js'; // AUDIT TESA II P7/P12: the picture's open sea - its lakes left out
-import { inWorldGrid } from '../../world/worldWide/worldGrid.js';
+import { inWorldGrid, worldPixelKey } from '../../world/worldWide/worldGrid.js';
 import { inEther, onBayOrEther } from '../../world/ethericSea.js';
 import { NATIVE_PIXEL } from '../../systems/seaRaiders.js';
 import { rumareSeaPixel } from '../../world/rumareWaters.js'; // RUMARE-WATER: the Imperial City's lake the sea's
 import { squareCornersAll } from '../../world/terrain/terrainSampler.js'; // SEA-SQUARE: a square's water is its four corners'
+import { groundCacheEpoch } from '../../world/tamriel/tamrielGround.js';
 import { kernelLine } from '../../world/water/kernelSea.js'; // the ground the game builds
 
 /**
@@ -83,8 +84,22 @@ export function bayLanePorts(mapDict, maps, portIds) {
  * @param {{ bayOpen: (x: number, y: number) => boolean, water: (x: number, y: number) => boolean, climateAt: (x: number, y: number) => number, beyond: () => boolean }} o
  */
 export function worldLaneWater({ bayOpen, water, climateAt, beyond }) {
-  const sea = (/** @type {number} */ px, /** @type {number} */ py) =>
+  // Four neighbouring climate/terrain samples define each square. Reuse samples across
+  // roadsteads, searches and smoothing in one synchronous calculation, also for modded maps.
+  /** @type {Map<number, boolean> | null} */
+  let samples = null;
+  const readCorner = (/** @type {number} */ px, /** @type {number} */ py) =>
     (water(px, py) && climateAt(px, py) === CLIMATES.Ocean) || rumareSeaPixel(px, py);
+  const sea = (px, py) => {
+    if (!samples) return readCorner(px, py);
+    const key = worldPixelKey(px, py);
+    let value = samples.get(key);
+    if (value === undefined) {
+      value = readCorner(px, py);
+      samples.set(key, value);
+    }
+    return value;
+  };
   const open = (/** @type {number} */ px, /** @type {number} */ py) =>
     inBay(px, py)
       ? bayOpen(px, py)
@@ -94,6 +109,16 @@ export function worldLaneWater({ bayOpen, water, climateAt, beyond }) {
         (rumareSeaPixel(px, py) || squareCornersAll(sea, px, py));
   return {
     open,
+    /** @template T @param {() => T} fn @returns {T} */
+    withSamples(fn) {
+      if (samples) return fn();
+      samples = new Map();
+      try {
+        return fn();
+      } finally {
+        samples = null;
+      }
+    },
     openNative: (/** @type {number} */ x, /** @type {number} */ z) =>
       open(Math.floor(x / NATIVE_PIXEL), 499 - Math.floor(z / NATIVE_PIXEL)),
   };
@@ -216,7 +241,7 @@ export function moorCell(px, py, sea, native, holds) {
  */
 export function beyondLaneWay(lane, openNative, kernel = null) {
   const s = beyondSearch(lane, openNative, kernel, beyondPathPx(lane));
-  return s && { pts: s.pts, len: s.len };
+  return s && drawBeyondChain(planBeyondLegs(s.chain, pictureSeaMask(tamrielTrace())), openNative, kernel);
 }
 
 /** the length (map pixels) a lane past the Bay's search runs over the picture's whole sea, uncapped,
@@ -236,20 +261,46 @@ const pxOf = (p) => ({ x: p.x / NATIVE_PIXEL, y: 500 - p.z / NATIVE_PIXEL });
 /** whether `here` (map pixels) lies within `pad` of a way's legs. @param {{ x: number, z: number }[]} pts @param {{ x: number, y: number }} here @param {number} pad */
 export function nearWay(pts, here, pad) {
   for (let i = 1; i < pts.length; i++) {
-    const a = pxOf(pts[i - 1]),
-      b = pxOf(pts[i]),
-      dx = b.x - a.x,
-      dy = b.y - a.y,
-      L2 = dx * dx + dy * dy;
-    const t = L2 ? Math.max(0, Math.min(1, ((here.x - a.x) * dx + (here.y - a.y) * dy) / L2)) : 0;
-    if (Math.hypot(a.x + t * dx - here.x, a.y + t * dy - here.y) <= pad) return true;
+    if (nearSegment(pts[i - 1], pts[i], here, pad)) return true;
   }
   return false;
+}
+
+function nearSegment(start, end, here, pad) {
+  const ax = start.x / NATIVE_PIXEL, ay = 500 - start.z / NATIVE_PIXEL;
+  const dx = end.x / NATIVE_PIXEL - ax, dy = (500 - end.z / NATIVE_PIXEL) - ay;
+  const L2 = dx * dx + dy * dy;
+  const t = L2 ? Math.max(0, Math.min(1, ((here.x - ax) * dx + (here.y - ay) * dy) / L2)) : 0;
+  return Math.hypot(ax + t * dx - here.x, ay + t * dy - here.y) <= pad;
 }
 
 /** The diagonal steps past a picture cell's corner the Bay's scale holds, kept a lane water and a picture: cell * 8 + its
  *  step's bearing. @type {WeakMap<Function, { trace: any, fit: any, held: Map<number, boolean> }>} */
 const _corners = new WeakMap();
+
+function laneNativePoint(/** @type {number[]} */ p) {
+  const [mx, my] = pictureToBay(p[0], p[1]);
+  return { x: mx * NATIVE_PIXEL, z: (500 - my) * NATIVE_PIXEL };
+}
+
+function holdsLaneSegment(a, b, openNative, kernel) {
+  return holdsLine(a, b, openNative) && kernelLine(a, b, kernel, true, true) === true;
+}
+
+// Each A* touches a corridor of the map. Allocate its state in blocks as the search
+// enters them instead of clearing 13 bytes per cell of the entire map for every lane.
+const PAGE_BITS = 8, PAGE_SIZE = 1 << PAGE_BITS, PAGE_MASK = PAGE_SIZE - 1;
+function searchPages(size) {
+  const pages = new Array(Math.ceil(size / PAGE_SIZE));
+  return (k) => {
+    const index = k >>> PAGE_BITS;
+    return pages[index] ??= {
+      g: new Float64Array(PAGE_SIZE).fill(Infinity),
+      parent: new Int32Array(PAGE_SIZE).fill(-1),
+      closed: new Uint8Array(PAGE_SIZE),
+    };
+  };
+}
 
 /** beyondLaneWay's search under the cap `maxPx` (map pixels): its way and its chain's cost (map pixels); `chainOnly` the
  *  search alone. */
@@ -262,24 +313,18 @@ function beyondSearch(lane, openNative, kernel, maxPx, chainOnly = false) {
   const picOf = (/** @type {{ x: number, y: number }} */ r) => bayToPicture(r.x + 0.5, r.y + 0.5); // a roadstead's centre on the picture
   const [ax, ay] = picOf(lane.a.road),
     [bx, by] = picOf(lane.b.road);
-  const native = (/** @type {number[]} */ p) => {
-    const [mx, my] = pictureToBay(p[0], p[1]);
-    return { x: mx * NATIVE_PIXEL, z: (500 - my) * NATIVE_PIXEL };
-  };
-  const holdsNative = (/** @type {{ x: number, z: number }} */ a, /** @type {{ x: number, z: number }} */ b) =>
-    holdsLine(a, b, openNative) && kernelLine(a, b, kernel, true, true) === true; // every pixel crossed; O3: the kernel's sea
-  const from = moorCell(ax, ay, sea, native, holdsNative),
-    to = moorCell(bx, by, sea, native, holdsNative);
+  const holds = (a, b) => holdsLaneSegment(a, b, openNative, kernel);
+  const from = moorCell(ax, ay, sea, laneNativePoint, holds),
+    to = moorCell(bx, by, sea, laneNativePoint, holds);
   if (!from || !to) return null;
   const ppu = fit.ppu,
     maxG = maxPx / ppu; // the A*'s costs in picture pixels (NIBEN-SEA: a canal harbour's lane its own)
   const key = (/** @type {number} */ x, /** @type {number} */ y) => y * w + x;
-  const g = new Float64Array(w * h).fill(Infinity),
-    came = new Int32Array(w * h).fill(-1),
-    shut = new Uint8Array(w * h);
+  const pageOf = searchPages(w * h);
   const hEst = (/** @type {number} */ x, /** @type {number} */ y) => Math.hypot(x - to[0], y - to[1]);
   const heap = [[hEst(from[0], from[1]), from[0], from[1]]];
-  g[key(from[0], from[1])] = 0;
+  const start = key(from[0], from[1]);
+  pageOf(start).g[start & PAGE_MASK] = 0;
   const push = (n) => {
     heap.push(n);
     let i = heap.length - 1;
@@ -323,7 +368,7 @@ function beyondSearch(lane, openNative, kernel, maxPx, chainOnly = false) {
     const c = k * 8 + (dy + 1) * 2 + (dx + 1) / 2; // the four diagonals: 0..3
     let v = held.get(c);
     if (v === undefined) {
-      v = holdsLine(native([x + 0.5, y + 0.5]), native([x + dx + 0.5, y + dy + 0.5]), openNative);
+      v = holdsLine(laneNativePoint([x + 0.5, y + 0.5]), laneNativePoint([x + dx + 0.5, y + dy + 0.5]), openNative);
       held.set(c, v);
     }
     return v;
@@ -332,8 +377,9 @@ function beyondSearch(lane, openNative, kernel, maxPx, chainOnly = false) {
   while (heap.length) {
     const [, x, y] = pop(),
       k = key(x, y);
-    if (shut[k]) continue;
-    shut[k] = 1;
+    const page = pageOf(k), offset = k & PAGE_MASK;
+    if (page.closed[offset]) continue;
+    page.closed[offset] = 1;
     if (x === to[0] && y === to[1]) {
       found = true;
       break;
@@ -347,20 +393,23 @@ function beyondSearch(lane, openNative, kernel, maxPx, chainOnly = false) {
         // runs on the slant: Vivec's to Ebonheart read walled)
         if (!sea(nx, ny) || (dx && dy && (!sea(x + dx, y) || !sea(x, y + dy)) && !cornerHolds(k, x, y, dx, dy)))
           continue;
-        const ng = g[k] + (dx && dy ? Math.SQRT2 : 1),
+        const ng = page.g[offset] + (dx && dy ? Math.SQRT2 : 1),
           nk = key(nx, ny);
-        if (ng >= g[nk] || ng > maxG) continue;
-        g[nk] = ng;
-        came[nk] = k;
+        if (ng > maxG) continue;
+        const next = pageOf(nk), nextOffset = nk & PAGE_MASK;
+        if (ng >= next.g[nextOffset]) continue;
+        next.g[nextOffset] = ng;
+        next.parent[nextOffset] = k;
         push([ng + hEst(nx, ny), nx, ny]);
       }
   }
   if (!found) return null;
-  const chainPx = g[key(to[0], to[1])] * ppu;
-  if (chainOnly) return { pts: [], len: 0, chainPx };
+  const goal = key(to[0], to[1]);
+  const chainPx = pageOf(goal).g[goal & PAGE_MASK] * ppu;
+  if (chainOnly) return { chain: [], chainPx };
   // the chain in picture points: the roadstead, the pixels' centres between, the far roadstead
   const cells = [];
-  for (let k = key(to[0], to[1]); k >= 0; k = came[k]) cells.push([(k % w) + 0.5, Math.floor(k / w) + 0.5]);
+  for (let k = goal; k >= 0; k = pageOf(k).parent[k & PAGE_MASK]) cells.push([(k % w) + 0.5, Math.floor(k / w) + 0.5]);
   cells.reverse();
   // the roadstead stands for its own cell's centre; a cell it moors off (moorCell) keeps its centre in the chain
   const ownA = from[0] === Math.floor(ax) && from[1] === Math.floor(ay),
@@ -371,27 +420,84 @@ function beyondSearch(lane, openNative, kernel, maxPx, chainOnly = false) {
       : ownA && ownB
         ? []
         : cells;
-  const chain = [[ax, ay], ...mid, [bx, by]];
+  return { chain: [[ax, ay], ...mid, [bx, by]], chainPx };
+}
+
+/** Build the navigable polyline from an accepted chain; every emitted point is a member of that chain. */
+function planBeyondLegs(chain, sea) {
   const holdsPic = (/** @type {number[]} */ p, /** @type {number[]} */ q) => {
     const n = Math.max(1, Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) * 4));
     for (let i = 1; i < n; i++)
       if (!sea(Math.floor(p[0] + ((q[0] - p[0]) * i) / n), Math.floor(p[1] + ((q[1] - p[1]) * i) / n))) return false;
     return true;
   };
-  const pts = [native(chain[0])];
+  const ends = [];
   for (let i = 0; i < chain.length - 1;) {
     let j = chain.length - 1;
     while (j > i + 1 && !holdsPic(chain[i], chain[j])) j--;
-    const a = native(chain[i]),
-      b = native(chain[j]);
-    if (j === i + 1 || holdsNative(a, b)) pts.push(b);
-    else for (let k = i + 1; k <= j; k++) pts.push(native(chain[k])); // the leg the Bay's scale refuses: the chain it stood for
+    ends.push(j);
     i = j;
+  }
+  return { points: chain.map(laneNativePoint), ends, straight: new Int8Array(ends.length) };
+}
+
+function straightLeg(plan, index, start, end, openNative, kernel) {
+  if (end === start + 1) return true;
+  if (!plan.straight[index]) {
+    plan.straight[index] = holdsLaneSegment(plan.points[start], plan.points[end], openNative, kernel) ? 1 : -1;
+  }
+  return plan.straight[index] === 1;
+}
+
+function drawBeyondChain(plan, openNative, kernel) {
+  const pts = [plan.points[0]];
+  let start = 0;
+  for (let index = 0; index < plan.ends.length; index++) {
+    const end = plan.ends[index];
+    if (straightLeg(plan, index, start, end, openNative, kernel)) pts.push(plan.points[end]);
+    else for (let k = start + 1; k <= end; k++) pts.push(plan.points[k]);
+    start = end;
   }
   let len = 0;
   for (let i = 1; i < pts.length; i++)
     len += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z) * M_PER_NATIVE;
-  return { pts, len, chainPx };
+  return { pts, len };
+}
+
+/** Each group is drawn either as a single chord or its original legs. Read the terrain
+ * only when choosing between them changes the answer. A subsequent way() reuses that decision. */
+function nearBeyondLegs(plan, here, pad, openNative, kernel) {
+  let start = 0;
+  for (let index = 0; index < plan.ends.length; index++) {
+    const end = plan.ends[index];
+    const nearChord = nearSegment(plan.points[start], plan.points[end], here, pad);
+    if (end === start + 1) {
+      if (nearChord) return true;
+    } else {
+      let nearChain = false;
+      for (let k = start + 1; k <= end && !nearChain; k++) {
+        nearChain = nearSegment(plan.points[k - 1], plan.points[k], here, pad);
+      }
+      if (nearChain === nearChord) {
+        if (nearChord) return true;
+      } else if (straightLeg(plan, index, start, end, openNative, kernel) === nearChord) return true;
+    }
+    start = end;
+  }
+  return false;
+}
+
+/** Bounds in the same map coordinates as nearWay, including the conversion of the end roadsteads. */
+function chainBounds(points) {
+  let west = Infinity, east = -Infinity, north = Infinity, south = -Infinity;
+  for (const point of points) {
+    const p = pxOf(point);
+    west = Math.min(west, p.x);
+    east = Math.max(east, p.x);
+    north = Math.min(north, p.y);
+    south = Math.max(south, p.y);
+  }
+  return { west, east, north, south };
 }
 
 // ── WW7-10 (bible/03-World/World-Wide.md WW7-10): THE LANES ACROSS THE BAY'S EDGE ─────────────────────────────────────
@@ -538,9 +644,7 @@ export function crossLaneWay(lane, { bayOpen, openNative, mouths, kernel = null 
   if (!mouths.length || !inBay(from.x, from.y) || !bayOpen(from.x, from.y)) return null;
   const W = BAY_W,
     at = new Map(mouths.map((m) => [m.at[1] * W + m.at[0], m]));
-  const g = new Float64Array(W * BAY_H).fill(Infinity),
-    came = new Int32Array(W * BAY_H).fill(-1),
-    shut = new Uint8Array(W * BAY_H);
+  const pageOf = searchPages(W * BAY_H);
   const hEst = (/** @type {number} */ x, /** @type {number} */ y) => Math.hypot(x - to.x, y - to.y);
   /** @type {number[][]} */ const heap = [[hEst(from.x, from.y), from.x, from.y]];
   const push = (/** @type {number[]} */ n) => {
@@ -571,13 +675,15 @@ export function crossLaneWay(lane, { bayOpen, openNative, mouths, kernel = null 
     }
     return top;
   };
-  g[from.y * W + from.x] = 0;
+  const start = from.y * W + from.x;
+  pageOf(start).g[start & PAGE_MASK] = 0;
   let mouth = null;
   while (heap.length) {
     const [, x, y] = pop(),
       k = y * W + x;
-    if (shut[k]) continue;
-    shut[k] = 1;
+    const page = pageOf(k), offset = k & PAGE_MASK;
+    if (page.closed[offset]) continue;
+    page.closed[offset] = 1;
     mouth = at.get(k) ?? null;
     if (mouth) break;
     for (let dy = -1; dy <= 1; dy++)
@@ -586,11 +692,13 @@ export function crossLaneWay(lane, { bayOpen, openNative, mouths, kernel = null 
         const nx = x + dx,
           ny = y + dy;
         if (!inBay(nx, ny) || !bayOpen(nx, ny) || (dx && dy && (!bayOpen(x + dx, y) || !bayOpen(x, y + dy)))) continue; // no corner cut past land
-        const ng = g[k] + (dx && dy ? Math.SQRT2 : 1),
+        const ng = page.g[offset] + (dx && dy ? Math.SQRT2 : 1),
           nk = ny * W + nx;
-        if (ng >= g[nk] || ng > CROSS_BAY_PATH_PX) continue;
-        g[nk] = ng;
-        came[nk] = k;
+        if (ng > CROSS_BAY_PATH_PX) continue;
+        const next = pageOf(nk), nextOffset = nk & PAGE_MASK;
+        if (ng >= next.g[nextOffset]) continue;
+        next.g[nextOffset] = ng;
+        next.parent[nextOffset] = k;
         push([ng + hEst(nx, ny), nx, ny]);
       }
   }
@@ -598,7 +706,7 @@ export function crossLaneWay(lane, { bayOpen, openNative, mouths, kernel = null 
   const sailed = beyondLaneWay({ a: { road: { x: mouth.out[0], y: mouth.out[1] } }, b: lane.b }, openNative, kernel);
   if (!sailed) return null;
   const cells = [];
-  for (let k = mouth.at[1] * W + mouth.at[0]; k >= 0; k = came[k]) cells.push({ x: k % W, y: Math.floor(k / W) });
+  for (let k = mouth.at[1] * W + mouth.at[0]; k >= 0; k = pageOf(k).parent[k & PAGE_MASK]) cells.push({ x: k % W, y: Math.floor(k / W) });
   cells.reverse();
   const pts = [...straighten([...cells, ...mouth.run], openNative, kernel), ...sailed.pts.slice(1)];
   let len = 0;
@@ -627,7 +735,7 @@ export function createWorldLanes({
   beyond,
   kernel = null,
 }) {
-  const { open: worldOpen, openNative: worldOpenNative } = worldLaneWater({
+  const { open: worldOpen, openNative: worldOpenNative, withSamples } = worldLaneWater({
     bayOpen,
     water,
     climateAt: (x, y) => maps.getClimateIndex(x, y),
@@ -642,6 +750,7 @@ export function createWorldLanes({
   /** @type {{ b: any[], w: any[], c: any[], list: any[] }|null} */ let all = null;
   const bayWays = new Map(),
     beyondWays = new Map(),
+    longChains = new Map(),
     crossWays = new Map();
   /** @type {any[]} */ const NONE = []; // the Bay before its directory stands: no lane
   /** WW7-10: the crossing lanes, the mouths and the seaward water they were made on, and what they were made for. */
@@ -670,9 +779,14 @@ export function createWorldLanes({
   const beyondWay = (/** @type {any} */ lane) => {
     let way = beyondWays.get(lane.key);
     if (way === undefined) {
-      way = tamrielTrace()
-        ? beyondLaneWay(lane, worldOpenNative, kernel)
-        : laneWay(lane, worldOpen, worldOpenNative, kernel);
+      const trace = tamrielTrace();
+      const plan = longChains.get(lane.key);
+      if (plan && plan.trace === trace && plan.fit === tamrielFit() && plan.epoch === groundCacheEpoch) {
+        way = withSamples(() => drawBeyondChain(plan.legs, worldOpenNative, kernel));
+      } else {
+        way = withSamples(() => trace ? beyondLaneWay(lane, worldOpenNative, kernel) : laneWay(lane, worldOpen, worldOpenNative, kernel));
+      }
+      longChains.delete(lane.key);
       beyondWays.set(lane.key, way);
     }
     return way;
@@ -731,9 +845,10 @@ export function createWorldLanes({
       beyondOf = v;
       beyondTrace = t;
       beyondWays.clear();
-      beyondList = longLanes(
+      longChains.clear();
+      beyondList = withSamples(() => longLanes(
         loneLanes(laneNetwork(ports.list(), worldOpen, BEYOND_LANE_MAX_PX, true, BEYOND_LANE_PATH_PX)),
-      );
+      ));
     } // AUDIT TESA II P7: their own reach; SEA-SQUARE: the roomiest roadstead; a lone port its way's cap; O2: one with no way farther
     return beyondList;
   };
@@ -755,7 +870,7 @@ export function createWorldLanes({
     if (v !== crossOf || s !== crossSea) {
       crossOf = v;
       crossSea = s;
-      crossList = crossLanes(ports.list(), /** @type {any[]} */ (b), worldOpen, bayOpen, s.seaward);
+      crossList = withSamples(() => crossLanes(ports.list(), /** @type {any[]} */ (b), worldOpen, bayOpen, s.seaward));
       crossWays.clear();
     }
     return crossList;
@@ -797,7 +912,7 @@ export function createWorldLanes({
         let way = crossWays.get(lane.key);
         if (way === undefined) {
           const s = seaOf();
-          way = s ? crossLaneWay(lane, { bayOpen, openNative: worldOpenNative, mouths: s.mouths, kernel }) : null;
+          way = s ? withSamples(() => crossLaneWay(lane, { bayOpen, openNative: worldOpenNative, mouths: s.mouths, kernel })) : null;
           crossWays.set(lane.key, way);
         }
         return way;
@@ -815,13 +930,36 @@ export function createWorldLanes({
      *  past it within the ellipse its two roadsteads bound for a way no longer than BEYOND_LANE_PATH_PX (NIBEN-SEA:
      *  beyondPathPx); WW7-10: across the Bay's edge, the ellipse for one no longer than CROSS_LANE_PATH_PX. SEA-ROWS: `pad`
      *  the reach past its water (the crossing's, etherCrossing.js createCrossSea).
-     *  @param {{ a: any, b: any, cross?: boolean }} lane @param {{ x: number, y: number }} here */
+     *  @param {{ a: any, b: any, key?: string, cross?: boolean }} lane @param {{ x: number, y: number }} here */
     near(lane, here, pad = LANE_NEAR_PX) {
       const da = Math.hypot(lane.a.road.x - here.x, lane.a.road.y - here.y),
         db = Math.hypot(lane.b.road.x - here.x, lane.b.road.y - here.y);
       if (lane.cross) return da + db <= CROSS_LANE_PATH_PX + 2 * pad;
       if (inBay(lane.a.px, lane.a.py)) return Math.min(da, db) <= LANE_PATH_PX / 2 + pad;
       if (/** @type {any} */ (lane).long) {
+        const trace = tamrielTrace(), fit = tamrielFit();
+        if (trace && fit && !beyondWays.has(lane.key)) {
+          // A chain costs at most its cap between mooring cells; both roadsteads can stand
+          // MOOR_REACH cells off-centre. Smoothing only shortens this length. Include the
+          // half-pixel offsets between measured port coordinates and the actual roadsteads.
+          const slack = 2 * Math.SQRT2 * ((MOOR_REACH + 0.5) * fit.ppu + 0.5) + 1e-7;
+          if (da + db > beyondPathPx(lane) + slack + 2 * pad) return false;
+          let plan = longChains.get(lane.key);
+          if (!plan || plan.trace !== trace || plan.fit !== fit || plan.epoch !== groundCacheEpoch) {
+            const route = withSamples(() => beyondSearch(lane, worldOpenNative, kernel, beyondPathPx(lane)));
+            if (!route) {
+              beyondWays.set(lane.key, null);
+              return false;
+            }
+            const legs = planBeyondLegs(route.chain, pictureSeaMask(trace));
+            plan = { legs, bounds: chainBounds(legs.points), trace, fit, epoch: groundCacheEpoch };
+            longChains.set(lane.key, plan);
+          }
+          const { west, east, north, south } = plan.bounds;
+          const margin = pad + 1e-7; // nearWay projects segment endpoints in floating point.
+          if (here.x < west - margin || here.x > east + margin || here.y < north - margin || here.y > south + margin) return false;
+          return withSamples(() => nearBeyondLegs(plan.legs, here, pad, worldOpenNative, kernel));
+        }
         const way = beyondWay(lane);
         return !!way && nearWay(way.pts, here, pad);
       } // its ellipse the land's whole

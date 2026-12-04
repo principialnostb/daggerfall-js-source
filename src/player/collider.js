@@ -695,6 +695,9 @@ const TURNED_BOX = [0, 0, 0, 0, 0, 0];
  *  than the one over the ridge. */
 const GROUND_NORMAL_STEP = 0.5;
 
+const NO_GROUND = () => -Infinity;
+const MAX_ROOM_GEOMETRY_BYTES = 4 * 1024 * 1024;
+
 export class Collider {
   /** @param {(x:number,z:number)=>number} heightAt floor beneath everything
    *  @param {((x:number,z:number)=>number)|null} [surfaceAt] BLOOD1 AUDIT 3:
@@ -704,7 +707,11 @@ export class Collider {
    *  same two triangles a quad at the near grid's stride (terrainSurface.js
    *  walkGroundAt, the ground's one law) - it was a bilinear read of the
    *  heightmap, up to 46 cm off the drawn ground on the landforms. */
-  constructor(heightAt = () => -Infinity, surfaceAt = null) {
+  constructor(heightAt = NO_GROUND, surfaceAt = null) {
+    /** @type {((feet: number[]) => number | undefined) | null} A sheet supporting this particular water walker. */
+    this.waterWalkFloor = null;
+    /** @type {((feet: ArrayLike<number>) => number) | null} Metres of water above grounded feet. */
+    this.wadingDepth = null;
     this.heightAt = heightAt;
     this.surfaceAt = typeof surfaceAt === 'function' ? surfaceAt : null;
     this._buckets = new Map(); // key -> {tris, grid: Map, t: () => [x,y,z], r: (() => number[]|null)|null, min: [x,y,z], max: [x,y,z]}   // AUDIT NAME1 F2: the bounds are the ray's broad phase
@@ -723,6 +730,42 @@ export class Collider {
     this._holding = new Set();
     /** @type {Map<string, any>} */
     this._held = new Map();
+  }
+
+  /**
+   * The exact input to the living room's ordinary capsule moves and rays. Keep only
+   * numeric values and bucket keys so revisiting a rebuilt room retains no collider.
+   * Read inside withDoorsShut, after decorators have installed their solids.
+   */
+  staticRoomGeometry() {
+    if (this.heightAt !== NO_GROUND || this.surfaceAt || this.waterWalkFloor || this.wadingDepth) return null;
+    let words = 0, keyBytes = 0;
+    for (const [key, bucket] of this._buckets) {
+      if (bucket.moves || typeof key !== 'string') return null;
+      keyBytes += 2 * key.length;
+      words += 8 + 11 * bucket.tris.length;
+      if (words * Float64Array.BYTES_PER_ELEMENT + keyBytes > MAX_ROOM_GEOMETRY_BYTES) return null;
+    }
+
+    const keys = [], values = new Float64Array(words);
+    let at = 0;
+    for (const [key, bucket] of this._buckets) {
+      keys.push(key);
+      values[at++] = bucket.tris.length;
+      values[at++] = bucket.parts;
+      values.set(bucket.min, at); at += 3;
+      values.set(bucket.max, at); at += 3;
+      for (let i = 0; i < bucket.tris.length; i++) {
+        const tri = bucket.tris[i];
+        for (let corner = 0; corner < 3; corner++) {
+          values.set(tri[corner], at);
+          at += 3;
+        }
+        values[at++] = bucket.part[i];
+        values[at++] = bucket.sight?.[i] ?? 0;
+      }
+    }
+    return { keys, values };
   }
 
   /** IC-SWAP-BEHIND: every bucket laid under `key` - or under a key of its (`key:...`, a gate's) - from now is HELD - in no
@@ -926,16 +969,31 @@ export class Collider {
       (held ? this._held : this._buckets).set(bucketKey, bucket);
     }
     const m = matrix;
-    const tx = (i) => {
+    // Colliders retain their placed corners. Only build a lookup when the index buffer must reuse vertices.
+    const vertexCount = Math.floor(positions.length / 3);
+    const vertices = indices.length > vertexCount ? new Array(vertexCount) : null;
+    const min = bucket.min, max = bucket.max;
+    const transform = (i) => {
       const x = positions[i * 3];
       const y = positions[i * 3 + 1];
       const z = positions[i * 3 + 2];
-      return [
+      const v = [
         m[0] * x + m[4] * y + m[8] * z + m[12],
         m[1] * x + m[5] * y + m[9] * z + m[13],
         m[2] * x + m[6] * y + m[10] * z + m[14],
       ];
+      for (let k = 0; k < 3; k++) {
+        if (v[k] < min[k]) min[k] = v[k];
+        if (v[k] > max[k]) max[k] = v[k];
+      }
+      return v;
     };
+    const tx = vertices ? (i) => {
+      if (vertices[i] !== undefined) return vertices[i];
+      const v = transform(i);
+      if (i >= 0 && i < vertexCount) vertices[i] = v;
+      return v;
+    } : transform;
     const part = bucket.parts++;   // FIELD BUGS 2026-10-02 ROCK-FREE: each call one collider of the bucket's
     if (sight && !bucket.sight) bucket.sight = new Array(bucket.tris.length).fill(0);   // SIGN-PASS: a bucket's marks, one a triangle once any is marked
     // AUDIT REST III E2: A MIRRORED PLACEMENT'S WINDING, AS THE WORLD PASS WINDS IT - a negative determinant turns every
@@ -954,13 +1012,6 @@ export class Collider {
       if (bucket.sight) bucket.sight[idx] = sight && sight[i / 3] ? 1 : 0;   // SIGN-PASS: a ray's, never a body's
       bucket.yLo[idx] = Math.min(a[1], b[1], c[1]);   // FB0930-FOE-RAYS: the ray walk's Y reject
       bucket.yHi[idx] = Math.max(a[1], b[1], c[1]);
-      for (let j = 0; j < 3; j++) {   // PERF-EXT25: the three corners without a fourth array a triangle
-        const v = j === 0 ? a : j === 1 ? b : c;
-        for (let k = 0; k < 3; k++) {
-          if (v[k] < bucket.min[k]) bucket.min[k] = v[k];
-          if (v[k] > bucket.max[k]) bucket.max[k] = v[k];
-        }
-      }
       const minX = Math.floor(Math.min(a[0], b[0], c[0]) / CELL);
       const maxX = Math.floor(Math.max(a[0], b[0], c[0]) / CELL);
       const minZ = Math.floor(Math.min(a[2], b[2], c[2]) / CELL);
@@ -2458,7 +2509,7 @@ export class Collider {
     // 1,792 HP down one Menevia track at x100). An ordinary step's
     // reach is STEP_OFFSET as it was (a Speed-50 horse runs 0.18 m a
     // step: 0.49 m).
-    const floor = this.restFloor(feet[0], feet[2]);
+    const floor = Math.max(this.restFloor(feet[0], feet[2]), this.waterWalkFloor?.(feet) ?? -Infinity);
     const floorReach = Math.max(STEP_OFFSET, Math.hypot(feet[0] - beforeX, feet[2] - beforeZ) * TAN_SLOPE_LIMIT);
     if (snap && dy <= 0 && !out.grounded && feet[1] > floor && feet[1] - floor <= floorReach) {
       // ...but never against the step-up LADDER above: a capsule lifted

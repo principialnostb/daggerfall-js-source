@@ -252,7 +252,7 @@ test('DFMOD2 memory: Seasons\' door opens only its own bundle, not every attache
   assert.equal(DFMOD_DETAIL_DEFAULT, 256);
   assert.match(src('systems/dfmodTextures.js'), /error: _openErrors\.get\(key\) \?\? null,/);
   assert.match(src('ui/enhanced/enhancedMenu.js'), /if \(m\.error\) row\.append\(el\('p', 'meta', t\('menu\.packs\.notWorking', 'Not working: \{error\}\.', \{ error: m\.error \}\)\)\);/);
-  assert.match(src('combat/diverseWeapons/diverseWeaponsAssets.js'), /return \(await dfmodWeaponImage\(name\)\) \?\? \(await weaponModImage\(name\)\);/, 'DWHD1: an attached replacer first');
+  assert.match(src('combat/diverseWeapons/diverseWeaponsAssets.js'), /return \(await dfmodWeaponImage\(name\)\) \?\? \(await weaponModImage\(name, batch\)\);/, 'DWHD1: an attached replacer first');
 });
 
 // ---- DFMOD3: a shared pool, a bounded queue, a memory budget ----

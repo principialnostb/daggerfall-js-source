@@ -32,6 +32,10 @@ const KEY = 'mw-character-body-morphs-v2';
 const UNDERWEAR_KEY = 'mw-character-underwear-v1';
 const BODY_HAIR_KEY = 'mw-character-body-hair-v1';
 const IDENTITY_KEY = 'mw-character-appearance-identity-v1';
+export const MALE_ATHLETIC_PRESET = Object.freeze({
+  shoulderWidth: 0.48, ribcageWidth: 0.3, armThickness: 0.36, waistWidth: -0.22,
+  abdomenVolume: -0.15, thighThickness: 0.28, calfThickness: 0.22,
+});
 const defaults = Object.freeze(Object.fromEntries(BODY_MORPH_FIELDS.map(([key]) => [key, 0])));
 let cached = null;
 export function getBodyMorphs() {

@@ -1,0 +1,37 @@
+[
+  {
+    "name": "flat-person-original-replaced-by-generic",
+    "file": "src/characters/flatPersonDress.js",
+    "old": "if (isNudeFlat(a, r)) {",
+    "new": "if (false && isNudeFlat(a, r)) {",
+    "tests": ["test/characters/flatPersonDress.test.js"]
+  },
+  {
+    "name": "flat-person-seated-body-raised",
+    "file": "src/characters/flatNudePose.js",
+    "old": "offset: [0, 0, -73]",
+    "new": "offset: [0, 0, -63]",
+    "tests": ["test/characters/flatPersonDress.test.js"]
+  },
+  {
+    "name": "flat-person-guard-loses-uniform",
+    "file": "src/characters/flatPersonDress.js",
+    "old": "items: cityWatchUniform()",
+    "new": "items: []",
+    "tests": ["test/characters/flatPersonDress.test.js"]
+  },
+  {
+    "name": "flat-person-scene-appearance-ignored",
+    "file": "src/characters/flatPersonDress.js",
+    "old": "? [drawArchive, drawRecord]",
+    "new": "? [archive, record]",
+    "tests": ["test/characters/flatPersonDress.test.js"]
+  },
+  {
+    "name": "flat-person-custom-clothes-lost-at-body-build",
+    "file": "src/characters/wardrobe.js",
+    "old": "const flatClothes = FLAT_WARDROBE.get(n.flatWardrobe)?.clothes;",
+    "new": "const flatClothes = undefined;",
+    "tests": ["test/characters/flatPersonDress.test.js"]
+  }
+]

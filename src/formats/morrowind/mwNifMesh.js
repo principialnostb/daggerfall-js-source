@@ -438,6 +438,13 @@ export function skipGeometryName(name, hasMarkers) {
   return ciStartsWith(name, 'shadow') || ciStartsWith(name, 'tri shadow');
 }
 
+// The live archive reader shares immutable parsed NIFs. Keep the graph traversal for ordinary bindings
+// without retaining a second copy of the model's geometry or any actor's skeleton or pose.
+const partDrawPlans = new WeakMap();
+export function markSharedPartNif(nif) {
+  partDrawPlans.set(nif, null);
+}
+
 export function flattenNif(nif, opts = {}) {
   const includeHidden = opts.includeHidden === true;
   // WS1: the scabbard files. `underNode` emits only the geometry BELOW
@@ -449,8 +456,13 @@ export function flattenNif(nif, opts = {}) {
   const underNode = opts.underNode ? String(opts.underNode).toLowerCase() : null;
   const excludeNode = opts.excludeNode ? String(opts.excludeNode).toLowerCase() : null;
   const batches = [];
+  const shared = opts.partBinding && opts.effects && !underNode && !excludeNode && !includeHidden && partDrawPlans.has(nif);
+  const cached = shared && partDrawPlans.get(nif);
+  const plan = shared && !cached ? [] : null;
+  let hasEffects = false;
 
   function emit(shape, world, props, chain, animFlags, parentRef = -1) {
+    if (plan) plan.push({ shape, world, props, chain: chain.slice(), animFlags, parentRef });
     const data = deref(nif, shape.data);
     if (!data || !data.vertices) return;
     let indices;
@@ -458,7 +470,7 @@ export function flattenNif(nif, opts = {}) {
       indices = stripsToTriangles(data);
       if (!indices.length) return; // no strip of 3: the reference draws none
     } else {
-      indices = Uint16Array.from(data.triangles);
+      indices = new Uint16Array(data.triangles);
     }
     const skinned = shape.skin >= 0;
     const n = data.numVertices;
@@ -474,7 +486,7 @@ export function flattenNif(nif, opts = {}) {
       // own transform", which stood here, is folk wisdom the reference's
       // own code contradicts.
       positions.set(data.vertices);
-      if (data.normals) normals = Float32Array.from(data.normals);
+      if (data.normals) normals = new Float32Array(data.normals);
     } else {
       for (let i = 0; i < n; i++) {
         const [x, y, z] = mat33Apply(
@@ -553,8 +565,8 @@ export function flattenNif(nif, opts = {}) {
       skin,
       positions,
       normals,
-      uvs: selectedUvs ? Float32Array.from(selectedUvs) : null,
-      colors: data.colors ? Float32Array.from(data.colors) : null,
+      uvs: selectedUvs ? new Float32Array(selectedUvs) : null,
+      colors: data.colors ? new Float32Array(data.colors) : null,
       indices,
       material,
       parentRef, // MWNPC9: the node the shape hangs under - a creature's rigid piece rides it (mwCharacter.js bindCreatureModel)
@@ -612,6 +624,7 @@ export function flattenNif(nif, opts = {}) {
       return;
     }
     if (PARTICLE_TYPES.has(rec.type)) {
+      hasEffects = true;
       // MAC-Q: a particle system takes the same gates a shape does (the
       // hidden flag above, the name skip here) and goes to the sink whole.
       if (inside && opts.effects && !skipGeometryName(rec.name, hasMarkers)) {
@@ -640,8 +653,17 @@ export function flattenNif(nif, opts = {}) {
     }
   }
 
-  for (const root of nif.roots) {
-    if (root >= 0) walk(root, IDENTITY, [], true);
+  if (cached) {
+    for (const p of cached) emit(p.shape, p.world, p.props, p.chain.slice(), p.animFlags, p.parentRef);
+  } else {
+    for (const root of nif.roots) {
+      if (root >= 0) walk(root, IDENTITY, [], true);
+    }
+    // A particle uses the original property and world chains; keep that path independent.
+    if (plan) {
+      if (hasEffects) partDrawPlans.delete(nif);
+      else partDrawPlans.set(nif, plan);
+    }
   }
   return batches;
 }

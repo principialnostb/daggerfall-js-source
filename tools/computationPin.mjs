@@ -24,11 +24,11 @@ import { isMain } from './lib/isMain.mjs';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 /** A module's top-level declarations by name, its imports and its local re-exports. */
-const modules = new Map();
-function moduleOf(file) {
+function moduleOf(file, modules, observe) {
+  const hit = modules.get(file);
+  if (hit) return hit;
+  observe?.(file);
   const src = readFileSync(file, 'utf8');
-  let m = modules.get(file);
-  if (m?.src === src) return m;
   const ast = parseModule(src);
   const tops = new Map(); // name -> source text of its declaration
   const imports = new Map(); // local name -> { from, name } (name '*' for a namespace)
@@ -64,7 +64,7 @@ function moduleOf(file) {
     } else if (d.type === 'VariableDeclaration')
       for (const v of d.declarations) for (const n of namesIn(v.id)) declare(d, n);
   }
-  m = { file, src, tops, imports, aliases };
+  const m = { file, src, tops, imports, aliases };
   modules.set(file, m);
   return m;
 }
@@ -92,9 +92,10 @@ function tokensOf(text) {
   }
   return out;
 }
-function resolveImport(file, from) {
+function resolveImport(file, from, observe) {
   if (!from.startsWith('.')) return null; // a package: its version is the lockfile's, not this pin's
   const p = resolve(dirname(file), from);
+  observe?.(p); // A missing local import may appear before the next page load.
   return existsSync(p) ? p : null;
 }
 
@@ -104,15 +105,15 @@ function resolveImport(file, from) {
  * (the kept answers' own modules, which hold the VERSION this pin becomes). Answers 8 hex digits.
  * @param {{ roots: [string, string][], files?: (string | [string, RegExp])[], skip?: string[], root?: string }} o
  */
-export function computationPin(o) {
-  const { seen, data } = computationReach(o);
+export function computationPin(o, modules = new Map(), observe) {
+  const { seen, data } = computationReach(o, modules, observe);
   const h = createHash('sha256');
   for (const k of [...seen.keys()].sort()) h.update(`${k}\n${seen.get(k)}\n`);
-  for (const f of data) h.update(`${f}\n`).update(dataBytes(resolve(o.root ?? ROOT, f)));
+  for (const f of data) h.update(`${f}\n`).update(dataBytes(resolve(o.root ?? ROOT, f), observe));
   return h.digest('hex').slice(0, 8);
 }
 /** What a pin is taken over: `seen` the declarations ("file#name" -> their tokens), `data` the shipped files. */
-export function computationReach({ roots, files = [], skip = [], root = ROOT }) {
+export function computationReach({ roots, files = [], skip = [], root = ROOT }, modules = new Map(), observe) {
   const rel = (p) => relative(root, p).split(sep).join('/').replace(/\\/g, '/'); // the same key on every OS
   const skipSet = new Set(skip.map((f) => resolve(root, f)));
   const seen = new Map(); // "file#name" -> token text
@@ -120,10 +121,10 @@ export function computationReach({ roots, files = [], skip = [], root = ROOT }) 
     const key = `${rel(file)}#${name}`;
     if (seen.has(key) || (skipSet.has(file) && !root)) return; // a root is walked even in a skipped file - only what it reaches by name is skipped
     if (file.endsWith('.json') || name === '*') {
-      seen.set(key, file.endsWith('.json') ? dataBytes(file).toString('utf8') : tokensOf(moduleOf(file).src).join(' '));
+      seen.set(key, file.endsWith('.json') ? dataBytes(file, observe).toString('utf8') : tokensOf(moduleOf(file, modules, observe).src).join(' '));
       return;
     }
-    const m = moduleOf(file);
+    const m = moduleOf(file, modules, observe);
     if (m.aliases.has(name)) {
       visit(file, m.aliases.get(name));
       return;
@@ -131,7 +132,7 @@ export function computationReach({ roots, files = [], skip = [], root = ROOT }) 
     const imp = m.imports.get(name);
     if (!m.tops.has(name)) {
       if (imp) {
-        const to = resolveImport(file, imp.from);
+        const to = resolveImport(file, imp.from, observe);
         if (to) visit(to, imp.name);
       }
       return;
@@ -143,29 +144,32 @@ export function computationReach({ roots, files = [], skip = [], root = ROOT }) 
       if (m.tops.has(id)) visit(file, id);
       else if (m.imports.has(id)) {
         const i = m.imports.get(id);
-        const to = resolveImport(file, i.from);
+        const to = resolveImport(file, i.from, observe);
         if (to) visit(to, i.name);
       }
     }
   };
   for (const [file, name] of roots) {
     const f = resolve(root, file);
-    if (!moduleOf(f).tops.has(name)) throw new Error(`computationPin: ${file} declares no ${name}`);
+    if (!moduleOf(f, modules, observe).tops.has(name)) throw new Error(`computationPin: ${file} declares no ${name}`);
     visit(f, name, true);
   }
-  return { seen, data: files.flatMap((x) => (Array.isArray(x) ? listed(root, x[0], x[1]) : [x])).sort() };
+  return { seen, data: files.flatMap((x) => (Array.isArray(x) ? listed(root, x[0], x[1], observe) : [x])).sort() };
 }
 /** A shipped file's bytes as the pin reads them: a text file with its line ends as LF, so a checkout that writes CRLF
  *  (core.autocrlf on Windows) pins the same. */
-function dataBytes(file) {
+function dataBytes(file, observe) {
+  observe?.(file);
   const b = readFileSync(file);
   return file.endsWith('.json') ? Buffer.from(b.toString('utf8').replace(/\r\n/g, '\n'), 'utf8') : b;
 }
 /** Every file under `dir` (paths from the repo root) whose path `match` (a RegExp) finds. */
-function listed(root, dir, match) {
+function listed(root, dir, match, observe) {
   const out = [];
   const walk = (d) => {
-    for (const e of readdirSync(resolve(root, d), { withFileTypes: true })) {
+    const path = resolve(root, d);
+    observe?.(path); // An empty or nonmatching directory may acquire shipped data.
+    for (const e of readdirSync(path, { withFileTypes: true })) {
       const p = `${d}/${e.name}`;
       if (e.isDirectory()) walk(p);
       else if (match.test(p)) out.push(p);
@@ -237,10 +241,13 @@ export const FIRST_VISIT_COMPUTATIONS = Object.freeze({
 });
 
 /** Every kept answer's pin, by its cache's name. */
-export const firstVisitPins = (root = ROOT) =>
-  Object.fromEntries(
-    Object.entries(FIRST_VISIT_COMPUTATIONS).map(([name, c]) => [name, computationPin({ ...c, root })]),
+export function firstVisitPins(root = ROOT, observe) {
+  // All pins describe one synchronous snapshot. A later page load reads fresh files.
+  const modules = new Map();
+  return Object.fromEntries(
+    Object.entries(FIRST_VISIT_COMPUTATIONS).map(([name, c]) => [name, computationPin({ ...c, root }, modules, observe)]),
   );
+}
 
 if (isMain(import.meta.url)) {
   for (const [name, pin] of Object.entries(firstVisitPins())) console.log(`${name.padEnd(12)} ${pin}`);

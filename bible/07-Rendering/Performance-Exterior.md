@@ -19,6 +19,10 @@ cheap without changing the picture. The general laws and instruments are `Perfor
 
 ### Shadows (`src/render/shadowPass.js`)
 
+Each depth program receives the current projection on its first use in a shadow replay. An opaque mesh and its
+cutout surfaces can switch programs while retaining that projection. The next sun cascade or point-light face
+starts a new replay, including when the pass reuses its matrix buffer.
+
 - A flat batch reaches a shadow by its placements' bounds (`src/render/bounds.js`); a run of a static batch's
   sub-meshes is one depth draw.
 - **A town's columns.** Each texture's sub-mesh spans the whole town pixel, so a map that takes one draws the city. The
@@ -109,6 +113,7 @@ default Knightstale start. Use `POV=compare` for first, third and first person i
 and `PEERS=0,2,0` to compare
 a clear view with a small crowd. Set `BROWSER_CHANNEL=chrome ANGLE=d3d11 W=1920 H=952` to use the reported
 backend and viewport. The output records the map pixel, camera mode, heading, GPU and shadow counters.
+
 Use HEAP=0 to capture the WebGL census and CPU profiles without heap sampling. Compare two views from one session
 with node tools/frameAb.mjs --runs online0-first online0-third and the same OUT directory. The table includes local
 character pose, character pixelation and fixture depth readback. The online clock advances between runs. Compare
@@ -134,6 +139,7 @@ With a fresh test save, `CLOAK=1` equips a cloak and enables the desktop charact
 - `test/render/underwaterreach.test.js` - the copy under the water; `test/render/airemitonce.test.js` - the emitters'
   uniforms
 - `test/render/fb1021b_grass.test.js` - the grass rim's deadlines
+- `src/render/shadowCellBlocks.js` groups adjacent depth ranges of static meshes. Each shadow volume tests the minimum and maximum centre coordinates and radii of eight cells together. A block wholly outside is skipped. A block wholly visible keeps its original contiguous indices. Boundary cells test only the remaining planes. A volume divided by just one plane scans that plane directly. Visible index ranges go into reusable scratch space. Transformed bounds belong to the mesh placement and refresh with its geometry or origin.
 - `test/render/towncells.test.js` - the town's shadow columns: what each map draws, the slices, the same depth
 - `test/render/shadowonce.test.js`, `test/render/grasssweep.test.js`, `test/scenes/frameneutral.test.js` - what the pass
   sends once, the grass sweep, the frame-neutral lines

@@ -90,7 +90,7 @@ export const CLASSIC_ARMOR_TEMPLATE = Object.freeze({
 
 /** MW-STEEL1: the steel helm's styles - the values of its look, turned in the inventory (systems/lookVariants.js, pref `mwSteelHelm`),
  *  the default first. */
-export const STEEL_HELM_STYLES = Object.freeze(['closed', 'open', 'horned']); // MW-HORN1: the horned helm, built (tools/bakeHornedHelm.mjs)
+export const STEEL_HELM_STYLES = Object.freeze(['closed', 'open']);
 export const STEEL_HELM_DEFAULT = STEEL_HELM_STYLES[0];
 
 const part = (p, model, hides = null, { showsSkin = false, fitMode = null } = {}) =>
@@ -102,44 +102,6 @@ const part = (p, model, hides = null, { showsSkin = false, fitMode = null } = {}
     ...(fitMode ? { fitMode } : {}),
   });
 
-/** MW-IRON1: the looks made from the player's own Skyrim install (tools/skyrim/), never committed - their meshes are
- *  on the disk of a player who ran the import and nowhere else, so they are no part of what ships. */
-export const PLAYER_MADE_STYLES = Object.freeze(['horned', 'iron']);
-
-/** MW-IRON1: Skyrim's heavy iron cuirass, cut into the cuirass's and the pauldrons' looks (tools/skyrim/
- *  importIronCuirass.mjs). Its cuirass is open at the neck as Skyrim's is, so it does not hide the chest under it - the
- *  skin shows where the armour does, and the import pushed every plate out over it (`showsSkin`: the slot occupied,
- *  its skin still drawn - mwItemMap.js composeWornArmor's `covers`). Its pauldrons ride the shoulder alone and leave
- *  the upper arm. */
-const IRON = Object.freeze({
-  // MW-IRON5: its skirt (the belt, the plates, the trousers' thighs) covers the groin and both thighs whole (2 of the
-  // groin's 155 vertices open, none of the thighs' 138), so it hides them - drawn, they showed through it as the legs
-  // moved (the owner: "небольшие зоны где кожа проглядывает"); the knee it does not reach stays drawn.
-  cuirass: Object.freeze([
-    part('cuirass', 'iron_cuirass.nif', null, { showsSkin: true }),
-    part('skirt', 'iron_skirt.nif', ['groin', 'right upper leg', 'left upper leg']),
-  ]),
-  left: Object.freeze([part('left pauldron', 'iron_pauldron_left.nif')]),
-  right: Object.freeze([part('right pauldron', 'iron_pauldron_right.nif')]),
-  // MW-IRON2 (tools/skyrim/importIronLimbs.mjs): the gauntlets hide the wrist under them and leave the forearm drawn
-  // inside their flaring cuff (hidden, the cuff showed hollow at the elbow - MW-IRON4); the boots stop below the knee
-  // (86 of its 136 vertices stand over their top), so they hide the ankle alone and leave the knee drawn.
-  gauntlets: Object.freeze([
-    part('right hand', 'iron_gauntlet_right.nif', ['right wrist']),
-    part('left hand', 'iron_gauntlet_left.nif', ['left wrist']),
-  ]),
-  boots: Object.freeze([
-    part('right foot', 'iron_boot_right.nif', ['right ankle']),
-    part('left foot', 'iron_boot_left.nif', ['left ankle']),
-  ]),
-  // MW-IRON3: Skyrim has no greaves - its trousers are the cuirass's - so the greaves' iron look is the trousers below
-  // the skirt. With the skirt and the boots they cover the thighs but for the knee's inner front, where a hidden knee
-  // would leave a hole; so they show the skin under them, as the cuirass does.
-  greaves: Object.freeze([
-    part('right upper leg', 'iron_greave_right.nif', null, { showsSkin: true, fitMode: 'posedClearance' }),
-    part('left upper leg', 'iron_greave_left.nif', null, { showsSkin: true, fitMode: 'posedClearance' }),
-  ]),
-});
 const plate =
   (material) =>
   (id, name, templateIndex, { parts, styles = null }) =>
@@ -161,12 +123,11 @@ const ebony = plate(ARMOR_MATERIAL.Ebony); // MW-EBONY1
  *  as the breastplate, shadowing nothing (ARMO_PART's skirt row), so a clothing skirt worn over it takes the slot at its
  *  higher priority as the law says; each gauntlet its hand, hiding the wrist and forearm under it; the greaves the
  *  upper legs; each pauldron its pauldron, hiding the upper arm it sleeves to the elbow (MW-FIT1); each boot its foot,
- *  hiding the ankle and knee. The helm fills the HAIR slot, which hides the hair; the open helm leaves the head, its
+ *  hiding the ankle. The knee fills the opening above the shaft. The helm fills the HAIR slot, which hides the hair; the open helm leaves the head, its
  *  face showing, and the closed one hides it (MW-FIT1). */
 function steelPlate() {
   const helmClosed = Object.freeze([part('hair', 'steel_plate_helm_closed.nif', ['head'])]); // MW-FIT1: a closed helm is the head
   const helmOpen = Object.freeze([part('hair', 'steel_plate_helm_open.nif')]);
-  const helmHorned = Object.freeze([part('hair', 'steel_plate_helm_horned.nif')]); // MW-HORN5: Skyrim's iron helmet, open under the mask - the face shows
   const cuirass = Object.freeze([part('cuirass', 'steel_plate_cuirass.nif'), part('skirt', 'steel_plate_skirt.nif')]);
   const left = Object.freeze([part('left pauldron', 'steel_plate_pauldron_left.nif', ['left upper arm'])]);
   const right = Object.freeze([part('right pauldron', 'steel_plate_pauldron_right.nif', ['right upper arm'])]);
@@ -179,37 +140,31 @@ function steelPlate() {
     part('left hand', 'steel_plate_gauntlet_left.nif', ['left wrist', 'left forearm']),
   ]);
   const boots = Object.freeze([
-    part('right foot', 'steel_plate_boot_right.nif', ['right ankle', 'right knee']),
-    part('left foot', 'steel_plate_boot_left.nif', ['left ankle', 'left knee']),
+    part('right foot', 'steel_plate_boot_right.nif', ['right ankle']),
+    part('left foot', 'steel_plate_boot_left.nif', ['left ankle']),
   ]);
   return [
     steel('daggerfall_steel_cuirass', 'Steel Cuirass', CLASSIC_ARMOR_TEMPLATE.Cuirass, {
       parts: cuirass,
-      styles: { plate: cuirass, iron: IRON.cuirass },
     }),
     steel('daggerfall_steel_gauntlets', 'Steel Gauntlets', CLASSIC_ARMOR_TEMPLATE.Gauntlets, {
       parts: gauntlets,
-      styles: { plate: gauntlets, iron: IRON.gauntlets },
     }),
     steel('daggerfall_steel_greaves', 'Steel Greaves', CLASSIC_ARMOR_TEMPLATE.Greaves, {
       parts: greaves,
-      styles: { plate: greaves, iron: IRON.greaves },
     }),
     steel('daggerfall_steel_left_pauldron', 'Steel Left Pauldron', CLASSIC_ARMOR_TEMPLATE.Left_Pauldron, {
       parts: left,
-      styles: { plate: left, iron: IRON.left },
     }),
     steel('daggerfall_steel_right_pauldron', 'Steel Right Pauldron', CLASSIC_ARMOR_TEMPLATE.Right_Pauldron, {
       parts: right,
-      styles: { plate: right, iron: IRON.right },
     }),
     steel('daggerfall_steel_helm', 'Steel Helm', CLASSIC_ARMOR_TEMPLATE.Helm, {
       parts: helmClosed,
-      styles: { closed: helmClosed, open: helmOpen, horned: helmHorned },
+      styles: { closed: helmClosed, open: helmOpen },
     }),
     steel('daggerfall_steel_boots', 'Steel Boots', CLASSIC_ARMOR_TEMPLATE.Boots, {
       parts: boots,
-      styles: { plate: boots, iron: IRON.boots },
     }),
   ];
 }
@@ -234,7 +189,7 @@ const brigandine = (metal) =>
  *  Daggerfall's seven classic pieces in Ebony (tools/bakeEbonyPlate.mjs bakes the meshes, skinned as the steel plate's
  *  are). Each piece fills the slots its steel twin fills and hides what it hides - the breastplate the cuirass and its
  *  plates the skirt, each gauntlet its hand over the wrist and forearm, each pauldron its pauldron over the upper arm,
- *  the greaves the upper legs, each boot its foot over the ankle and knee, the helm the HAIR over the head (one helm,
+ *  the greaves the upper legs, each boot its foot over the ankle, the helm the HAIR over the head (one helm,
  *  closed, no styles). Mithril and Adamantium keep the Morrowind ebony they wore (mwItemMap.js
  *  DF_TO_MW_ARMOR_MATERIAL). */
 function ebonyPlate() {
@@ -265,8 +220,8 @@ function ebonyPlate() {
     }),
     ebony('daggerfall_ebony_boots', 'Ebony Boots', CLASSIC_ARMOR_TEMPLATE.Boots, {
       parts: [
-        part('right foot', 'ebony_plate_boot_right.nif', ['right ankle', 'right knee']),
-        part('left foot', 'ebony_plate_boot_left.nif', ['left ankle', 'left knee']),
+        part('right foot', 'ebony_plate_boot_right.nif', ['right ankle']),
+        part('left foot', 'ebony_plate_boot_left.nif', ['left ankle']),
       ],
     }),
   ];
@@ -289,7 +244,7 @@ function ebonyPlate() {
  * as a retail armour mesh's do, and is bound exactly as one.
  *
  * `hides`, per part: the slots a part covers beyond its own, reserved with no mesh so their skin is not drawn (a
- * gauntlet over the wrist and forearm, a boot over the ankle and knee, a pauldron over the upper arm, a closed helm
+ * gauntlet over the wrist and forearm, a boot over the ankle, a pauldron over the upper arm, a closed helm
  * over the head) - reserveIndividualPart's occupation, at the armour's priority like the part itself. A part the
  * first person does not draw hides nothing from it (mwItemMap.js composeWornArmor's `fpShadows`, MW-FIT1).
  *
@@ -322,15 +277,13 @@ export const ownArmorParts = (
 };
 
 /** Every mesh path this table can ask for, derived rather than typed out
- *  again - the coverage walk's (each ships). Every style's but the player-made (PLAYER_MADE_STYLES), which ship nowhere. */
+ *  again for the coverage walk. */
 export const ownArmorModelPaths = () => [
   ...new Set(
     OWN_MW_ARMOR.flatMap((a) =>
       [
         a.parts,
-        ...Object.entries(a.styles ?? {})
-          .filter(([k]) => !PLAYER_MADE_STYLES.includes(k))
-          .map(([, v]) => v),
+        ...Object.values(a.styles ?? {}),
       ]
         .flat()
         .map((p) => `meshes/${p.model}`),

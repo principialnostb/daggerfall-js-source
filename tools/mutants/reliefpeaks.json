@@ -250,8 +250,8 @@
   {
     "name": "RELIEF-PEAKS-far-ground-unassembled",
     "file": "src/world/terrain/terrainGenClient.js",
-    "old": "ground.set(m.ground, j0 * side);",
-    "new": "",
+    "old": "          if (width === side) field[key].set(m[key], j0 * side);",
+    "new": "          if (key === 'ground') continue;\n          if (width === side) field[key].set(m[key], j0 * side);",
     "tests": [
       "test/render/midring.test.js"
     ]
@@ -259,8 +259,8 @@
   {
     "name": "RELIEF-PEAKS-far-field-relief-unasked",
     "file": "src/render/farRing.js",
-    "old": "seaByte, relief: !!inputs.relief })",
-    "new": "seaByte, relief: false })",
+    "old": "seaByte, relief: !!inputs.relief }, live, this._far?.samples)",
+    "new": "seaByte, relief: false }, live, this._far?.samples)",
     "tests": [
       "test/render/farlandmark.test.js"
     ]

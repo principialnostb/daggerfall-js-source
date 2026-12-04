@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import * as MODEL from './model.mjs';
 import * as MEASURE from './measure.mjs';
+import { createShieldStudio } from './shieldStudio.mjs';
 
 const SAFE = /^[a-z0-9][a-z0-9_.-]{0,95}$/i;
 
@@ -125,6 +126,10 @@ export function createLabDriver({ page, step, kit, lab = null, still = null, out
     if (spec.outfit.length) {
       const equipped = await kit('equip', spec.outfit);
       if (equipped.some((item) => !item.found)) throw new Error(`Outfit unavailable: ${JSON.stringify(equipped)}`);
+    }
+    if ('appearanceSet' in spec) {
+      const selected = await body('appearanceSet', spec.appearanceSet);
+      if (selected !== spec.appearanceSet) throw new Error(`Appearance set unavailable: ${spec.appearanceSet}`);
     }
     if (spec.foe != null && await kit('placeFoe', spec.foe, 4, 0) == null) throw new Error('Foe could not be spawned');
     await step(30);
@@ -255,7 +260,9 @@ export function createLabDriver({ page, step, kit, lab = null, still = null, out
     save();
     return { shots, movedMm: +(moved * 1000).toFixed(2), note: moved > 0.002 ? 'The body moved while the views were drawn: the pictures are not one frame.' : 'The body held still.' };
   }
+  const shieldStudio = createShieldStudio({ out, page, step, kit, body, begin, still, currentRun: () => run });
   async function perform(name, args = {}) {
+    if (name.startsWith('shield-')) return shieldStudio(name.slice(7), args);
     switch (name) {
       case 'status': return status();
       case 'suite': return generateSuite();

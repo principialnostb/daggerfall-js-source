@@ -110,7 +110,7 @@ export const diverseWeaponsSpriteUrl = (name, root = APP_ROOT ?? globalThis.docu
 let _names = [];
 let _load = null;
 let _bundle = null; // Promise<{ bundle, manifest, byName } | null>
-let _images = new Map(); // texture name -> Promise<image | null>
+let _images = new Map(); // texture name -> shared image request
 let _workerFactory = null; // test seam: a fake Worker, or a factory that throws (the same-thread fallback)
 
 /** Register the stored names and a `load(name) -> bytes` loader (the
@@ -202,6 +202,46 @@ export async function diverseWeaponsTexturesAttached() {
   return !!(await diverseWeaponsBundle());
 }
 
+// A hidden screen-weapon clone keeps ticking in either camera. Its fallback
+// PNGs share two network slots across hands and across weapon changes. A real
+// sprite draw can release all pending reads for its atlas immediately.
+const pendingSpriteReads = new Set();
+let hiddenReads = 0;
+
+function drainSpriteReads() {
+  for (const job of pendingSpriteReads) {
+    const hidden = job.entry.background?.every(batch => !batch.visible);
+    if (hidden && hiddenReads >= 2) continue;
+    pendingSpriteReads.delete(job);
+    if (hidden) hiddenReads++;
+    job.read(hidden).then(job.resolve, job.reject).finally(() => {
+      if (hidden) {
+        hiddenReads--;
+        drainSpriteReads();
+      }
+    });
+  }
+}
+
+export function backgroundWeaponAtlas() {
+  return {
+    visible: false,
+    promote() {
+      if (this.visible) return;
+      this.visible = true;
+      drainSpriteReads();
+    },
+  };
+}
+
+function shippedSpriteRead(entry, read) {
+  if (!entry.background || entry.background.some(batch => batch.visible)) return read(false);
+  return new Promise((resolve, reject) => {
+    pendingSpriteReads.add({ entry, read, resolve, reject });
+    drainSpriteReads();
+  });
+}
+
 /** One texture by name - `{ width, height, colors }` RGBA in the port's
  *  color32 (bottom-up) order, the shape renderer.uploadTexture reads -
  *  or null when neither an attached bundle, a loose PNG nor the shipped
@@ -209,31 +249,40 @@ export async function diverseWeaponsTexturesAttached() {
  *  (WW3, HT3): the bundle's texel rows are Unity's, bottom-up, and
  *  `toColor32` is the flip into the port's order; a decoded PNG is
  *  top-first already and keeps its rows through `toScreenOrder`. */
-export function diverseWeaponsImage(name, { decode = decodePng, fetchFn = globalThis.fetch } = {}) {
-  if (!_images.has(name)) {
-    _images.set(
-      name,
-      (async () => {
-        const attached = _names.length ? await attachedImage(name, decode) : null; // nothing attached: no bundle walk
-        if (attached) return attached;
-        // DW2: the shipped set, by the manifest's index - a name it lacks
-        // is a miss here and now, not a 404
-        if (!hasDiverseWeaponsSprite(name) || typeof fetchFn !== 'function') return null;
-        try {
-          const res = await fetchFn(diverseWeaponsSpriteUrl(name));
-          if (!res?.ok) {
-            console.warn(`[diverse weapons] ${name}.png is in the index and not on the site (${res?.status})`);
-            return null;
-          }
-          return toScreenOrder(await decode(new Uint8Array(await res.arrayBuffer()))); // a PNG's rows are top-first: no flip (HT3)
-        } catch (e) {
-          console.warn(`[diverse weapons] ${name} would not load:`, e?.message ?? e);
+export function diverseWeaponsImage(name, { decode = decodePng, fetchFn = globalThis.fetch, batch = null } = {}) {
+  let entry = _images.get(name);
+  if (entry) {
+    if (entry.background) {
+      if (!batch || batch.visible) {
+        entry.background = null;
+        drainSpriteReads();
+      }
+      else if (!entry.background.includes(batch)) entry.background.push(batch);
+    }
+    return entry.promise;
+  }
+  entry = { background: batch && !batch.visible ? [batch] : null, promise: null };
+  _images.set(name, entry);
+  entry.promise = (async () => {
+    const attached = _names.length ? await attachedImage(name, decode) : null;
+    if (attached) return attached;
+    if (!hasDiverseWeaponsSprite(name) || typeof fetchFn !== 'function') return null;
+    try {
+      const bytes = await shippedSpriteRead(entry, async (hidden) => {
+        const res = await fetchFn(diverseWeaponsSpriteUrl(name), hidden ? { priority: 'low' } : undefined);
+        if (!res?.ok) {
+          console.warn(`[diverse weapons] ${name}.png is in the index and not on the site (${res?.status})`);
           return null;
         }
-      })(),
-    );
-  }
-  return _images.get(name);
+        return new Uint8Array(await res.arrayBuffer());
+      });
+      return bytes ? toScreenOrder(await decode(bytes)) : null;
+    } catch (e) {
+      console.warn(`[diverse weapons] ${name} would not load:`, e?.message ?? e);
+      return null;
+    }
+  })().finally(() => { entry.background = null; });
+  return entry.promise;
 }
 
 /** The attached arms: the player's bundle, then a loose PNG of the name. */
@@ -272,14 +321,14 @@ async function attachedImage(name, decode) {
  * sets), then Weapon Widget's (its own double-scale idles for the
  * classic archives). The first that carries the name answers.
  */
-export async function customWeaponImage(name) {
+export async function customWeaponImage(name, batch = null) {
   // DWHD1: a player-attached texture mod FIRST - Diverse Weapons HD is a replacer for the sprites the two weapon doors
   // (and the port's shipped Diverse Weapons set) would otherwise answer with
-  return (await dfmodWeaponImage(name)) ?? (await weaponModImage(name));
+  return (await dfmodWeaponImage(name)) ?? (await weaponModImage(name, batch));
 }
 /** The two weapon mods' arms, in their order. */
-async function weaponModImage(name) {
-  return (await diverseWeaponsImage(name)) ?? (await weaponWidgetImage(name)) ?? null;
+async function weaponModImage(name, batch) {
+  return (await diverseWeaponsImage(name, { batch })) ?? (await weaponWidgetImage(name)) ?? null;
 }
 /** DFMOD2: a player-attached texture mod's frame of the name (DREAM's handhelds, Diverse Weapons HD). DWHD1: top-first,
  *  a screen quad's order - the flip this used drew every such frame upside down. */

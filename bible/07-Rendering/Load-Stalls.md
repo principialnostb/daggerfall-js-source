@@ -21,19 +21,13 @@ parts whose slot moved); the port rebuilds the actor.
 
 ## 2. Phase 1 - what was fixed (LOAD-STALL 1)
 
-- **STANCE-FIRST** - the swap of the hand is async (its meshes and pictures load), and a rebuild in flight holds it
-  queued (`pendingWeapon`), while the game's weapon changes at once: a blow started in the gap was the new weapon's,
-  thrown in the old stance. Two halves:
-  - the pack handed the rig the worn table BEFORE the hand, so a weapon that bumps the shield started a whole
-    rebuild carrying the OLD hand and queued the new one behind it for the length of that build; the hand now goes
-    first (`enhancedInventory.js:"// STANCE-FIRST (the owner, 2026-10-28"`), as the frame's tick already did
+- **Weapon swaps.** Meshes and textures load asynchronously. The combat weapon changes immediately, while
+  `pendingWeapon` holds a visual swap during a rebuild.
+  - The inventory sends the new hand before the worn slots. A displaced shield therefore rebuilds with the correct weapon (`enhancedInventory.js:"// STANCE-FIRST (the owner, 2026-10-28"`), as the frame's tick already did
     (`handArm` before `setWorn`);
-  - the rig records the hand the game ASKED for (`wantKey`, every frame through `handArm`) and answers
-    `handSettled` (`fpArm.js:"    handSettled() {"`); while it is false the arm draws no blow and leads none, so the
-    game's blow lands on its own clock. True with no standing arm, for the wolf and for a swap the rig refused.
-    MECHANICS-UNTOUCHED (the owner, the same day: "графическая сборка ... влияния на механики игры не должно быть"):
-    the first cut held the SWING itself while the arm loaded (`armCannotSwing`), a picture deciding when the player
-    may strike; it was taken back, and the picture alone waits (`05-Combat/Equip-Window.md`, section 2).
+  - `handArm` records the requested weapon in `wantKey`. The arm waits for `handSettled`
+    (`fpArm.js:"    handSettled() {"`) before animating a blow. Combat keeps its own clock. A missing arm,
+    wolf form and a refused swap settle immediately (`05-Combat/Equip-Window.md`, section 2).
 - **APPLY-NOW** - the editor's Done saved the identity and said in a comment that the live body is not rebuilt from
   it; but every player build reads the saved identity (`build`, `playerAppearance`), so the body changed at the next
   equip. A changed identity (`appearanceEditor.js:"export function identityChanged(saved, next) {"`) now rebuilds the
@@ -56,6 +50,8 @@ parts whose slot moved); the port rebuilds the actor.
 Not measured in the real game: the owner's data is not in this browser. The console line is the A/B.
 
 ## 3. Phase 2 - the sweep (LOAD-STALL 2)
+
+Population rigs draw through the world camera. Their build uses the starting pose for its unused first-person reach. The player still measures the near plane across all 25 idle poses. For the deferred far plane, every animation channel holds its first and last keys outside its range. Duplicate times and held endpoint poses contribute once to the union. The geometry, materials, lighting and animation shown to either camera use the same render path.
 
 The owner after phase 1: "основные баги пофикшены ... но все еще огромные задержки перед манипуляциями с внешностью
 текстурами и предметами". Measured, not guessed: `node tools/mwBuildProbe.mjs` builds the player's body in Node on the
@@ -145,12 +141,14 @@ the workers, the queues), and the swap now says where in its own line.
 102187 ms - archives 203, meshes 36508, textures 65357, third 118` (the next, Longsword: 1,471 ms). A minute and a half
 of waiting for a few files: every archive read went out at once - the street's bodies' meshes and pictures, the
 warm-up's, the sword's - into the browser's six connections to the dev server (the packs' files) and its own line for
-the store (the `.bsa` ranges, the loose files). Every read now goes through one queue
+the store (the `.bsa` ranges, the loose files).
+
+Archive reads share one queue
 (`fpArm.js:"export function archiveRead(read, urgent = false) {"`): at most four ordinary reads at once and six in all,
 so an urgent read always finds a place, and the urgent line is served first. The player's builds (`urgent`) and the
 rig's swaps (`playerAppearance`) mark theirs - sixteen reads of `loadFromArchives` - and everything else (the NPCs',
 the portraits', the icons', the warm-up's) waits in the ordinary line. The pictures' `<img>` loads (the Eye of the
-Beholder's sprites) still share the connections outside it. The owner, in the game: "действительно теперь все четко".
+Beholder's sprites) still share the connections outside it.
 
 **TEXTURE-HEAL - a picture that did not come is asked for again** (the owner: "проверь не только скорость а качество
 загрузки что бы не пропадала текстура с оружия"). A texture whose read failed or came late stood on the rig as the
@@ -180,3 +178,7 @@ landing later, is in the archive for the next load), and a texture worker holdin
 4. **The dev server's content globs**: the rewrite covers every eager `?url` glob in `src/` (twenty modules, the walk
    animations', Better Bodies', the footsteps' among them); the eager `?raw` and JSON globs (the sky presets, the
    locales) carry their files' CONTENT and cannot be made URLs - none is at the boot's scale.
+
+## Cloaked body assembly
+
+`fitCloakDuringBuild` fits the private assembly before the new character appears. Between poses, meshes and batches of contact samples, it checks a four-millisecond budget. A single batch can take longer. The solver samples the same triangles in the same order as the synchronous fit. Its exact contact queries require only the projected triangles. The integer height map remains available to callers that query grid cells.

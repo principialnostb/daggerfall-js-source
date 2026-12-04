@@ -403,11 +403,11 @@ test('MID-RING the stream\'s new pixel eases out of the middle ring\'s tint: sta
   assert.equal(s._fadeFrom, null, 'spent: the stamp dropped');
   assert.deepEqual(ups.at(-1), ['loc', 0, 0, 0, 0]);
   assert.match(R, /gl\.uniform1i\(this\.tUTilemap, 2\);\n\s*this\._tFade = -1;/, 'the frame\'s block makes the next draw upload it again');
-  // the build stamps it on the enhanced lane, the middle ring standing
+  // Both lanes support the horizon. Stamp the newly published terrain while the middle ring is enabled.
   const P = readFileSync('src/scenes/pixelBuild.js', 'utf8');
   // PIN MOVED (IC-SWAP-BEHIND, scenes/swapBehind.js): a view swapped in from behind one that stood takes no fade (`key === pkey`:
   // built under its pixel's own key), and the entry is published through the swap
-  assert.match(P, /if \(key === pkey && isEnhanced\(\) && !midRingDisabled\(\)\) stampPixelFade\(terrain, px, py, host\.state\.current, overworldTint\(maps\.getClimateIndex\(px, py\), host\.woods\.getHeightMapValue\(px, py\)\), performance\.now\(\)\);[^\n]*\n\s*if \(_building\.get\(key\) === made\) _building\.delete\(key\);[^\n]*\n\s*swap\.publish\(px, py, key, made, \{/, 'stamped as the build publishes, before the ledger is handed over (BUILD-FAIL1\'s two lines kept together)');
+  assert.match(P, /if \(key === pkey && !midRingDisabled\(\)\) stampPixelFade\(terrain, px, py, host\.state\.current, overworldTint\(maps\.getClimateIndex\(px, py\), host\.woods\.getHeightMapValue\(px, py\)\), performance\.now\(\)\);[^\n]*\n\s*if \(_building\.get\(key\) === made\) _building\.delete\(key\);[^\n]*\n\s*swap\.publish\(px, py, key, made, \{/, 'stamped as the build publishes, before the ledger is handed over (BUILD-FAIL1\'s two lines kept together)');
 });
 
 test('FAR-FIELD the far field: a vertex a cell on its centre (the far ring\'s frame), its height the far ring\'s law on its highest byte or the sea\'s where most of it is the sea or its centre the ocean\'s climate; its cells farthest first from the traveller\'s, the far ring\'s footprint left to it (mutant: the frame, the sea\'s majority, the order, the hole)', async () => {
@@ -493,4 +493,91 @@ test('FAR-FIELD the far ring asks the far field of the worker, lays it a frame\'
   assert.deepEqual([asks[1].baseCX, asks[1].baseCY], [28, 18]);
   ring.dispose();
   assert.equal(ring.horizonStats().field, null);
+});
+
+test('Horizon worker reuses exactly the published field overlap and invalidates it with every ground input', async () => {
+  const old = { on: globalThis.onmessage, post: globalThis.postMessage };
+  try {
+    await import('../../src/world/terrain/terrainGenWorker.js?field-strips');
+    const run = globalThis.onmessage;
+    const shapes = [];
+    const worker = { postMessage(data) {
+      if (data.t === 'farfield') shapes.push([data.cols ?? [0, 2 * data.radius + 1], data.rows]);
+      queueMicrotask(() => run({ data }));
+    }};
+    globalThis.postMessage = (data) => worker.onmessage({ data });
+    const client = new TerrainGenClient({ woods, woodsBytes: syntheticWoodsBytes(), workerFactory: () => worker });
+    let prior = null;
+    const fields = new Map();
+    const check = async (x, y, expected, relief = true) => {
+      const job = { baseCX: x, baseCY: y, radius: 10, cell: 8, seaByte: 3, relief };
+      const original = prior && fields.get(prior);
+      shapes.length = 0;
+      const field = await client.farField(job, null, prior);
+      const clean = buildFarFieldBytes({ woods, ...job });
+      assert.deepEqual(field, clean);
+      assert.equal(shapes.reduce((sum, [[x0, x1], [y0, y1]]) => sum + (x1-x0)*(y1-y0), 0), expected);
+      if (prior) assert.deepEqual(prior, original, 'the field currently drawn stays intact');
+      fields.set(field, clean);
+      prior = field;
+    };
+    await check(48, 32, 441);
+    await check(51, 32, 63);
+    await check(48, 29, 117);
+    await check(46, 32, 99);
+    await check(46, 32, 0);
+    await check(46, 32, 441, false);
+    client.setLandformBeyond(null);
+    await check(46, 32, 441, false);
+    await check(5, -7, 441, false);
+  } finally {
+    globalThis.onmessage = old.on;
+    globalThis.postMessage = old.post;
+  }
+});
+
+test('Horizon jobs keep nearby work and stop posting bands after a disjoint crossing, ground revision or disposal', async () => {
+  const sent = [];
+  const worker = { postMessage(data) { sent.push(data); } };
+  const client = new TerrainGenClient({ woods, woodsBytes: new Uint8Array(1), workerFactory: () => worker });
+  const ring = new FarRingRenderer(fakeGl().gl, { mid: client });
+  // Actual renderer requests, without the expensive near-ring build. No visible mesh is required for the first request.
+  ring._inputs = { relief: false };
+  ring._built = true;
+  ring._flora = null;
+  const frame = (x) => ring._midFrame(x, 150, null);
+  const ids = () => sent.filter(({t}) => t === 'farfield' || t === 'midring');
+  const flush = () => new Promise((r) => setImmediate(r));
+  const deliver = (job) => worker.onmessage({ data: { t: job.t === 'farfield' ? 'far' : 'mid', id: job.id } });
+  frame(200);
+  const original = ids();
+  assert.deepEqual(original.map((x) => x.t), ['farfield','midring']);
+  frame(204);
+  assert.equal(ids().length, 2);
+  frame(1400);
+  assert.equal(ids().length, 4);
+  for (const job of original) deliver(job);
+  await flush();
+  assert.equal(ids().length, 4);
+  assert.equal(ring.horizonStats().asking, 2);
+  client.setLandformBeyond(null);
+  frame(1400);
+  assert.equal(ids().length, 6);
+  const remaining = ids().slice(2);
+  ring.dispose();
+  for (const job of remaining) deliver(job);
+  await flush();
+  assert.equal(ids().length, 6);
+  assert.equal(client._mids.size, 0);
+  assert.equal(ring._work.length, 0);
+  assert.equal(ring.horizonStats().asking, 0);
+
+  let live = true;
+  const trees = client.floraBand({ pixels: new Int32Array(80), forests: true, landform: true }, () => live);
+  const band = sent.at(-1);
+  assert.equal(band.pixels.length, 16);
+  live = false;
+  worker.onmessage({ data: { t: 'band', id: band.id, trees: Array.from({length: 4}, () => new Float32Array()) } });
+  assert.equal(await trees, null);
+  assert.equal(sent.at(-1), band);
 });

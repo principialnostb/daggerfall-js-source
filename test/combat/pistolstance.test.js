@@ -12,7 +12,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { PISTOL_STANCES, pistolStanceRequest, applyPistolStance } from '../../src/combat/gun/pistolStance.js';
 import { holdsGun, applyGunStance } from '../../src/combat/gun/gunHold.js';
-import { applyRifleStance } from '../../src/combat/gun/rifleStance.js';
+import { applyRifleStance, rifleStanceRequest } from '../../src/combat/gun/rifleStance.js';
+import { applyClimbRig } from '../../src/combat/climbRig.js';
 import { PISTOL_GRIP_ATTITUDE, PISTOL_FIST_UP, OWN_MW_MODELS, OWN_MW_GILDED } from '../../src/characters/ownModels/ownWeaponModels.js';
 import { PISTOLET_TEMPLATE, THUNDERLOCK_TEMPLATE } from '../../src/characters/thunderlockIds.js';
 import { assembleFirstPersonArm, poseAssembly } from '../../src/formats/morrowind/mwFirstPerson.js';
@@ -237,4 +238,35 @@ test('PISTOL-STANCE the live arm with the shipped pistol, the body in third pers
   assert.equal(arm.rifleState().w, 0, 'sheathed: the hold off');
   assert.equal(arm.built().third.arm.holdFit, null, 'and the arms are the clip\'s');
   arm.unload();
+});
+
+test('gun stances share their input matrices with the solver and preserve the final pose and steel geometry', async () => {
+  const { asm, cam } = await holding({ eye: [0, 0, 120], pair: true });
+  const original = asm.fns;
+  let fullWalks = 0;
+  asm.fns = { ...original, skelMats(skeleton, pose, root, refs) {
+    if (refs == null) fullWalks++;
+    return original.skelMats(skeleton, pose, root, refs);
+  } };
+  for (const [request, apply] of [[pistolStanceRequest, applyPistolStance], [rifleStanceRequest, applyRifleStance]]) {
+    for (const view of ['first', 'third']) {
+      const opts = { w: 0.8, ready: 0.65, view, eyeRef: cam, pair: true };
+      fullWalks = 0;
+      poseAssembly(asm, { hold(sk, pose, root, sm) {
+        const req = request(sk, sm(sk, pose, root), opts);
+        assert.ok(req);
+        return applyClimbRig(sk, pose, root, sm, req);
+      } });
+      assert.equal(fullWalks, 3, 'request, independent IK input, final changed pose');
+      const geometry = asm.pieces.map(p => [p.positions.slice(), p.normals?.slice()]);
+      const matrices = structuredClone(asm.mats);
+      const fit = structuredClone(asm.holdFit);
+      fullWalks = 0;
+      poseAssembly(asm, { hold: (sk, pose, root, sm) => apply(sk, pose, root, sm, opts) });
+      assert.equal(fullWalks, 2, 'shared IK input and final changed pose');
+      assert.deepEqual(asm.holdFit, fit);
+      assert.deepEqual(asm.mats, matrices);
+      assert.deepEqual(asm.pieces.map(p => [p.positions, p.normals ?? undefined]), geometry);
+    }
+  }
 });

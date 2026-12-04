@@ -29,6 +29,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { mutationText } from '../../tools/lib/mutationText.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -51,7 +52,7 @@ test('AUDIT QS6 F7: every mutant record still names source that is there - a rec
   assert.ok(files.length > 20, 'the slices are where this pin looks');
   const cache = new Map();
   const read = (p) => {
-    if (!cache.has(p)) cache.set(p, existsSync(join(ROOT, p)) ? readFileSync(join(ROOT, p), 'utf8') : null);
+    if (!cache.has(p)) cache.set(p, existsSync(join(ROOT, p)) ? mutationText(readFileSync(join(ROOT, p), 'utf8')) : null);
     return cache.get(p);
   };
   const stale = [];
@@ -67,9 +68,9 @@ test('AUDIT QS6 F7: every mutant record still names source that is there - a rec
         `${id} is missing a field a mutant needs`);
       assert.ok(Array.isArray(r.tests) && r.tests.length, `${id} names no test to run`);
       // A mutant that changes nothing is a mutant that cannot die.
-      assert.notEqual(r.old, r.new, `${id} replaces its text with itself`);
+      assert.notEqual(mutationText(r.old), mutationText(r.new), `${id} replaces its text with itself`);
       const src = read(r.file);
-      const ok = src != null && src.includes(r.old);
+      const ok = src != null && src.includes(mutationText(r.old));
       if (!ok && !CARRIED.has(id)) stale.push(`${id}  ->  ${r.file}`);
       if (ok && CARRIED.has(id)) fixed.push(id);
     }
@@ -147,7 +148,7 @@ test('MUT-AIM: every mutant record names ONE site - mutate.mjs takes the first c
   const files = readdirSync(dir).filter((f) => f.endsWith('.json')).sort();
   const cache = new Map();
   const read = (p) => {
-    if (!cache.has(p)) cache.set(p, existsSync(join(ROOT, p)) ? readFileSync(join(ROOT, p), 'utf8') : null);
+    if (!cache.has(p)) cache.set(p, existsSync(join(ROOT, p)) ? mutationText(readFileSync(join(ROOT, p), 'utf8')) : null);
     return cache.get(p);
   };
   const sites = (src, old) => {
@@ -165,9 +166,9 @@ test('MUT-AIM: every mutant record names ONE site - mutate.mjs takes the first c
     for (const r of JSON.parse(readFileSync(join(dir, f), 'utf8'))) {
       total++;
       const src = read(r.file);
-      if (src == null || !src.includes(r.old)) continue;   // stale: the sweep above names it
+      if (src == null || !src.includes(mutationText(r.old))) continue;   // stale: the sweep above names it
       const id = `${f}::${r.name}`;
-      const n = sites(src, r.old);
+      const n = sites(src, mutationText(r.old));
       if (CARRIED_AIM.has(id)) {
         seen.add(id);
         if (n === 1) fixed.push(id);

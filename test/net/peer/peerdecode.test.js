@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createEotbArt, decodeUrl } from '../../../src/net/peer/peerRiders.js';
 import { worldOrderColors, worldOrderLayered } from '../../../src/player/eyeOfTheBeholder/eotbSprite.js';
+import { prepareArmorBase } from '../../../src/player/eyeOfTheBeholder/layeredArmorBase.js';
 import { decodeLayered } from '../../../src/player/eyeOfTheBeholder/layeredArmor.js';
 import { _setVePackIoForTests } from '../../../src/systems/vanillaEnhanced/vanillaEnhancedPack.js';
 
@@ -69,7 +70,7 @@ test('with no worker, a peer\'s sprite is fetched and decoded on this thread by 
 });
 
 /** A worn-armour sprite with a cloak and its hood fix, its strips served under STRIPS_AT from vendor/layered-armor. */
-const LAYERED = 'LA:male:chain_chain_leather:2-3:ccl~5';
+const LAYERED = 'LA:male:plate_plate_plate:2-3:p1p1p1~5';
 const STRIPS_AT = 'http://peers.test/la/';
 const STRIPS = { urlOf: (k) => `${STRIPS_AT}${k}.png`, cloakUrlOf: (k) => `${STRIPS_AT}cloak/${k}.png`, hoodFixUrlOf: (k) => `${STRIPS_AT}hoodfix/${k}.png` };
 const vendored = (url) => readFileSync(fileURLToPath(new URL(`../../../vendor/layered-armor/${url.slice(STRIPS_AT.length)}`, import.meta.url)));
@@ -85,7 +86,11 @@ test('a worn-armour sprite\'s strips are decoded in a decode worker - one ask a 
       onmessage: null, onerror: null, terminate() {},
       postMessage(m) {
         asked.push([m.url, m.maxSize]);
-        const img = PNG.sync.read(vendored(m.url));
+        const png = PNG.sync.read(vendored(m.url));
+        const img = m.armorBase ? prepareArmorBase(png, m.armorBase, true) : png;
+        if (m.url.includes('/male/plate_plate_plate/') && !m.url.includes('/hoodfix/')) {
+          assert.equal(img.data.byteLength * 11, png.data.byteLength);
+        }
         setTimeout(() => w.onmessage({ data: { id: m.id, width: img.width, height: img.height, data: new Uint8Array(img.data) } }), 0);
       },
     };
@@ -98,9 +103,9 @@ test('a worn-armour sprite\'s strips are decoded in a decode worker - one ask a 
   try {
     const got = await decodeUrl(LAYERED, STRIPS).catch((e) => e);
     assert.deepEqual(asked, [
-      [`${STRIPS_AT}male/chain_chain_leather/2-3.png`, Infinity],
+      [`${STRIPS_AT}male/plate_plate_plate/2-3.png`, Infinity],
       [`${STRIPS_AT}cloak/male/2-3.png`, Infinity],
-      [`${STRIPS_AT}hoodfix/male/chain_chain_leather/2-3.png`, Infinity],
+      [`${STRIPS_AT}hoodfix/male/plate_plate_plate/2-3.png`, Infinity],
     ], 'the strip, the cloak and the hood fix, each asked of a worker whole');
     assert.equal(fetched, 0, 'nothing fetched on this thread');
     assert.ok(!(got instanceof Error), `composed: ${got}`);

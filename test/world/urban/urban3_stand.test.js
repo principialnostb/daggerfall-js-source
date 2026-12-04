@@ -54,6 +54,23 @@ const laid = (x, name = 'RESIAA00.RMB') => {
   return { x, y: 0, blockName: name, dfBlock: { rmbBlock: { fldHeader: { autoMapData, groundData: { groundTiles } }, misc3dObjectRecords: [{ xPos: 1600, zPos: -2000, modelIdNum: 41818 }], miscFlatObjectRecords: [] } } };
 };
 
+test('Helbenar keeps separate street meshes for both skins on one yard plan and evicts both', async () => {
+  _resetTownFabrics();
+  const town = loc({ extra: { arena: { province: 'Morrowind' } } });
+  const blocks = [laid(0), laid(1, 'RESIAA01.RMB')];
+  const at = { px: 3269, py: 543 };
+  const fabric = await townFabricFor(town, blocks, at);
+  assert.ok(fabric.stonefallsModelId && fabric.modelId !== fabric.stonefallsModelId);
+  assert.equal(await townFabricFor(town, blocks, at), fabric);
+  const archive = (m) => m.subMeshes.some((g) => g.textureArchive === 8260);
+  assert.equal(archive(await customModelBuilt(fabric.modelId)), false);
+  assert.equal(archive(await customModelBuilt(fabric.stonefallsModelId)), true);
+  const other = loc({ mapId: 3, extra: { arena: { province: 'Skyrim' } } });
+  assert.equal((await townFabricFor(other, blocks, { px: 1, py: 1 })).stonefallsModelId, null);
+  _resetTownFabrics();
+  for (const id of [fabric.modelId, fabric.stonefallsModelId]) assert.equal(hasCustomModel(id), false);
+});
+
 test('URBANIZER U3 a block as the plan reads it: its town map, its ground (GroundTiles[x][y]) and its records\' places in its own metres; a port cell none (mutants: the ground\'s axes swapped; a record\'s z from the north)', () => {
   const b = fabricBlockOf(laid(0));
   assert.equal(b.automap[10 * 64 + 8], 18);

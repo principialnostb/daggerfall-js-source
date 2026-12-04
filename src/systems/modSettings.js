@@ -6757,13 +6757,13 @@ export const MOD_SETTINGS = Object.freeze({
         },
       }),
       WestlysFineClothiers: Object.freeze({
-        default: false,
+        default: true,
         get description() {
           return "Use Westly's Fine Clothiers meshes, textures and plugin.";
         },
       }),
       WestlysFacesRefurbished: Object.freeze({
-        default: false,
+        default: true,
         get description() {
           return "Use Westly's Faces Refurbished head and hair meshes/textures.";
         },
@@ -6811,7 +6811,7 @@ export const MOD_SETTINGS = Object.freeze({
           'Independent resource source. Original selects the upstream baseline, Vanilla preserves the existing default, and the named option explicitly selects this pack.',
       }),
       WestlysFacesRefurbishedSource: Object.freeze({
-        default: 1,
+        default: 2,
         options: lazyWords('Original', 'Vanilla', "Westly's Faces Refurbished"),
         description:
           'Independent resource source. Original selects the upstream baseline, Vanilla preserves the existing default, and the named option explicitly selects this pack.',

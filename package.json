@@ -27,6 +27,7 @@
     "shot": "node tools/screenshot.mjs",
     "firsthour": "node tools/firstHourProbe.mjs",
     "x11": "node tools/x11Probe.mjs",
+    "perf:lab": "node tools/provingGround/run.mjs perf",
     "perf": "node tools/perfProbe.mjs",
     "x11c": "node tools/identifyOutdoorsProbe.mjs",
     "trademodes": "node tools/tradeModeProbe.mjs",
@@ -57,6 +58,7 @@
     "dist:install": "node tools/buildCleanDesktop.mjs --with-resources"
   },
   "devDependencies": {
+    "@parcel/watcher": "2.6.0",
     "acorn": "^8.18.0",
     "esbuild": "^0.28.1",
     "eslint": "^10.10.0",

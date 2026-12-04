@@ -19,6 +19,7 @@ weapons fitted around it. The player meets the switch as an eye in the inventory
     card.
   - `fitStowedGear`: gear slung on the back (greatswords, the bow) is worn over the cloak, turned within
     `SLUNG_PITCH_LIMIT` to lie along it; gear hung at the hip stays under it, pitched forward the least that clears it.
+    Sampled vertices rank angles and reject those outside the clearance tolerance. The complete surface determines the winning angle and shield contact.
   - `followCloak` ties each holster to the cloak at rest and, every pose, turns hip gear the least that keeps it clear
     (`FOLLOW`: at most 25 degrees and 8 units a pose).
 - **The cape switch** (`src/systems/capeShown.js`). One device pref, `capeShown` (on by default).

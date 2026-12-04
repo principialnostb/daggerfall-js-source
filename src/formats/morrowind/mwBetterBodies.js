@@ -171,7 +171,7 @@ export function robertBodiesFirstPersonAssetUrls(options = {}) {
  * Both female and male actors use their race-specific mesh and texture when the
  * corresponding Better Bodies asset exists. Underwear and nude variants use the
  * same race selection in their respective asset folders. */
-export function betterBodiesAssetUrls({ race = 'Nord', female = false, underwear = getUnderwearEnabled(), bodyHair = getBodyHairEnabled() } = {}) {
+export function betterBodiesAssetUrls({ race = 'Nord', female = false, underwear = getUnderwearEnabled(), bodyHair = getBodyHairEnabled(), baseOnly = false } = {}) {
   const raceName = compactRaceName(race);
   const raceKey = RACE_CODES[raceName] ?? (Object.values(RACE_CODES).includes(raceName) ? raceName : null);
   if (!raceKey) return null;
@@ -192,10 +192,10 @@ export function betterBodiesAssetUrls({ race = 'Nord', female = false, underwear
   };
   // Seamless DMRA is a female-only geometry alternative. It keeps the selected
   // Better Bodies skin/underwear texture, but only its own female mesh is used.
-  const dmraEnabled = female && modSetting('morrowind-textures', 'SeamlessDMRASource') === 2;
+  const dmraEnabled = !baseOnly && female && modSetting('morrowind-textures', 'SeamlessDMRASource') === 2;
   const dmraModel = dmraEnabled ? findUrl(dmraFemaleBodyModelUrls, modelStem, 'nif') : null;
   // HD-BODY: the pack's own mesh with its own skin, both or neither (DMRA's geometry wins where both are chosen)
-  const highResolution = female && !dmraModel && modSetting('morrowind-textures', 'HighResolutionBetterBodyFemaleTexturesSource') === 2;
+  const highResolution = !baseOnly && female && !dmraModel && modSetting('morrowind-textures', 'HighResolutionBetterBodyFemaleTexturesSource') === 2;
   const highResolutionTextureTable = underwear ? highResolutionFemaleBodyTextureUrls.underwear
     : bodyHair ? highResolutionFemaleBodyTextureUrls.bodyHair : highResolutionFemaleBodyTextureUrls.nude;
   const highResolutionModel = highResolution ? findUrl(highResolutionFemaleBodyModelUrls, modelStem, 'nif') : null;

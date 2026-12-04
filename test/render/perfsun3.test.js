@@ -209,6 +209,49 @@ test('PERF-SUN3: THE CASCADES NEST - a sphere any cascade\'s float32 planes take
   assert.ok(taken > 10000, `the cascades took spheres at their edges (${taken})`);
 });
 
+test('a held sun cascade builds no list, and a redrawn cascade reuses the exact root bounds test', (t) => {
+  function trace(previous) {
+    const { r, frame } = town(64, { sun: SUNS[0], steady: false, prepass: true, crowd: 80 });
+    const sp = r.shadows, walk = sp._sunCandidates.bind(sp), replay = sp.replay.bind(sp);
+    const watched = new WeakSet(), tape = [];
+    let inSun = false, reads = 0, heldEntries = 0, heldFrames = 0;
+    sp._sunCandidates = (matrices, last) => {
+      const lists = walk(matrices, previous ? LAST : last);
+      if (last < LAST) {
+        heldFrames++;
+        heldEntries += lists[LAST].n;
+      }
+      return lists;
+    };
+    sp.replay = (...args) => {
+      const candidates = args[8];
+      if (args[2] || !candidates) return replay(...args); // lamp faces have their own frustum
+      for (let j = 0; j < candidates.n; j++) {
+        const record = sp.records[candidates.rec[j]];
+        if (!record.batches || record.kind !== 2) continue;
+        for (let i = 0; i < candidates.bn[j]; i++) {
+          const batch = candidates.bb[j][i];
+          if (watched.has(batch)) continue;
+          watched.add(batch);
+          const bounds = batch.bounds;
+          Object.defineProperty(batch, 'bounds', { get() { if (inSun) reads++; return bounds; } });
+        }
+      }
+      if (previous) args[9] = null; // same lists, repeat each survivor's sphere test in replay
+      inSun = true;
+      try { return replay(...args); } finally { inSun = false; }
+    };
+    for (let i = 0; i < 5; i++) tape.push(frame().shadow);
+    return { tape, heldEntries, heldFrames, reads };
+  }
+  const ref = trace(true), next = trace(false);
+  assert.ok(ref.reads > 100 && ref.heldEntries > 0 && next.heldFrames > 0);
+  assert.equal(next.reads, 0);
+  assert.equal(next.heldEntries, 0);
+  assert.deepEqual(next.tape, ref.tape);
+  t.diagnostic(`billboard bounds reads in sun replays: ${ref.reads} → ${next.reads}; candidate records built for held cascades: ${ref.heldEntries} → ${next.heldEntries}; matched shadow draws: ${next.tape.flat().length}`);
+});
+
 test('PERF-SUN3: a flat past the far cascade is asked by NO cascade\'s replay - a wood 2,000 units out is looked at once by the walk, where each of the three cascades looked at it before; a flat inside the near cascade is still asked by all three (mutants: the cascades walking every flat again; no list at all; AUDIT PERF-ON4: the walk shipped off)', () => {
   const run = (prepass) => {
     const { r, frame, batches } = town(41, { sun: SUNS[0], steady: true, prepass });

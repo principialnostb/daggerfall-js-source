@@ -111,3 +111,44 @@ test('MW-LOAD: open(blob) reads the directory by range and nothing else; load br
   await assert.rejects(() => MwBsaFile.open({ size: 4, slice: () => blob.slice(0, 4) }), /too small/);
   await assert.rejects(() => MwBsaFile.open(null), /expects a Blob/);
 });
+
+
+test('releasing a lazy BSA detaches parsed file views and old reads cannot refill a released generation', async () => {
+  const { nifBytes } = await import('../../../src/combat/fpArm.js');
+  const blob = new Blob([ARCHIVE]);
+  let hold = false;
+  const pending = [];
+  const arc = await MwBsaFile.open({ size: blob.size, slice(start,end) {
+    const range = blob.slice(start,end);
+    return hold ? {arrayBuffer: () => new Promise((resolve,reject) => pending.push({
+      resolve: () => resolve(range.arrayBuffer()), reject
+    }))} : range;
+  } });
+  const key = arc.list()[0];
+  const src = await arc.load(key);
+  const file = nifBytes(arc,key);
+  assert.equal(file.buffer, src.buffer);
+  assert.notEqual(file, src);
+  arc.release();
+  assert.throws(() => nifBytes(arc,key), /not loaded/);
+  hold = true;
+  for (const fail of [false,true]) {
+    const old = arc.load(key);
+    const oldRead = pending.shift();
+    arc.release();
+    const fresh = arc.load(key);
+    const newRead = pending.shift();
+    if (fail) { oldRead.reject(Error('stale failure')); await assert.rejects(old,/stale failure/); }
+    else { oldRead.resolve(); assert.deepEqual(await old,src); }
+    assert.equal(arc.loaded(key),false);
+    const joined = arc.load(key);
+    assert.equal(pending.length,0,'the old reply did not unregister the current in-flight read');
+    newRead.resolve();
+    const replacement = await fresh;
+    assert.equal(await joined, replacement);
+    assert.equal(nifBytes(arc,key).buffer, replacement.buffer);
+    assert.notEqual(nifBytes(arc,key).buffer, file.buffer);
+    assert.deepEqual(nifBytes(arc,key), file);
+    arc.release();
+  }
+});

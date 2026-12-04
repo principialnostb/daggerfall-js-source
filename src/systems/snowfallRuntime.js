@@ -562,12 +562,10 @@ export class SnowfallRuntime {
       sres,
       pos: new Float32Array(n * 3),
       nrm: new Float32Array(n * 3),
-      uv: new Float32Array(n * 2),
       nextPos: new Float32Array(n * 3),
       nextNrm: new Float32Array(n * 3),
-      index: null,
       dynamic: fullSnowMask(mres),
-      scroll: fullSnowMask(mres),
+      scroll: null,
       statics: new Uint8Array(sres * sres * 4),
       nextStatics: new Uint8Array(sres * sres * 4),
       context: new Uint8Array(sres * sres * 4),
@@ -605,16 +603,6 @@ export class SnowfallRuntime {
     };
     const normal = encodeStaticSnow(1, 1);
     for (let k = 0; k < sres * sres; k++) L.statics.set(normal, k * 4);
-    L.context.fill(0);
-    for (let i = 0; i < res; i++) {
-      const v = f32(i / (res - 1));
-      for (let j = 0; j < res; j++) {
-        const k = i * res + j;
-        L.uv[k * 2] = f32(j / (res - 1));
-        L.uv[k * 2 + 1] = v;
-      }
-    }
-    L.index = gridIndices(res);
     return L;
   }
 
@@ -1279,48 +1267,19 @@ export class SnowfallRuntime {
 
   // ---- the middle ring (MidDetailSnowRing) ----
   _newMid() {
-    const n = MID.mesh * MID.mesh,
-      sn = MID.staticRes * MID.staticRes;
-    const uv = new Float32Array(n * 2);
-    for (let i = 0; i < MID.mesh; i++)
-      for (let j = 0; j < MID.mesh; j++) {
-        const k = i * MID.mesh + j;
-        uv[k * 2] = f32(j / 256);
-        uv[k * 2 + 1] = f32(i / 256);
-      }
     return {
-      uv,
-      index: gridIndices(MID.mesh),
-      pos: new Float32Array(n * 3),
-      nrm: new Float32Array(n * 3),
-      nextPos: new Float32Array(n * 3),
-      nextNrm: new Float32Array(n * 3),
-      ctxA: new Float32Array(n * 4),
-      ctxB: new Float32Array(n * 4),
-      ctxC: new Float32Array(n * 4),
-      heights: new Float32Array(n * 4),
-      bnrm: new Float32Array(n * 3),
-      // AUDIT ENVIRONS P3: the blanket's channels built beside the committed ones as the mesh is (the build copies the
-      // last one's), and which tile each vertex and texel was sampled on (an index into the build's `tiles`, 0 none)
-      nextCtxA: new Float32Array(n * 4),
-      nextCtxB: new Float32Array(n * 4),
-      nextCtxC: new Float32Array(n * 4),
-      nextHeights: new Float32Array(n * 4),
-      nextBnrm: new Float32Array(n * 3),
-      meshTile: new Uint8Array(n),
-      nextMeshTile: new Uint8Array(n),
-      statTile: new Uint8Array(sn),
-      nextStatTile: new Uint8Array(sn),
+      // The worker returns a complete ring. Inline builds allocate their back buffer on the first sample.
+      pos: null, nrm: null, ctxA: null, ctxB: null, ctxC: null, heights: null, bnrm: null,
+      meshTile: null, statTile: null, statics: null, context: null,
+      nextPos: null, nextNrm: null, nextCtxA: null, nextCtxB: null, nextCtxC: null,
+      nextHeights: null, nextBnrm: null, nextMeshTile: null, nextStatTile: null,
+      nextStatics: null, nextContext: null,
       tiles: [],
       buildTiles: [],
       source: null,
       reuse: null,
-      statics: new Uint8Array(sn * 4),
-      nextStatics: new Uint8Array(sn * 4),
-      context: new Uint8Array(sn * 4),
-      nextContext: new Uint8Array(sn * 4),
-      history: fullSnowMask(MID.history),
-      scroll: fullSnowMask(MID.history),
+      history: null,
+      scroll: null,
       context0: new SnowContext(this.world, this.coverage),
       center: [0, 0],
       buildCenter: [0, 0],
@@ -1425,6 +1384,19 @@ export class SnowfallRuntime {
       s = this.settings,
       n = MID.mesh * MID.mesh,
       sn = MID.staticRes * MID.staticRes;
+    if (!M.nextPos) {
+      M.nextPos = new Float32Array(n * 3);
+      M.nextNrm = new Float32Array(n * 3);
+      M.nextCtxA = new Float32Array(n * 4);
+      M.nextCtxB = new Float32Array(n * 4);
+      M.nextCtxC = new Float32Array(n * 4);
+      M.nextHeights = new Float32Array(n * 4);
+      M.nextBnrm = new Float32Array(n * 3);
+      M.nextMeshTile = new Uint8Array(n);
+      M.nextStatTile = new Uint8Array(sn);
+      M.nextStatics = new Uint8Array(sn * 4);
+      M.nextContext = new Uint8Array(sn * 4);
+    }
     let budget = Math.hypot(player[0] - M.center[0], player[1] - M.center[1]) > 80 ? MID.catchUp : MID.samples;
     const dia = 320,
       R = M.reuse;
@@ -1583,6 +1555,7 @@ export class SnowfallRuntime {
     const wasReady = M.ready,
       old = M.center;
     this._midFinish();
+    M.history ??= fullSnowMask(MID.history);
     let p = [0, -1, 0, -1];
     if (wasReady) {
       const dx = roundToInt(f32((M.center[0] - old[0]) / 0.5)),
@@ -1747,7 +1720,7 @@ export class SnowfallRuntime {
   }
   _midClearHistory() {
     const M = this.mid;
-    M.history.fill(255);
+    M.history?.fill(255);
     M.hasDeformation = false;
     M.historyDirty = true;
     M.pending.length = 0;
@@ -1787,16 +1760,8 @@ export class SnowfallRuntime {
 
   // ---- the blanket (StreamedSnowBlanketPrototype) ----
   _newBlanket() {
-    const n = BLANKET.mesh * BLANKET.mesh;
-    const uv = new Float32Array(n * 2);
-    for (let i = 0; i < BLANKET.mesh; i++)
-      for (let j = 0; j < BLANKET.mesh; j++) {
-        const k = i * BLANKET.mesh + j;
-        uv[k * 2] = f32(j / 64);
-        uv[k * 2 + 1] = f32(i / 64);
-      }
     return {
-      uv,
+      uv: gridUvs(BLANKET.mesh),
       index: gridIndices(BLANKET.mesh),
       overlays: new Map(),
       live: new Set(),
@@ -2071,8 +2036,8 @@ export class SnowfallRuntime {
    *  its red, kept through a scroll (which only moves what was there), false once a refill finds none or a clear. */
   _newFar() {
     return {
-      pixels: fullSnowMask(FAR.res),
-      scroll: fullSnowMask(FAR.res),
+      pixels: null,
+      scroll: null,
       center: [0, 0],
       lattice: [0, 0],
       ready: false,
@@ -2086,7 +2051,8 @@ export class SnowfallRuntime {
     if (!active) return;
     if (!F.ready) {
       F.center = snapToGrid(px, pz, FAR.snap, F.lattice[0], F.lattice[1]);
-      F.pixels.fill(255);
+      if (F.pixels) F.pixels.fill(255);
+      else F.pixels = fullSnowMask(FAR.res);
       F.lastChanged = this.tracks.applyToMask(F.pixels, 641, F.center[0], F.center[1], 640);
       F.deformed = F.lastChanged > 0; // TV-REFILL
       F.ready = true;
@@ -2162,7 +2128,7 @@ export class SnowfallRuntime {
     F.deformed = any; // TV-REFILL: none found, none left
   }
   _farClear() {
-    this.far.pixels.fill(255);
+    this.far.pixels?.fill(255);
     this.far.lastChanged = 0;
     this.far.deformed = false;
     this.rects.far.all();
@@ -2485,6 +2451,20 @@ export class SnowfallRuntime {
       roads,
     ].join('\n');
   }
+}
+
+/** Texture coordinates shared by the square snow grids. The build worker only needs them for a blanket. */
+export function gridUvs(res) {
+  const uv = new Float32Array(res * res * 2);
+  for (let row = 0; row < res; row++) {
+    const v = f32(row / (res - 1));
+    for (let col = 0; col < res; col++) {
+      const at = (row * res + col) * 2;
+      uv[at] = f32(col / (res - 1));
+      uv[at + 1] = v;
+    }
+  }
+  return uv;
 }
 
 /** A grid's two triangles a cell, as the mod's meshes wind them (a cell's lower-left, its upper-left, its upper-right;

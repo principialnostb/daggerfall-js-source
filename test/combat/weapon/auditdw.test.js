@@ -20,6 +20,7 @@ import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { backgroundWeaponAtlas, diverseWeaponsImage, _resetDiverseWeaponsImages } from '../../../src/combat/diverseWeapons/diverseWeaponsAssets.js';
 import { customFrames, WEAPON_TYPES, STATE_INDEX, GENERAL_ANIMS } from '../../../src/combat/fpsWeapon.js';
 import { makeIconDrawer } from '../../../src/ui/item/itemScroller.js';
 import { createWeaponWidget, readWidgetSettings, WEAPON_WIDGET_VENDOR } from '../../../src/combat/weapon/weaponWidget.js';
@@ -84,8 +85,10 @@ test('AUDIT-DW F1: the list drawer decodes THE RECORD it draws before the upload
   // DISC22-D: the drawer's own decode - the hook is a spy's seam, and a host without it decodes through the module
   for (const f of ['src/ui/item/itemScroller.js', 'src/ui/native/nativeInventory.js']) assert.match(rd(f), /await preloadIconRecord\(icons, img\);/, f);
   assert.match(rd('src/ui/item/itemScroller.js'), /const ask = icons\?\.preloadRecord \?\? \(\(archive, record, dye\) => preloadTextureRecord\(archive, record, 0, 'Albedo', dye\)\.catch\(\(\) => null\)\);/);
-  assert.match(rd('src/ui/textureCanvas.js'), /\? preloadTextureRecord\(archive, record, 0, 'Albedo', dye\)\.catch\(\(\) => null\)/, 'the DOM door');
-  assert.match(rd('src/ui/paperDoll.js'), /await preloadTextureRecord\(archive, record, 0, 'Albedo', dye\);[^\n]*\n\s+const swap = decodedTextureTopDown/, 'the doll');
+  const cloth = rd('src/systems/clothReplacementDye.js');
+  assert.match(cloth, /const image = await preloadTextureRecord\(archive, record, frame, map, dye\);\s*if \(target !== 2 \|\| !image\) return image;/, 'ordinary weapon and item images decode exactly the requested record and dye');
+  assert.match(rd('src/ui/textureCanvas.js'), /const swap = hasTextureReplacement\(archive, record, 0, 'Albedo', dye\)\s*\? preloadClothReplacement\(archive, record, 0, 'Albedo', dye, dyeTarget\)\.catch\(\(\) => null\)/, 'the DOM door requests its specific frame before drawing it');
+  assert.match(rd('src/ui/paperDoll.js'), /const replacement = await preloadClothReplacement\(archive, record, 0, 'Albedo', dye, customCloth \? 2 : null\);[^\n]*\n\s*const swap = customCloth && replacement \? [^\n]+ : decodedTextureTopDown\(archive, record, 0, 'Albedo', dye\);/, 'the doll requests its specific frame, then reads the matching replacement');
   assert.match(rd('src/combat/diverseWeapons/diverseWeaponsIcons.js'), /gate: moddedWeaponHUDAnimsEnabled, lazy: true/, 'the mod\'s icons are lazy');
   // PIN MOVED (AUDIT VE R1): the preload decodes each key from the one entry that answers it now - a lazy one is still skipped
   // (AUDIT DEX B5: and a readOnly one the GPU holds alone)
@@ -196,3 +199,40 @@ test('DW-CLIP: under the Diverse Weapons preset (DoubleScaleTextures + TrueTextu
   _resetModSettings();
   assert.equal(modSettingsOf('diverse-weapons').WeaponWidgetPreset, false, 'DISC16-B: the preset defaults off, as at DW1 (DW-CLIP had it on)');
 });
+
+test('Hidden weapon atlas shares a bounded fetch queue and a visible hand promotes its existing frames', async () => {
+  _resetDiverseWeaponsImages();
+  const first = backgroundWeaponAtlas(), next = backgroundWeaponAtlas();
+  const byte = new Uint8Array([4, 3, 2, 1]).buffer;
+  const started = [], releases = new Map();
+  function fetchFn(url, options) {
+    const name = new URL(url).pathname.split('/').pop().replace(/\.png$/, '');
+    started.push([name, options?.priority]);
+    return Promise.resolve({ ok: true, arrayBuffer: () => new Promise(resolve => releases.set(name, () => resolve(byte))) });
+  }
+  const decode = async bytes => ({ width: 1, height: 1, data: bytes });
+  const ask = (name, batch) => diverseWeaponsImage(name, { batch, fetchFn, decode });
+  const names = Array.from({ length: 5 }, (_, i) => 'LONGSWORD.CIF_1-' + i + '_Steel');
+  const art = customFrames('LONGSWORD.CIF', 'Steel', { recordCount: 2, getFrameCount: r => r ? 5 : 0 }, name => ask(name, first));
+  assert.deepEqual(started, names.slice(0, 2).map(name => [name, 'low']));
+  await new Promise(resolve => setImmediate(resolve));
+  // Headers have arrived, their bodies have not: neither of the slots is free.
+  const changingHand = ask(names[3], next);
+  assert.deepEqual(started.map(([name]) => name), names.slice(0, 2));
+  next.promote();
+  assert.deepEqual(started.at(-1), [names[3], undefined]);
+  const shared = ask(names[3], null);
+  assert.equal(shared, changingHand);
+  first.promote();
+  assert.equal(started.length, names.length);
+  assert.deepEqual(new Set(started.map(([name]) => name)), new Set(names));
+  await new Promise(resolve => setImmediate(resolve));
+  for (const release of releases.values()) release();
+  const result = await art;
+  assert.equal(result[1].length, names.length);
+  for (const img of result[1]) assert.deepEqual([...img.colors], [4, 3, 2, 1]);
+  assert.equal(await ask(names[3], backgroundWeaponAtlas()), result[1][3], 'a warm frame returns immediately without network');
+  assert.equal(started.length, names.length);
+  _resetDiverseWeaponsImages();
+});
+

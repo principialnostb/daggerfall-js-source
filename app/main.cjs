@@ -387,11 +387,12 @@ function localMorrowindLooseFiles(root) {
     for (const entry of entries) {
       const file = path.join(dir, entry.name);
       const key = rel ? rel + '/' + entry.name.toLowerCase() : entry.name.toLowerCase();
-      if (entry.isDirectory() && (rel || key === 'meshes' || key === 'textures')) walk(file, key);
-      else if (rel && entry.isFile() && /\.(nif|kf|dds|tga)$/i.test(entry.name)) files.set(key, file);
+      if (entry.isDirectory() && rel !== 'looks' && (rel || key === 'meshes' || key === 'textures' || key === 'looks')) walk(file, key);
+      else if (entry.isFile() && (rel === 'looks' ? /^looks\/shield_sky_[a-z0-9_]+\.png$/.test(key) : rel && /\.(nif|kf|dds|tga)$/i.test(entry.name))) files.set(key, file);
     }
   }
   if (typeof root === 'string' && path.isAbsolute(root)) walk(root, '');
+  if (process.env.DAGGER_USER_DATA) require('./lib/localMorrowindShields.cjs').addProfileShields(files, path.join(app.getPath('userData'), 'OwnerEquipment'));
   looseMorrowindRoot = root;
   looseMorrowindFiles = files;
   return files;
@@ -476,7 +477,7 @@ function handleDagger(req) {
       headers: { 'Content-Type': 'application/json' },
     });
     const file = files.get(parts.slice(1).join('/').toLowerCase());
-    return file ? fileResponse(file, 'application/octet-stream') : new Response('not found', { status: 404 });
+    return file ? fileResponse(file, /\.png$/i.test(file) ? 'image/png' : 'application/octet-stream') : new Response('not found', { status: 404 });
   }
   if (TEST_CONTENT_BUILD && url.host === 'game' && parts.length === 2 && parts[0] === 'local-morrowind') {
     const name = parts[1];
@@ -2472,6 +2473,9 @@ const diagnosticModFile = (value) => {
     .replace(/[^a-zA-Z0-9._ -]/g, '_').trim().slice(0, 120);
   return (name || 'unknown-mod') + '.ndjson';
 };
+const diagnosticProfile = require('node:crypto').createHash('sha256')
+  .update(require('node:os').hostname() + '\0' + app.getPath('userData')).digest('hex').slice(0, 16);
+const diagnosticRun = require('node:crypto').randomUUID();
 let diagnosticWriteQueue = Promise.resolve();
 ipcMain.on('dagger:diagnostic', (e, raw) => {
   if (!gameWindow || gameWindow.isDestroyed() || e.sender !== gameWindow.webContents) return;
@@ -2479,6 +2483,8 @@ ipcMain.on('dagger:diagnostic', (e, raw) => {
   try {
     const details = raw.details && typeof raw.details === 'object' && !Array.isArray(raw.details) ? raw.details : {};
     const record = {
+      launcherVersion: app.getVersion(),
+      gameVersion: gameStore?.version?.() ?? null,
       timestamp: /^\d{4}-\d\d-\d\dT/.test(raw.timestamp ?? '') ? diagnosticText(raw.timestamp, 40) : new Date().toISOString(),
       sessionId: diagnosticText(raw.sessionId, 100),
       sequence: Number.isSafeInteger(raw.sequence) && raw.sequence >= 0 ? raw.sequence : 0,
@@ -2492,7 +2498,7 @@ ipcMain.on('dagger:diagnostic', (e, raw) => {
     };
     if (Buffer.byteLength(JSON.stringify(record), 'utf8') > 16000) record.details = { note: 'details omitted: record exceeded 16 KB' };
     const line = JSON.stringify(record) + '\n';
-    const root = path.join(app.getPath('userData'), 'Diagnostics');
+    const root = path.join(app.isPackaged ? path.dirname(process.execPath) : app.getAppPath(), 'Diagnostics', diagnosticProfile, diagnosticRun);
     const modPath = path.join(root, 'mods', diagnosticModFile(record.modId));
     diagnosticWriteQueue = diagnosticWriteQueue.then(async () => {
       await fs.promises.mkdir(path.dirname(modPath), { recursive: true });

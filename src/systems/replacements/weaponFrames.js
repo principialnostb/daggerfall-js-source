@@ -18,8 +18,8 @@ export async function playerWeaponFrame(name) {
 
 /** The door the weapon in hand asks every frame by: the player's own first, then the mods' (Diverse Weapons and the
  *  rest). Replacements outrank overhauls. */
-export async function weaponFrameImage(name) {
-  return (await playerWeaponFrame(name)) ?? (await customWeaponImage(name));
+export async function weaponFrameImage(name, batch = null) {
+  return (await playerWeaponFrame(name)) ?? (await customWeaponImage(name, batch));
 }
 
 /** The player draws this frame: their own picture of it, or their own copy of the classic file it is cut from. */

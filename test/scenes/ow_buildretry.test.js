@@ -193,3 +193,26 @@ test('BUILD-RETRY, the host: the pump\'s catch lets a failed pixel go to the str
   assert.equal(never.counts.builds, 1 + BUILD_RETRY_MS.length, 'a pixel that cannot be built: its own build and five asks, no more');
   assert.equal(never.state.loaded.has('502,250'), false, 'let go - nothing owed, so nothing holds the clock (LOAD-OWED)');
 });
+
+test('concurrent ARENA2 reads open one database connection, including recovery from a closing handle', async () => {
+  const names = Array.from({length: 12}, (_, i) => 'ARENA-OPEN-' + i + '.DAT');
+  const store = new Map(names.map((name,i) => [name, Uint8Array.of(i).buffer]));
+  const fake = fakeIndexedDb(store);
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+  Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: fake });
+  try {
+    const {getBytes, forgetBytes} = await import('../../src/scenes/dataSource.js?overlapping-opens');
+    const readAll = () => Promise.all(names.map(getBytes));
+    const values = await readAll();
+    assert.deepEqual(values.map(bytes => bytes[0]), [...store.keys()].map((_, i) => i));
+    assert.equal(fake.connections.length, 1);
+    fake.close(fake.connections[0], false);
+    names.forEach(forgetBytes);
+    await readAll();
+    assert.equal(fake.connections.length, 2);
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'indexedDB', original);
+    else delete globalThis.indexedDB;
+  }
+});
+

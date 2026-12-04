@@ -169,7 +169,7 @@ test('WITCH1 the build\'s ray: one translation array of its own, the pixel place
 
 test('WITCH1 THE BUILD LOGS THEM WITH THE BLOCK\'S OWN: after the collider holds the pixel\'s walls, before the flats are grouped; a Wyrd Sister marked; the homes\' spots on the entry', () => {
   const src = readFileSync(new URL('../../src/scenes/pixelBuild.js', import.meta.url), 'utf8');
-  const settle = src.indexOf('    collider.settle(key);'), dress = src.indexOf('const witchDress = '), group = src.indexOf('const { groups, wild: wildFlats, places } = groupFlats(flatLog');
+  const settle = src.indexOf('    collider.settle(key);'), dress = src.indexOf('const witchDress = '), group = src.indexOf('const { groups, wild: wildFlats } = groupFlats(flatLog');
   assert.ok(settle > 0 && dress > settle && group > dress, 'settled, dressed, grouped');
   assert.match(src, /for \(const f of witchDress\?\.flats \?\? \[\]\) \{\n\s+addFlat\(f\.archive, f\.record, \.\.\.f\.c\);/);
   assert.match(src, /if \(isHearthFlat\(LIGHTS_ARCHIVE, f\.record\)\) pixelHearths\.push/);

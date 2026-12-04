@@ -119,7 +119,7 @@ test('MWNPC10b-3 the crews: each hand on her deck offered his class\'s look off 
     assert.ok(Math.abs(s.yaw - Math.atan2(wm[0] * fw[0] + wm[8] * fw[1], wm[2] * fw[0] + wm[10] * fw[1])) < 1e-9, 'his facing out of her frame');
     assert.equal(o.conceal, boat.conceal, 'concealed with her owner');
     const i = order.indexOf(m) + 1;
-    assert.deepEqual(o.look, rosterLook({}, { mobileType: m.mobile, gender: m.gender, seed: Math.imul(3 + i, 0x9e3779b1) >>> 0 }), 'his class\'s look off her seed and his place');
+    assert.deepEqual(o.look, rosterLook({}, { mobileType: m.mobile, gender: m.gender, seed: Math.imul(3 + i, 0x9e3779b1) >>> 0, enemy: true }), 'his class\'s look off her seed and his place');
   }
   // a swing at his work - crewLife's one-step pulse (SHIP-WATCH): one blow each
   const [m0, s0] = standing[0];

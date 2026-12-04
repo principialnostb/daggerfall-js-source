@@ -25,7 +25,7 @@ lays them.
 - **Under a prop** (`propGround`). A prop's clearance cells take the surface of the nearest ground outside them, so a
   sign, well or lamp stands on the street, not on a square of old ground.
 - **The model** (`src/world/urban/townFabricModel.js`) lays the setts, flags, cobbles, kerbs, fences, gates and
-  woodpiles.
+  woodpiles. The yard stacks use the split firewood from `src/world/townYardProps.js` and fit it along each fence.
 - **Stood** (`src/world/urban/townFabricStand.js`). `fabricTown` picks the towns. `fabricEnds` gives the main streets'
   ends: a walled city's gates, a capital's gate sides, a city's four sides, a hamlet's long axis; villages get none.
   The world host plans the fabric in the pixel build (`src/scenes/pixelBuild.js`), before the yards and walkers are

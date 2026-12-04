@@ -203,7 +203,7 @@ test('GRASS-PX: the compiled stages are the lab\'s text under the declared edits
   for (const line of [
     'vec2 pxUv = vec2((vVar + vUV.x) / uPxVariants, vUV.y);',   // PIN MOVED (AUDIT MEADOW1): the sample's uv by name - the meadow reads it at its own level
     'else px = texture(uPxSheet, pxUv);',
-    'if (px.a < 0.5 || vFade < bayer4(gl_FragCoord.xy)) discard;',
+    'if (px.a < 0.5 || (!solidPlant && vFade < bayer4(gl_FragCoord.xy))) discard;',
     'pxTone = floor(px.r * 4.0 + 0.5); t = px.g; pxBlade = px.b;',
     'if (uPixel > 0.5) c = (pxTone < 1.5 ? root : (pxTone < 2.5 ? mid : (pxTone < 3.5 ? tip : top))) * (0.95 + pxBlade * 0.10);',   // GRASS-LIT: the fourth tone, the highlight
     'c *= 0.88 + mix(vTint, floor(vTint * (uPxTintBands - 1.0) + 0.5) / (uPxTintBands - 1.0), uPixel) * 0.24;',   // GRASS-LIT: the bands kept, their extremes narrowed

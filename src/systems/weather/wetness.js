@@ -5,7 +5,6 @@
 // DFU has no wet ground: a departure on the enhanced lane alone. Settings row `wet-world`; `?wet=off` is the door back.
 import { pageParam } from '../pageQuery.js';
 import { getPref } from '../uiPrefs.js';
-import { isEnhanced } from '../uiSkin.js';
 
 /** Game minutes a full rain takes to soak the ground, and to fill the puddles; and those a dry spell takes to undo each. */
 export const WET_SOAK_MIN = 10;
@@ -19,7 +18,6 @@ export const PUDDLE_RAIN = Object.freeze([0.3, 0.8]);
 /** Off / Wet (sheen + ripples) / Full (Wet + puddle building colour). `?wet=off` wins. */
 export function wetWorldMode(search = globalThis.location?.search ?? '') {
   if (pageParam('wet', search) === 'off') return 'off';
-  if (!isEnhanced()) return 'off';
   const tier = getPref('wetWorld');
   return tier === 'off' || tier === 'wet' || tier === 'full' ? tier : 'full';
 }

@@ -10,6 +10,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createPixelBuild, groupFlats } from '../../src/scenes/pixelBuild.js';
+import { streetLanternYaw } from '../../src/world/streetLanternPlacement.js';
+import { drawnFlat } from '../../src/characters/nudeFlats.js';
 import { createSeasonReskin } from '../../src/world/seasonReskin.js';
 import { createCoverIndex, FELLED } from '../../src/ai/cover.js';
 import { markRemapLaw, remapLawOf, remapSubMeshes, reskinRemap } from '../../src/world/texRemap.js';
@@ -22,7 +24,7 @@ const fakeTex = (archive) => ({ archive, recordCount: 40, getSize: () => ({ widt
 
 /** A standing pixel and the host about it: a block of two climate models merged, a mill, a home drawn on its own, three
  *  wild trees and a lamp the season never turns, an NPC's batch, a gathering patch and a jungle cover kept. */
-function world({ lpt = false } = {}) {
+function world({ lpt = false, texture = fakeTex, readHomeLook = null } = {}) {
   const log = { destroyed: [], created: [], meshes: [], released: [], acquired: [], buckets: [], restood: [] };
   let n = 0;
   const renderer = {
@@ -57,8 +59,9 @@ function world({ lpt = false } = {}) {
   const millsDoor = { fn: async (c, winter) => ({ body: { mill: c, winter } }) };
   const host = {
     _reskin: reskin, breather: { reset() {}, breathe: async () => {} }, built: new Map(), collider, renderer, snowCover,
-    getTexture: async (a) => fakeTex(a), getWindmillMeshes: (c, winter) => millsDoor.fn(c, winter),
-    lowPolyTrees: door, _lptSway: new Map(), _lptWindfall: new Map(), verges: false, seasons: null, onlineHomes: null,
+    getTexture: async (a) => texture(a), getWindmillMeshes: (c, winter) => millsDoor.fn(c, winter),
+    lowPolyTrees: door, _lptSway: new Map(), _lptWindfall: new Map(), verges: false, seasons: null,
+    onlineHomes: readHomeLook && { homesIn: () => new Map() }, lookOfHome: readHomeLook,
     state, season: SEASON.Summer, seasonsReady: false, gatherHost: { restandAt: (px, py) => log.restood.push(`${px},${py}`) },
   };
   createPixelBuild(host);
@@ -84,6 +87,27 @@ function world({ lpt = false } = {}) {
   host.built.set('7,9', p);
   return { host, p, log, reskin, seasonAt, cover, trees, sub, pipeline, texRemap, kept, millsDoor };
 }
+
+test('a painter reset during seasonal reskin restores the local facade and keeps the street standing', async () => {
+  let look = {roof: {climate: 'temperate', record: 2}};
+  const w = world({readHomeLook: () => look});
+  const {p, reskin} = w;
+  p.homeTown = 42;
+  const e = p.models[1], paintGpu = {subMeshes: [{textureArchive: 69, textureRecord: 0}]};
+  const streetGpu = {subMeshes: [{textureArchive: 8260, textureRecord: 11}]};
+  Object.assign(e._home, {paintGpu, streetGpu});
+  e.gpu = paintGpu;
+  w.seasonAt.pixel = SEASON.Winter;
+  w.millsDoor.fn = async () => {
+    look = null;
+    return {body: {mill: TEMPERATE, winter: true}};
+  };
+  reskin.skin('7,9');
+  assert.ok(await reskin.runSkin(w.host.built, {x: 7, y: 9}));
+  assert.equal(e.gpu, streetGpu);
+  assert.equal(e.texRemap, null);
+  assert.equal(w.host.built.get('7,9'), p);
+});
 
 test('HOST-7: a pixel the snow turns is re-skinned where it stands - its table, its merge, its mill and its homes in the season of the snow at its middle, its flats each in its own foot\'s, the rest of it standing: no terrain, no collider bucket, no batch but the season\'s made again (mutants: the teardown kept; the merge left; the mill left)', async () => {
   const w = world();
@@ -239,4 +263,89 @@ test('HOST-7: the build logs what a re-skin reads - a wild flat\'s season asked 
   assert.match(y, /const rebuilt = y\.entry !== p \|\| y\.skin !== \(p\._skinGen \?\? 0\);/);
   assert.match(y, /y\.entry = p;\n\s+y\.skin = p\._skinGen \?\? 0;/);
   assert.match(y, /e !== y\.entry \|\| \(e\?\._skinGen \?\? 0\) !== y\.skin\) \{ syncIn = 0; break; \}/);
+});
+
+test('group placed sprites directly and stage only lumber trees when pictures change', (t) => {
+  const count = 8192, rows = [];
+  const choices = [[504,3], [210,14], [175,0], [182,56], [499,2], [504,8], [504,2], [212,6]];
+  for (let j = 0; j < count; j++) {
+    const [archive, record] = choices[j % choices.length];
+    rows.push({ archive, record, c: [j, j % 5, -j], block: j % 8 === 1 ? 2 : undefined,
+      yaw: j % 360, wild: j % 5 === 0 ? 504 : undefined, tree: j % 16 === 0 ? {} : null });
+  }
+  const baselinePics = rows.map(f => [f.archive, f.record]);
+  // Original grouping loop, independent of the candidate's stand-in and picture selection.
+  function legacy(pics) {
+    const groups = new Map(), wild = new Set(), places = [];
+    for (let j = 0; j < rows.length; j++) {
+      const [a, r] = drawnFlat(...pics[j]), key = `${a}_${r}`;
+      let centers = groups.get(key);
+      if (!centers) groups.set(key, centers = []);
+      places.push([key, centers.length]);
+      if (rows[j].wild != null) wild.add(`${key}#${centers.length}`);
+      centers.push(rows[j].c);
+    }
+    return { groups, wild, places };
+  }
+  const reference = legacy(baselinePics);
+  const staged = [];
+  const result = groupFlats(rows, null, (tree, group, i, archive) => staged.push({ tree, group, i, archive }));
+  assert.equal(result.places, null);
+  assert.deepEqual([...result.groups.keys()], [...reference.groups.keys()]);
+  assert.deepEqual([...result.wild], [...reference.wild]);
+  let trees = 0;
+  for (let j = 0; j < count; j++) {
+    const [key, i] = reference.places[j], f = rows[j];
+    assert.equal(result.groups.get(key)[i], f.c);
+    if (f.block != null) assert.equal(streetLanternYaw(f.c), f.yaw);
+    if (f.tree) {
+      assert.deepEqual(staged[trees++], { tree: f.tree, group: key, i, archive: f.archive });
+      assert.deepEqual(f.tree, {}, 'no mutation before the pixel trade');
+    }
+  }
+  const changed = [];
+  for (let j = 0; j < count; j += 17) changed[j] = [505, 2];
+  const oldWinter = legacy(baselinePics.map((p,j) => changed[j] ?? p)), newWinter = [];
+  const winter = groupFlats(rows, changed, (tree, group, i, archive) => newWinter.push([tree,group,i,archive]));
+  assert.deepEqual(winter.groups, oldWinter.groups);
+  assert.deepEqual(winter.wild, oldWinter.wild);
+  for (let j = 0, n = 0; j < count; j++) if (rows[j].tree) {
+    const [group,i] = oldWinter.places[j];
+    assert.deepEqual(newWinter[n++], [rows[j].tree,group,i,changed[j]?.[0] ?? rows[j].archive]);
+  }
+  t.diagnostic(`${count} synthetic flats, ${trees} lumber trees: initial per-flat picture tuples ${baselinePics.length} → 0, initial placement tuples ${reference.places.length} → 0; seasonal placements ${oldWinter.places.length} → ${newWinter.length}, seasonal picture tuples ${baselinePics.length} → ${Object.keys(changed).length}; every group/centre and wild mark matched`);
+});
+
+test('trunk-fit shares town prop bodies only while their texture identity and measurements still match', async t => {
+  async function measure(lpt, stableTexture) {
+    const textures = new Map();
+    const texture = archive => {
+      if (!stableTexture) return fakeTex(archive);
+      if (!textures.has(archive)) textures.set(archive, fakeTex(archive));
+      return textures.get(archive);
+    };
+    const w = world({ lpt, texture }), props = new Set(), registered = [];
+    let footChecks = 0;
+    for (let i = 0; i < 128; i++) {
+      const c = [3 * i, 0, -i];
+      Object.defineProperty(c, 'noCover', { get() { footChecks++; return false; } });
+      props.add(c);
+      w.p._skin.log.push({ archive: 205, record: 0, c });
+    }
+    const fill = w.cover.fill;
+    w.cover.fill = (set, items) => {
+      for (const { c, r, h, lift, body, nature } of items) if (props.has(c)) registered.push([[...c], r, h, lift, body, nature]);
+      return fill(set, items);
+    };
+    w.reskin.skin('7,9');
+    assert.equal(await w.reskin.runSkin(w.host.built, { x: 7, y: 9 }), true);
+    assert.equal(registered.filter(it => it[4]).length, props.size);
+    return { footChecks, registered };
+  }
+  const rebuilt = await measure(true, false), reused = await measure(true, true), classic = await measure(false, true);
+  assert.deepEqual(reused.registered, rebuilt.registered);
+  assert.deepEqual(classic.registered, rebuilt.registered);
+  assert.equal(rebuilt.footChecks - reused.footChecks, 128);
+  assert.equal(reused.footChecks, classic.footChecks);
+  t.diagnostic(`128 synthetic town props: duplicate foot checks/proxy constructions saved ${rebuilt.footChecks - reused.footChecks}; every ordered collision and cover measurement matched; classic pipeline performs no trunk-fit pass`);
 });

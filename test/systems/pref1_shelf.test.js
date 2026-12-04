@@ -47,6 +47,20 @@ const fresh = () => { store = new Map(); P._resetForTests(); };
 const withShelf = (blob) => { store = new Map([[KEY, JSON.stringify(blob)]]); P._resetForTests(); P.loadPrefs(); };
 const reload = () => { P._resetForTests(); P.loadPrefs(); };
 
+test('landscape inherits legacy object pixelation once, including HD', () => {
+  for (const rows of [0, 270]) {
+    withShelf({ worldPixelObjects: rows });
+    assert.equal(P.getPref('worldPixelLandscape'), rows);
+    P.setPref('worldPixelObjects', 360);
+    reload();
+    assert.equal(P.getPref('worldPixelLandscape'), rows);
+    P.setPref('worldPixelLandscape', 200);
+    reload();
+    assert.equal(P.getPref('worldPixelObjects'), 360);
+    assert.equal(P.getPref('worldPixelLandscape'), 200);
+  }
+});
+
 test('PREF1: a value equal to the default is NOT written - the shelf holds overrides and its own map', () => {
   fresh();
   P.setPref('showFps', P.PREF_DEFAULTS.showFps);   // "changing" a pref to what it already is
@@ -60,7 +74,7 @@ test('PREF1: a value equal to the default is NOT written - the shelf holds overr
   assert.equal(shelf().lootRarity, undefined, 'no default rides along');
   // the pure half
   assert.deepEqual(P.overridesOf({ ...P.PREF_DEFAULTS, skin: 'classic', open: { 'a:b': true } }),
-    { skin: 'classic', open: { 'a:b': true }, _rev: 2 });   // HB-LYCFREE: rev 2 (PIN MOVED - the hotbar default's shelf, test/systems/hb_lycfree.test.js)
+    { skin: 'classic', open: { 'a:b': true }, _rev: 3 });
 });
 
 test('PREF1: reading is unchanged - an override beats the default, and a stored false beats a true default', () => {
@@ -92,7 +106,7 @@ test('PREF1: an UNSTAMPED shelf adopts the new default once - and never again', 
   assert.equal(P.getPref('worldDungeonSizes'), true, 'and a key the port did NOT change its mind about is left alone');
 
   P.setPref('showFps', false);                       // any save stamps the shelf
-  assert.equal(shelf()._rev, 2, 'the shelf is stamped');   // HB-LYCFREE: rev 2 (PIN MOVED)
+  assert.equal(shelf()._rev, 3, 'the shelf is stamped');
   P.setPref('lootRarity', false);                    // NOW the player really chooses
   reload();
   assert.equal(P.getPref('lootRarity'), false, 'the adoption does not run a second time over a real choice');
@@ -150,4 +164,14 @@ test('GRASS-ON (Mac: "Can you please turn grass on by default"): THE GRASS IS FU
   assert.equal(shelf().grassDensity, 0);
   P.setPref('grassDensity', 1);
   assert.equal(shelf().grassDensity, undefined, 'and a press back to Full is the default, which the shelf does not write');
+});
+
+test('old grass styles adopt the world meadow once and keep the saved density', () => {
+  for (const style of ['pixel', 'smooth']) {
+    withShelf({ _rev: 2, grassStyle: style, grassDensity: 0.25 });
+    assert.deepEqual([P.getPref('grassStyle'), P.getPref('grassDensity')], ['meadow', 0.25]);
+    P.setPref('grassStyle', style);
+    reload();
+    assert.deepEqual([P.getPref('grassStyle'), P.getPref('grassDensity')], [style, 0.25]);
+  }
 });

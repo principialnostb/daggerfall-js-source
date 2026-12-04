@@ -136,6 +136,23 @@ async function walk(w, from, n, view, built = []) {
 
 const KEEP = 3, VIEW = 2;
 
+test('editable street facades share a held GPU mesh and release its buffers with the last pixel', async () => {
+  const w = world();
+  w.pipe.keepPlaces('pixel', 0);
+  const a = w.place('pixel', 'first'), b = w.place('pixel', 'second');
+  await a.getGpuMesh(OWN(0));
+  const model = w.pipe.cpuModels.get(OWN(0)), key = 9201234;
+  const [first, second] = await Promise.all([a.getGpuVisual(key, model), b.getGpuVisual(key, model)]);
+  assert.equal(first, second);
+  const vao = first.vao;
+  a.release();
+  assert.ok(w.glc.alive(vao));
+  b.release();
+  assert.equal(w.glc.alive(vao), false);
+  assert.equal(w.pipe.gpuMeshes.has(key), false);
+  assert.deepEqual(w.glc.twice, []);
+});
+
 test('PLACE-LRU THE BOUND: a walk through N distinct places holds the GL objects of the view and the kept places alone - the same at 12 places as at 48, every count (mutants: no trim; a shelf with no keep; a model freed without its buffers; a model\'s pictures never let go)', async () => {
   const w = world();
   w.pipe.keepPlaces?.('pixel', KEEP);

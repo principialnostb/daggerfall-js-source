@@ -73,7 +73,7 @@ async function wornCopies(records, catalog, { partFilter = null } = {}) {
   const done = new Set();
   for (const rec of records) {
     for (const ref of rec.parts ?? []) {
-      const id = String(ref.male || ref.female || '').toLowerCase();
+      const id = String((catalog.female && ref.female) || ref.male || ref.female || '').toLowerCase();
       const body = bodies.get(id);
       const row = ARMO_PART[ref.part];
       const boneName = row?.bones?.[0];
@@ -109,7 +109,7 @@ async function wornCopies(records, catalog, { partFilter = null } = {}) {
 export function mwLookThumb(records, kind, catalog, { size = 96, pauldron = false, dye = undefined } = {}) {
   const live = (records ?? []).filter(Boolean);
   if (!live.length || !catalog?.archives) return Promise.resolve(null);
-  const key = `${catalog.gen ?? 0}:${kind}:${size}:${live.map((r) => `${r.id}:${r.model}:${dye === undefined ? modelDyeOf(r.id) : dye}`).join('+')}`;
+  const key = `${catalog.gen ?? 0}:${catalog.female ?? false}:${kind}:${size}:${live.map((r) => `${r.id}:${r.model}:${dye === undefined ? modelDyeOf(r.id) : dye}`).join('+')}`;
   if (!cache.has(key)) {
     if (cache.size > 400) cache.clear();
     cache.set(key, (async () => {
@@ -131,9 +131,9 @@ export function mwLookThumb(records, kind, catalog, { size = 96, pauldron = fals
       const textures = collectArmTextures(all, catalog.archives, catalog.gen ?? null);
       const textureOf = (file) => {
         const e = textures.get(file);
-        const m0 = e?.ok ? e.image?.mips?.[0] : null;
-        if (!m0) return null;
-        const dyed = modelDyeMips([{ ...m0, rgba: m0.data ?? m0.rgba }], `clothing (${live[0].id})`, file, dye)[0];
+        const mips = e?.ok ? e.image?.mips : null;
+        if (!mips?.length) return null;
+        const dyed = modelDyeMips(mips, `clothing (${live[0].id})`, e.path ?? file, dye)[0];
         return { width: dyed.width, height: dyed.height, data: dyed.rgba };
       };
       return rasterLook(copies, textureOf, { size });

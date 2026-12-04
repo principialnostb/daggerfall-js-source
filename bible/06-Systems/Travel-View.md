@@ -98,6 +98,8 @@ no-way clock follows a detour, and a dead end ends after 900 game seconds of det
 journey instead of the Overworld; `GeneralOptions.FirstPersonTravelFollowsRoads` (off) makes that journey follow the
 roads, as the Overworld's does. Both are on the Travel Options tile and read live.
 
+The far terrain grid keeps the last published worker samples. On movement its overlapping world cells retain their elevation, sea counts, climates and relief. The worker supplies the newly exposed strips. Changes to the terrain inputs invalidate those samples. The middle ring, far field and distant trees finish overlapping work during ordinary movement. After a disjoint jump or disposal they stop submitting bands, and the active scene keeps its last published geometry until the replacement is complete.
+
 ## Rules
 
 - Mac's four calls: the camera stays below the clouds; a click routes by road to a town or marker and walks straight on

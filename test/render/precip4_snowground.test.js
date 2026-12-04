@@ -11,6 +11,7 @@ import { readFileSync } from 'node:fs';
 import { glslFunctions } from '../glsl.mjs';
 import { snowCoverGlsl, snowCoreGlsl, snowCoverAt, SNOW_GROUND, TWIN_LAYERS, SNOW_LINES_UNIT, SNOW_TILE_ROW0, SNOW_TILE_M } from '../../src/render/snowCoverGlsl.js';
 import { SNOW_VS, snowTerrainFs } from '../../src/render/snowfallGlsl.js';
+import { groundFinishGlsl } from '../../src/render/groundFinishGlsl.js';
 import { ecotoneGlsl } from '../../src/render/ecotoneGlsl.js';
 import { coverAtHeight, SNOWPACK, latticeKey } from '../../src/systems/weather/snowpack.js';
 import { createSnowCoverHost, SNOW_COVER, twinKey, twinLayers, flatDraw } from '../../src/scenes/snowCoverHost.js';
@@ -173,7 +174,11 @@ test('PRECIP4 BOTH TERRAIN PROGRAMS: the border\'s weights once, the snow\'s cov
     // steep face over the cap's line is rock (render/snowCapGlsl.js); the cover is still read once, after the border
     // PIN MOVED (COAST-LOOK, render/groundEdgeGlsl.js): the border's share is a transition's two kinds' or the tile's, and
     // the snow's winter twin by the same - each kind's record at its share
-    assert.match(fs, /\n {2}vec4 ew = ecoWeights\(vLocalXZ\);[^\n]*\n {2}if \(ge\) tex = mix\(ecotone\([^\n]*\n {2}tex = roadEdge\([^\n]*\n {2}if \(!ge\) tex = ecotone\(tex, ew, vec3\(tuv, float\(layer\)\), gx, gy\);[^\n]*\n {2}float snowC = snowCover\(vLocalXZ, vWorldPos\.y, gx, gy\);[^\n]*\n {2}snowC = snowFace\(tex, snowC, vLocalXZ, vWorldPos\.y, normalize\(vNormal\), tuv, gx, gy\);[^\n]*\n {2}tex = ge \? mix\(snowGround\(tex, ew, snowC, vec3\(tileUV, float\(geA\)\), dux, duy\), snowGround\(tex, ew, snowC, vec3\(tileUV, float\(geB\)\), dux, duy\), geS\) : snowGround\(tex, ew, snowC, vec3\(tuv, float\(layer\)\), gx, gy\);\n/, `${name}: after the border`);
+    // Compare the same layer sequence in the source template and its expanded lighting lane.
+    const finish = name === 'classic' ? '${groundFinishGlsl}' : groundFinishGlsl;
+    assert.ok(fs.includes('\n' + finish + '\n  float snowC = snowCover('), 'earth finish under the snow');
+    const layers = fs.replace('\n' + finish, '');
+    assert.match(layers, /\n {2}vec4 ew = ecoWeights\(vLocalXZ\);[^\n]*\n {2}if \(ge\) tex = mix\(ecotone\([^\n]*\n {2}tex = roadEdge\([^\n]*\n {2}if \(!ge\) tex = ecotone\(tex, ew, vec3\(tuv, float\(layer\)\), gx, gy\);[^\n]*\n {2}float snowC = snowCover\(vLocalXZ, vWorldPos\.y, gx, gy\);[^\n]*\n {2}snowC = snowFace\(tex, snowC, vLocalXZ, vWorldPos\.y, normalize\(vNormal\), tuv, gx, gy\);[^\n]*\n {2}tex = ge \? mix\(snowGround\(tex, ew, snowC, vec3\(tileUV, float\(geA\)\), dux, duy\), snowGround\(tex, ew, snowC, vec3\(tileUV, float\(geB\)\), dux, duy\), geS\) : snowGround\(tex, ew, snowC, vec3\(tuv, float\(layer\)\), gx, gy\);\n/, `${name}: after the border`);
     const bed = Math.max(fs.indexOf('vec2 bedK = bedCover(data, tileUV, unwrapped, vec3(tuv, float(layer)), gx, gy, snowC, ge);'), fs.indexOf('${waterBedMix()}'));   // the lane's text evaluated, the classic's its source (PIN MOVED, COAST-LOOK: the bed's call)
     assert.ok(bed > 0 && fs.indexOf('tex = ge ? mix(snowGround(') < bed, `${name}: before the bed, which reads its cover`);
   }
@@ -302,7 +307,7 @@ test('PRECIP4 A SET\'S TWIN IS THE SET (AUDIT PRECIP GROUND-2): its summer recor
   assert.equal(t[3].colors[(1 * 4 + 1) * 4 + 3], summer[3].colors[0 * 4 + 3], 'a texel repeated, its alpha its own');
   assert.equal(t[3].colors[(3 * 4 + 3) * 4 + 3], summer[3].colors[(1 * 2 + 1) * 4 + 3]);
   const w = read('src/scenes/groundSets.js');   // PIN MOVED (OW-HITCH): the world host's ground sets' home (HOST-SPLIT), uploading a few layers a breath
-  assert.match(w, /const layers = winter == null \? own\.layers : twinLayers\(own\.layers, \(await groundLayersOf\(winter, await getTexture\(winter\)\)\)\.layers\);\n\s+await stepsBreathing\(renderer\.uploadTileArraySteps\(key, layers\), breathe\);/);
+  assert.match(w, /const layers = winter == null \? own\.layers : twinLayers\(own\.layers, \(await groundLayersOf\(winter, await getTexture\(winter\)\)\)\.layers\);\n\s+await stepsBreathing\(renderer\.uploadTileArraySteps\(key, layers, turf\), breathe\);/);
   assert.equal(typeof RENDER.Renderer.prototype.makeTwinArray, 'undefined', 'no blit');
 });
 
@@ -330,6 +335,24 @@ function hostRig({ built = new Map(), owns = true, comp = [0, 0, 0], t = NaN } =
   };
   return { host, marked, rebuilt, state, setAll, tileArrays, lane, clock };
 }
+
+test('grass burial matches individual snow samples across cells, bare ground and changing snowlines', () => {
+  const { host } = hostRig({ comp: [10, 6, -3] });
+  for (const shift of [0, -250, 750]) {
+    for (let j = 49; j <= 52; j++) for (let i = 99; i <= 103; i++) {
+      const lo = shift + (i - 100) * 90 - (j - 50) * 20;
+      host._lines.set(latticeKey(i, j), { shown: Float32Array.of(lo, lo + 60, lo + 130) });
+    }
+    const patch = {};
+    for (const px of [198, 200, 201, 202, 206, 201]) for (const py of [99, 100, 101]) {
+      const p = { px, py };
+      for (const edge of [0, 0.5, PIX - 0.01]) for (let y = -250; y <= 1400; y += 19) {
+        const lx = edge, lz = (y + 475) % PIX;
+        assert.equal(host.buries(p, lx, lz, y, patch), host.buries(p, lx, lz, y));
+      }
+    }
+  }
+});
 
 test('PRECIP4 THE HOST: the lane asked each frame (a pixel built under the other lane built again, once - LANE-TURN: never a re-skin, which never touches its ground); the line bilinear between lattice points on pixel CORNERS (AUDIT PRECIP HOST-5); a pixel\'s draw its first world tile; its set\'s twin on the lane, the set off it; the summer archive on the lane, DFU\'s season off it; the winter a set carries, none for a desert (mutants: the corners at pixel middles; the twin off the lane; a desert\'s winter)', () => {
   const built = new Map([['200,100', { px: 200, py: 100, groundArchive: 302, _snow: { px: 200, py: 100, pixel: null, flats: new Float32Array(0) } }], ['201,100', { px: 201, py: 100, _snow: null }]]);
@@ -562,7 +585,7 @@ test('PRECIP4 THE WIRING: a build settles the snow, then keeps every season it t
   assert.match(skin, /const pixelSeason = rec\.pixel\(sk\.groundMid - SEA_LEVEL_M, host\.season\);/);
   assert.equal((skin.match(/host\.season\b(?!sReady|sActive)/g) ?? []).length, 1, 'no re-skin line reads the host\'s season past it');
   // PIN MOVED (TESA-LANDS): the pixel's set its zone's dress of it past the Bay (scenes/pixelBuild.js landSetOf)
-  assert.match(b, /const groundArchive = landSetOf\(px, py, snowCover \? snowCover\.groundArchive\(climate, pixelSeason\) : getTerrainGroundArchive\(climate, pixelSeason\)\);/);
+  assert.match(b, /const regionalGround = landSetOf\(px, py, snowCover \? snowCover\.groundArchive\(climate, pixelSeason\) : getTerrainGroundArchive\(climate, pixelSeason\)\);/);
   // PIN MOVED (TESA-LANDS, AUDIT): the pixel's set and its neighbours' loaded together, each with its winter twin, every
   // one awaited before the pixel is drawn
   assert.match(b, /const ownSet = loadGroundSet\(groundArchive, pipeline, snowCover\?\.winterOf\(climate\) \?\? null\);/);
@@ -579,7 +602,7 @@ test('PRECIP4 THE WIRING: a build settles the snow, then keeps every season it t
   assert.equal(w.split('snowCover.drawOf(').length - 1, 4, 'both ground draws and both water lists');
   assert.equal(w.split('snowCover.arrayOf(').length - 1, 8, 'every reader of a pixel\'s set: its ground (both draws), its water (both lists), its shadow, the sea, the ring\'s sea, the border');
   assert.doesNotMatch(w, /renderer\.tileArrays\.get\(p\.groundArchive\)|renderer\.tileArrays\.get\(cell\.groundArchive\)/, 'no reader of the bare set the lane does not upload');
-  assert.match(w, /if \(snowCover\.on && snowCover\.buries\(p, lx, lz, h \+ t\[1\]\)\) return null;/);
+  assert.match(w, /if \(snowCover\.on && snowCover\.buries\(p, lx, lz, root, grassSnowPatch \?\?= \{\}\)\) return null;/);
   assert.match(w, /p\._stride === 1 && p\.tilemapBytes && \(snowCover\.on \|\| p\.season !== SEASON\.Winter\)/);
   assert.match(w, /seasons, siegeFieldsByTown, snowCover, snowfall, standPixelNpcs,/);
   assert.match(b, /seasons, siegeFieldsByTown, snowCover, snowfall, standPixelNpcs,/);

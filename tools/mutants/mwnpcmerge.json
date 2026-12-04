@@ -84,8 +84,8 @@
   {
     "name": "MWNPCMERGE-moved-box-kept",
     "file": "src/formats/morrowind/mwGpuSkin.js",
-    "old": "  r.boxes.clear();\n  if (r.n) r.boxes.set(r.entry, box);",
-    "new": "  if (!r.boxes.size && r.n) r.boxes.set(r.entry, box);",
+    "old": "  r.boxes = r.n ? [paletteBox(r.entry, box)] : [];",
+    "new": "  if (!r.boxes.length && r.n) r.boxes = [paletteBox(r.entry, box)];",
     "tests": [
       "test/formats/morrowind/mwnpc_mainmerge.test.js"
     ]
@@ -120,8 +120,8 @@
   {
     "name": "MWNPCMERGE-seat-batch-unchecked",
     "file": "src/formats/morrowind/mwGpuSkin.js",
-    "old": "    if (r.kind === 'skinned' && r.batch !== p.batch) return false;\n  }",
-    "new": "  }",
+    "old": "    if (r.kind === 'skinned' && r.batch !== p.batch) return false;",
+    "new": "",
     "tests": [
       "test/formats/morrowind/mwnpc_mainmerge.test.js"
     ]
@@ -210,8 +210,8 @@
   {
     "name": "MWNPCMERGE-view-out-cast-only-world",
     "file": "src/scenes/world.js",
-    "old": "        fb.castOnly = false;\n        flats.push(fb);",
-    "new": "        flats.push(fb);",
+    "old": "        fb.castOnly = false;\n        r.queueExteriorFlat(flats, fb);",
+    "new": "        r.queueExteriorFlat(flats, fb);",
     "tests": [
       "test/formats/morrowind/mwnpc_mainmerge.test.js"
     ]

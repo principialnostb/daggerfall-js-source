@@ -473,10 +473,12 @@ test('PROF4 wiring: a built pixel keeps its forest (the tree flats by World of D
   // PIN MOVED (ECOTONE1, 2026-10-07): a flat's climate is its own - the pixel's, or the neighbour's a border stood it by
   // (`base` its summer archive, the Tree table's key; `archive` the season's set it is drawn in)
   assert.match(w, /const tree = isTreeRecord\(base, f\.record\) \? \{ id: pixelTrees\.length, group: '', i: 0, x: f\.x, y: f\.y, z: f\.z, wood: f\.wood \?\? 0, base, archive \} : null;\n\s+if \(tree\) pixelTrees\.push\(tree\);/);   // PIN MOVED (AUDIT PRECIP HOST-7): its group and place the log's grouping writes (placeTrees)
-  assert.match(w, /if \(t\) \{ t\.group = places\[j\]\[0\]; t\.i = places\[j\]\[1\]; t\.archive = archives\[j\]; \}/);   // FOREST1 (AUDIT F3): and how wooded its tile is
+  assert.match(w, /groupFlats\(flatLog, null, setTreePlace\)/);
+  assert.match(w, /if \(f\.tree\) visitTree\(f\.tree, key, i, sourceArchive\);/);
+  assert.match(w, /function setTreePlace\(tree, group, i, archive\) \{\s*tree\.group = group;\s*tree\.i = i;\s*tree\.archive = archive;/);
   assert.match(w, /forest: \{ base: climate\.natureArchive, archive: natureArchive, trees: pixelTrees\.filter\(\(t\) => forestGroups\.has\(t\.group\)\), groups: forestGroups \},/);
   // PIN MOVED (ECOTONE1): any of the pixel's nature archives - its own, or a neighbour climate's a border stood here
-  assert.equal((w.match(/if \(g\.natureSet\.has\(archive\)\) forestGroups\.set\(k, \{ batch, centers, size[^}]*\}\);/g) ?? []).length, 3, 'the season\'s batch, the classic one and (LPT1) a low-poly tree\'s far pictures');
+  assert.equal((w.match(/if \(g\.natureSet\.has\(archive\)\) forestGroups\.set\(k, \{ batch, centers(?:: shown)?, size[^}]*\}\);/g) ?? []).length, 3, 'the season\'s batch, the classic one and (LPT1) a low-poly tree\'s far pictures');
   assert.match(w, /if \(isCraftedFurniture\(it\)\) \(playerEntity\.furnishings \?\?= \[\]\)\.push\(it\);\n\s*else addItem\(\(playerEntity\.items \?\?= \[\]\), it, 'back'\);/);
   // PROF7 moved it: the station a recipe's profession names (craftStation) - the workbench Carpentry's, the loom Outfitting's
   assert.match(w, /const st = craftStation\(recipeById\(recipe\)\?\.profession\);\n\s*const f = st\.here\(\);/);

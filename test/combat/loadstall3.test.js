@@ -3,13 +3,17 @@
 // URL globs without a module request per file.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { createTexturePool } from '../../src/formats/morrowind/mwTextureClient.js';
+import { mkdtempSync, readFileSync, writeFileSync, unlinkSync, rmdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { resolveConfig } from 'vite';
+import { createTexturePool, _useTexturePool, _resetTexturePool } from '../../src/formats/morrowind/mwTextureClient.js';
+import { preloadArmTextures } from '../../src/combat/fpArm.js';
 import { decodeTextureImage } from '../../src/formats/morrowind/mwTexture.js';
 import { createBuildGate, gateBuild } from '../../src/net/peer/peerBodies.js';
 import { setPlayerBusyProbe, playerBuilding, PLAYER_HOLD_RETRY_MS } from '../../src/characters/playerBuildHold.js';
 import { devGlobUrls } from '../../src/systems/devGlobUrls.js';
-import { rewriteEagerUrlGlobs } from '../../scripts/devLazyUrlGlobs.mjs';
+import { devLazyUrlGlobs, rewriteEagerUrlGlobs } from '../../scripts/devLazyUrlGlobs.mjs';
 
 const DDS = 'textures/tx_fixture.dds';
 const bytes = new Uint8Array(readFileSync(new URL('../fixtures/mw/fixture.dds', import.meta.url)));
@@ -61,10 +65,19 @@ test('LOAD-STALL 3: the body queue starts nothing while the player\'s rig is bus
   assert.equal(playerBuilding(), false, 'nothing registered is not busy');
 });
 
-test('LOAD-STALL 3: the player\'s rig marks its own builds and swaps urgent and registers the hold (mutants: the flag dropped; the probe unregistered)', () => {
+test('LOAD-STALL 3: the player\'s rig marks its own builds and swaps urgent and registers the hold (mutants: the flag dropped; the probe unregistered)', async (t) => {
   const src = readFileSync('src/combat/fpArm.js', 'utf8');
   assert.match(src, /if \(playerAppearance && opts && !opts\.urgent\) opts = \{ \.\.\.opts, urgent: true \};/);
-  assert.match(src, /decodeTextureOffThread\(path, cappedTexture\(path, arc\.get\(path\), gen\), \{ urgent \}\)/);
+  const requests = [];
+  _useTexturePool({ async decode(path, data, { urgent }) {
+    requests.push([path, urgent]);
+    return decodeTextureImage(path, data);
+  } });
+  t.after(_resetTexturePool);
+  const archives = [{ has: path => ['textures/player.dds', 'textures/actor.dds'].includes(path), get: () => bytes }];
+  await preloadArmTextures([{ material: { textureFile: 'player.dds' } }], archives, 'loadstall3', true);
+  await preloadArmTextures([{ material: { textureFile: 'actor.dds' } }], archives, 'loadstall3');
+  assert.deepEqual(requests, [['textures/player.dds', true], ['textures/actor.dds', false]]);
   assert.equal((src.match(/preloadArmTextures\(t?[fF]resh, archives, texGenOf\(token, gen\), playerAppearance\)/g) ?? []).length, 5, 'every swap of the rig');
   assert.match(src, /setPlayerBusyProbe\(\(\) => fpArm\.rigBusy\(\)\);/);
 });
@@ -77,18 +90,47 @@ test('LOAD-STALL 3: an eager URL glob is rewritten for the dev server into the s
   ].join('\n');
   const out = rewriteEagerUrlGlobs(src, '/src/systems/m.js');
   assert.doesNotMatch(out, /eager: true, query: '\?url'/);
-  assert.match(out, /__devGlobUrls\(import\.meta\.glob\('\.\.\/\.\.\/vendor\/x\/\*\.png', \{ query: '\?url', import: 'default' \}\), "\/src\/systems\/m\.js"\)/);
+  assert.ok(out.includes(`__devGlobUrls(Object.keys(import.meta.glob('../../vendor/x/*.png')), "/src/systems/m.js")`));
   assert.match(out, /const C = import\.meta\.glob\('\.\/data\/\*\.json', \{ eager: true, import: 'default' \}\);/, 'a JSON glob is not a URL table');
   const lineOfC = (s) => s.split('\n').findIndex((l) => l.startsWith('const C'));
   assert.equal(lineOfC(out), lineOfC(src), 'every line keeps its number - the folded options\' lines kept, nothing added above');
   assert.equal(rewriteEagerUrlGlobs("const x = import.meta.glob('./a/*.js');", '/src/a.js'), null);
-  assert.deepEqual(devGlobUrls({ '../../vendor/x/a b.png': () => {}, './c.dds': () => {} }, '/src/systems/m.js'),
+  assert.deepEqual(devGlobUrls({ './two words.png': () => {} }, '/src/systems/m.js'), { './two words.png': '/src/systems/two words.png' });
+  assert.deepEqual(devGlobUrls(['../../vendor/x/a b.png', './c.dds'], '/src/systems/m.js'),
     { '../../vendor/x/a b.png': '/vendor/x/a b.png', './c.dds': '/src/systems/c.dds' }, 'the dev server\'s own `?url` answers');
+});
+
+test('Vite emits identical dev asset URLs without per-file imports', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'dfo-glob-'));
+  const files = ['first.png', 'two words.png', 'excluded.png'];
+  t.after(() => {
+    for (const name of files) unlinkSync(join(root, name));
+    rmdirSync(root);
+  });
+  for (const name of files) writeFileSync(join(root, name), '');
+  const config = await resolveConfig({ root, configFile: false, envFile: false, logLevel: 'silent' }, 'serve');
+  const plugin = config.plugins.find(p => p.name === 'vite:import-glob');
+  const transform = code => plugin.transform.handler.call({}, code, config.root + '/entry.js');
+  const patterns = "['./*.png', '!./excluded.png']";
+  const original = `export default import.meta.glob(${patterns}, { query: '?url', import: 'default' });`;
+  const candidate = rewriteEagerUrlGlobs(original.replace("{ query:", "{ eager: true, query:"), '/entry.js');
+  const before = (await transform(original)).code;
+  const after = (await transform(candidate)).code;
+  assert.equal((before.match(/\bimport\(/g) ?? []).length, 2);
+  assert.doesNotMatch(after, /\bimport\(/);
+  const helperUrl = new URL('../../src/systems/devGlobUrls.js', import.meta.url).href;
+  const evaluate = async source => (await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'))).default;
+  const oldKeys = Object.keys(await evaluate(before));
+  assert.deepEqual(oldKeys, ['./first.png', './two words.png']);
+  const actual = await evaluate(after.replace('/src/systems/devGlobUrls.js', helperUrl));
+  assert.deepEqual(actual, devGlobUrls(oldKeys, '/entry.js'));
+  assert.equal(actual['./two words.png'], '/two words.png');
 });
 
 test('LOAD-STALL 3: the dev server runs the rewrite and the build does not', () => {
   const cfg = readFileSync('vite.config.js', 'utf8');
-  assert.match(cfg, /plugins: \[devLazyUrlGlobs\(\), /);
-  const plugin = readFileSync('scripts/devLazyUrlGlobs.mjs', 'utf8');
-  assert.match(plugin, /apply: 'serve',\s*\n\s*enforce: 'pre',/);
+  assert.match(cfg, /plugins:\s*\[[^\]]*\bdevLazyUrlGlobs\(\)/);
+  const plugin = devLazyUrlGlobs();
+  assert.equal(plugin.apply, 'serve');
+  assert.equal(plugin.enforce, 'pre');
 });

@@ -131,7 +131,7 @@ test('DW1: the atlas asks by the per-template name under the flag, and by the cl
   // PIN MOVED (WEAPON-GLOW1, bible/05-Combat/Weapon-Glow.md): the name asked is the plain set's while the weapon's
   // element shows, and the loader is told so - still the asked name in the key, still SpecificWeapon at the loader
   assert.match(rig, /const key = `\$\{type\}:\$\{item\?\.material \?\? 0\}:\$\{thunderlock \? \(gilded \? 'gilded' : ''\) : atlasFileName\(item, WEAPON_FILE\[type\] \?\? '', undefined, plain \? false : undefined\)\}:\$\{playerPicturesGeneration\(\)\}`;/);
-  assert.match(rig, /loadFpsWeaponArt\(fetchBytes, palette, renderer, type, item\?\.material \?\? 0, item, \{ plain \}\)/, 'SpecificWeapon reaches the loader');
+  assert.match(rig, /loadFpsWeaponArt\(fetchBytes, palette, renderer, type, item\?\.material \?\? 0, item, \{ plain, customImage \}\)/, 'SpecificWeapon reaches the loader');
 });
 
 test('DW1: the names one frame is asked by - the metal suffix, and the w_ ask falling through to the plain one', () => {
@@ -195,7 +195,7 @@ test('DW1: the door - a loose PNG spelt as the mod asks answers, keeps its rows,
   clearDiverseWeaponsSources();
   // BOTH DOORS behind the one ask, this mod's first
   const a = src('src/combat/diverseWeapons/diverseWeaponsAssets.js');
-  assert.match(a, /return \(await diverseWeaponsImage\(name\)\) \?\? \(await weaponWidgetImage\(name\)\) \?\? null;/);
+  assert.match(a, /return \(await diverseWeaponsImage\(name, \{ batch \}\)\) \?\? \(await weaponWidgetImage\(name\)\) \?\? null;/);
 });
 
 // ── the preset ────────────────────────────────────────────────────────

@@ -30,7 +30,10 @@ import {
 } from '../world/lowPolyTrees.js';
 import { toColor32 } from '../formats/color32Order.js';
 import { classicRecordRgba } from '../formats/derivedTexture.js';
-import { LowPolyTreesGpu } from '../render/lowPolyTreesRender.js';
+import { TreeLibraryGpu } from '../render/lowPolyTreesRender.js';
+import { wildShrubPicture, replaceWildShrubs } from '../world/floweringWildShrub.js';
+import { replaceRegionalWoodland, regionalPlantAtlas } from '../world/woodlandReplacements.js';
+import { addVillageTreeLibrary, TREE_LIBRARY_URL, TREE_STUDY_URL, WOODLAND_MESH_URL, WOODLAND_INK_URL, unpackWoodlandMesh, VILLAGE_TREE_ATLAS, villageTreePicture } from '../world/tamriel/villageTrees.js';
 import { BUILD_RETRY_MS } from '../world/streamingWorld.js'; // AUDIT BANTHA1 TREE-6: a failed load's re-asks
 
 export const LPT_TREES_JSON_URL = new URL('../../vendor/low-poly-trees/Trees/trees.json', import.meta.url).href;
@@ -93,7 +96,7 @@ export const lptAlphaOf = (sub) => (sub.opaque ? 0 : 0.5 / Math.max(1e-3, sub.cu
  *   seasonal?: { key: (archive:number) => string, picture: (archive:number, record:number) => any, generation?: () => number } | null,
  *   fetchBytes?: (url:string) => Promise<Uint8Array>, breathe?: () => Promise<void>, warn?: (m:string) => void, now?: () => number,
  *   treeSet?: { load: () => Promise<any>, picture: (atlas:string) => Promise<{width:number,height:number,data:Uint8Array}|null> } | null,
- *   slot?: number, scaleMax?: number, label?: string, sunLift?: number }} deps
+ *   villageTrees?: boolean, slot?: number, scaleMax?: number, label?: string, sunLift?: number }} deps
  *   `seasonal.key(archive)` - the source a prototype of that archive is painted under ('' the classic records);
  *   `seasonal.picture(archive, record)` - the season's texture for a record it re-skins now (`image` in the port's
  *   order), or null; `seasonal.generation()` - the install, so a paint a new install overtook is never kept.
@@ -113,13 +116,14 @@ export function createLowPolyTrees({
   warn = (m) => console.warn(m),
   now = () => performance.now(),
   treeSet = null,
+  villageTrees = false,
   slot = 0,
   scaleMax = LPT_SCALE_MAX,
   label = 'low-poly-trees',
   sunLift = 0,
 }) {
   /** @type {ReturnType<typeof readLowPolyTrees>|null} */
-  let lpt = null;
+  let lpt = null, studyPixels = null, woodlandPixels = null;
   /** @type {Promise<any>|null} */
   let loading = null;
   let shown = 0; // TREE-9: the instances the last frame uploaded
@@ -128,7 +132,8 @@ export function createLowPolyTrees({
   // stood every tree of the session as its flat
   let failedUntil = 0,
     tries = 0;
-  /** @type {LowPolyTreesGpu|null} */
+  let destroyed = false;
+  /** @type {TreeLibraryGpu|null} */
   let gpu = null;
   /** `${atlas}|${source}` -> { key, name, source, ready: Promise, tex, pic, picAt, lastLive, missing, painting } */
   const atlases = new Map();
@@ -193,6 +198,16 @@ export function createLowPolyTrees({
   /** The atlas's CPU picture, painted (again, if it was let go) - BANTHA1: or a set's own picture, decoded. */
   async function paintPic(entry) {
     if (entry.pic) return entry.pic;
+    const regional = regionalPlantAtlas(entry.name);
+    const shrub = regional ? { ...topDownOf(regional), missing: 0 } : wildShrubPicture(entry.name);
+    if (shrub) {
+      entry.picAt = now();
+      return entry.pic = shrub;
+    }
+    if (entry.name.startsWith(VILLAGE_TREE_ATLAS)) {
+      entry.picAt = now();
+      return entry.pic = villageTreePicture(entry.name, studyPixels, woodlandPixels);
+    }
     entry.painting ??= (async () => {
       if (treeSet) {
         const pic = await treeSet.picture(entry.name);
@@ -202,11 +217,11 @@ export function createLowPolyTrees({
         entry.painting = null;
         return entry.pic;
       }
-      const spec = lpt.atlases[entry.name];
+      const spec = lpt.atlases[entry.name], atlasBytes = lpt.atlasesBin;
       const archives = new Set([...spec.blits.map((b) => b[0]), ...(spec.fills ?? []).map((f) => f[1])]);
       const textures = new Map();
       for (const a of archives) textures.set(a, await getTexture(a));
-      const pic = await stepped(paintAtlas(spec, recordRgba(textures, entry.source), lpt.atlasesBin));
+      const pic = await stepped(paintAtlas(spec, recordRgba(textures, entry.source), atlasBytes));
       entry.missing = pic.missing;
       entry.pic = pic;
       entry.picAt = now();
@@ -315,20 +330,47 @@ export function createLowPolyTrees({
   return {
     /** Fetched and read once; null when the data cannot be had (the trees stay flats). */
     load() {
+      if (destroyed) return Promise.resolve(null);
       if (lpt || now() < failedUntil || tries >= BUILD_RETRY_MS.length + 1) return Promise.resolve(lpt);
       loading ??= (async () => {
         try {
           if (treeSet)
             lpt = await treeSet.load(); // BANTHA1: a set's own trees
           else {
+            let library = null;
             const [j, tb, ab] = await Promise.all([
               fetchBytes(LPT_TREES_JSON_URL),
               fetchBytes(LPT_TREES_BIN_URL),
               fetchBytes(LPT_ATLASES_BIN_URL),
             ]);
-            lpt = readLowPolyTrees(JSON.parse(new TextDecoder().decode(j)), tb, ab);
+            const index = JSON.parse(new TextDecoder().decode(j));
+            if (villageTrees) {
+              try {
+                const [meshes, study, additional] = await Promise.all([
+                  fetchBytes(TREE_LIBRARY_URL), fetchBytes(TREE_STUDY_URL),
+                  Promise.all([fetchBytes(WOODLAND_MESH_URL).then(unpackWoodlandMesh), fetchBytes(WOODLAND_INK_URL)]).catch((err) => {
+                    warn('[trees] Additional Helbenar woodland unavailable: ' + err);
+                    return null;
+                  }),
+                ]);
+                woodlandPixels = additional?.[1];
+                const extended = addVillageTreeLibrary(index, tb, meshes, additional?.[0], true);
+                studyPixels = study;
+                library = readLowPolyTrees(extended.json, extended.data, ab, extended.sources);
+              } catch (err) {
+                warn('[trees] Helbenar library unavailable: ' + err);
+              }
+            }
+            library ??= readLowPolyTrees(index, tb, ab);
+            library = await stepped(replaceWildShrubs(library));
+            lpt = villageTrees ? await stepped(replaceRegionalWoodland(library)) : library;
           }
-          gpu = new LowPolyTreesGpu(renderer.gl, lpt.json, lpt.treesBin);
+          if (destroyed) {
+            lpt = null;
+            studyPixels = woodlandPixels = null;
+            return null;
+          }
+          gpu = new TreeLibraryGpu(renderer.gl, lpt.json, lpt.treesBin, lpt.meshSources, renderer._bindVaoFn);
         } catch (e) {
           lpt = null;
           failedUntil = now() + (BUILD_RETRY_MS[tries] ?? Infinity);
@@ -346,7 +388,12 @@ export function createLowPolyTrees({
       return !!lpt;
     },
     /** The prototype standing for (archive, record), or null. */
-    proto: (archive, record) => lptProto(lpt, archive, record),
+    proto(archive, record) {
+      const custom = lpt?.protos.get(`${archive}_${record}_helbenar`);
+      if (custom) return custom;
+      const base = lptProto(lpt, archive, record);
+      return base?.seasonalFallback && sourceOf(base) ? base.seasonalFallback : base;
+    },
     /** The source a prototype is painted under now. */
     sourceOf,
     /**
@@ -357,6 +404,7 @@ export function createLowPolyTrees({
      * flat. The caller holds it (acquire) while a batch of it stands.
      */
     farPicture(proto) {
+      if (!gpu) return Promise.resolve(null);
       const source = sourceOf(proto),
         gen = generation();
       const key = `${proto.key}|${source}`;
@@ -388,6 +436,7 @@ export function createLowPolyTrees({
               source,
               key,
               archive: proto.archive,
+              geometry: gpu.prepare(proto.mesh),
               record: null,
               atlasKeys: protoAtlases,
               refs: 0,
@@ -397,10 +446,12 @@ export function createLowPolyTrees({
             return e.handle;
           }
           await breathe();
+          if (handles.get(key) !== e) return null;
           const pic = await stepped(impostorSteps(lpt, proto, (n) => pics.get(n) ?? null));
           if (source && generation() !== gen) return null; // a new install overtook the paint (AUDIT LPT B3): never kept
           if (handles.get(key) !== e) return null;
-          const record = `${proto.record}#lpt${source}`;
+          const record = `${proto.record}#lpt${String(proto.key).endsWith('_helbenar') ? 'helbenar-' : ''}${source}`;
+          const geometry = gpu.prepare(proto.mesh);
           renderer.uploadTexture(proto.archive, record, toColor32(pic));
           e.handle = {
             proto,
@@ -408,6 +459,7 @@ export function createLowPolyTrees({
             key,
             archive: proto.archive,
             record,
+            geometry,
             atlasKeys: protoAtlases,
             refs: 0,
             idleAt: now(),
@@ -477,7 +529,7 @@ export function createLowPolyTrees({
           let ok = true;
           lpt.meshes[p.mesh].subs.forEach((_, i) => {
             const s = p.subs[i];
-            const at = gpu.subs[p.mesh][i];
+            const at = h.geometry.subs[i];
             const tex = s.atlas ? (atlases.get(`${s.atlas}|${h.source}`)?.tex ?? null) : null;
             if (s.atlas && !tex) ok = false;
             subs.push({ offset: at[0], count: at[1], tex, alpha: lptAlphaOf(s), color: s.color, cull: s.cull });
@@ -486,6 +538,7 @@ export function createLowPolyTrees({
           out.cut.add(h);
           out.runs.push({
             run: r,
+            vao: h.geometry.vao,
             scale: p.scale,
             size: [p.size.w, p.size.h],
             sway: swayOf ? swayOf(p) : 0,
@@ -496,7 +549,7 @@ export function createLowPolyTrees({
           });
         }
       }
-      const visible = cullNear(gathered, planes, vis);
+      const visible = cullNear(gathered, planes, vis, ex, ez);
       vis = visible.data;
       if (visible.count || shown) gpu.setInstances(vis, visible.count); // AUDIT BANTHA1 TREE-9/PERF-10: none to show, none shown - no upload
       shown = visible.count;
@@ -515,6 +568,16 @@ export function createLowPolyTrees({
     /** EVERY ALLOCATION HAS AN OWNER: the buffers, every atlas and every far picture. The world holds the door for the
      *  session (as it holds the mills' parts - leaving it reloads the page); destroy is the test host's. */
     destroy() {
+      destroyed = true;
+      lpt = null;
+      studyPixels = woodlandPixels = null;
+      out.frame.gpu = null;
+      out.frame.runs = out.runs = [];
+      out.frame.cut = out.cut = new Set();
+      out.from = gathered = null;
+      lastSets.length = 0;
+      data = vis = new Float32Array(0);
+      bandScratch = new Uint8Array(0);
       renderer.setLowPolyTrees(null, slot);
       gpu?.destroy();
       gpu = null;

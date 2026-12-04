@@ -28,11 +28,15 @@ test('editor combines installed same-sex hair across races and collapses mesh al
   assert.equal(hair({ appearanceHairId: 'same' }), 'same');
   const selected = playerBodyRows(parts, 'nord', false, { has, appearanceHairId: 'same' }).find(row => row.slot === 'hair');
   assert.equal(selected.earRecord.id, 'nord');
+  assert.equal(selected.splitHair, true, 'the editor combines the selected hairstyle with the original ears');
 
   assert.equal(hair({ appearanceHairId: 'female' }), 'nord');
   assert.equal(hair({ appearanceHairId: 'same', walk: { hair: 0 } }), 'same');
   const npc = playerBodyRows(parts, 'nord', false, { has, walk: { head: 0, hair: 0 }, appearanceHairId: 'same' }).find(row => row.slot === 'hair');
-  assert.equal(npc.earRecord.id, 'nord');
+  assert.equal(npc.record.id, 'same', 'the NPC wears the authored hair mesh, including its ears and hairline');
+  assert.equal(npc.earRecord, undefined);
+  assert.equal(npc.splitHair, undefined);
+  assert.equal(npc.earsOnly, undefined);
 });
 
 test('hair tint copies only hair mip pixels and preserves alpha', () => {
@@ -108,4 +112,19 @@ test('hair tint strengthens strand detail without sampling transparent atlas pad
   const plain = hairColorMips([{ rgba: source }], 'hair', '#b8a27b')[0].rgba;
   assert.ok(detailed[8] - detailed[4] > plain[8] - plain[4]);
   assert.deepEqual(detailed.slice(4, 16), tint(darkPadding).slice(4, 16));
+});
+
+test('moving hair window preserves the reference filter at atlas edges, holes and alpha cutoffs', () => {
+  for (const [width, height] of [[1, 12], [13, 1], [9, 15]]) {
+    const bytes = Uint8Array.from({ length: width * height * 4 }, (_, index) => {
+      const pixel = Math.floor(index / 4);
+      const y = Math.floor(pixel / width);
+      if (index % 4 === 3) return y >= 3 && y <= 8 ? 0 : [127, 128, 255][pixel % 3];
+      return (index * 119 + y * 43) % 256;
+    });
+    for (const color of ['#d7ae68', '#161319']) {
+      const tint = rgba => hairColorMips([{ width, height, rgba }], 'hair', color)[0].rgba;
+      assert.deepEqual(tint(bytes), tint(Float64Array.from(bytes)));
+    }
+  }
 });

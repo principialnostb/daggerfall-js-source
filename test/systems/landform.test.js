@@ -363,7 +363,7 @@ test('LANDFORM1-3: the switch is the Features row on the enhanced skin, the room
     assert.equal(landformsOn(''), false, 'the row is the switch');
     assert.equal(landformsOn('?online=1'), true, 'online it is the room\'s ground');
     setPref('landforms', true); setUiSkin('classic');
-    assert.equal(landformsOn(''), false, 'the classic skin keeps DFU\'s ground to the bit');
+    assert.equal(landformsOn(''), true, 'the landscape setting applies on the Classic interface');
     assert.equal(landformsOn('?online=1&landforms=off'), true, 'the kill door is offline\'s');
   } finally { setUiSkin(skin); setPref('landforms', pref); }
   assert.equal(onlineForcedPref('landforms', '?online=1'), true);

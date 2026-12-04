@@ -256,7 +256,7 @@ test('TAMRIEL2 switch: the Features row `tamriel-land` is on by default in the w
   _resetForTests();
   try {
     assert.equal(tamrielLandOn('?skin=enhanced'), true, 'on by default, enhanced');
-    assert.equal(tamrielLandOn('?skin=classic'), false, 'the classic skin keeps DFU\'s edge');
+    assert.equal(tamrielLandOn('?skin=classic'), true, 'the landscape setting applies on the Classic interface');
     assert.equal(tamrielLandOn('?skin=enhanced&tamrielland=off'), false, 'the kill door');
     setPref('tamrielLand', false);
     assert.equal(tamrielLandOn('?skin=enhanced'), false);

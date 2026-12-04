@@ -25,6 +25,8 @@ export function makeVendoredArchive(urls, fetchBytes) {
   const inflight = new Map();
   return {
     vendored: true,
+    // This archive publishes the fetched file bytes read-only for its lifetime.
+    immutableEntryOwner: {},
     names: [...table.keys()],
     has: (p) => table.has(norm(p)),
     loaded: (p) => bytes.has(norm(p)),

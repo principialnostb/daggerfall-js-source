@@ -88,11 +88,17 @@ let _lands = /** @type {{ ground: string, set: Set<string> }|null} */ (null);
  * AUDIT RELEASE R4-4: THE ROADS' REGIONS WITH LAND, KEPT - the predicate the roads' start hands regionsByNearness: the
  * kept answer where this boot's trace was kept and the ground's print (`ground`, with the lattice) is the one it was
  * scanned on; else `scan` itself, region by region in the lattice's order, its answers kept when the last is asked.
- * @param {{ lattice: { x0: number, y0: number, cols: number, rows: number }, scan: (r: { i: number, j: number }) => boolean, ground: string }} o
+ * @param {{ lattice: { x0: number, y0: number, cols: number, rows: number }, scan: (r: { i: number, j: number }) => boolean, ground: string, legacyGround?: () => string }} o
  * @returns {(r: { i: number, j: number }) => boolean}
  */
-export function keptLandRegions({ lattice, scan, ground }) {
-  const print = `${ground}|${lattice.x0},${lattice.y0},${lattice.cols},${lattice.rows}`;
+export function keptLandRegions({ lattice, scan, ground, legacyGround = null }) {
+  const bounds = `|${lattice.x0},${lattice.y0},${lattice.cols},${lattice.rows}`;
+  const print = ground + bounds;
+  if (_traceKey && _lands?.ground.startsWith('w1|') && _lands.ground.endsWith(bounds) && legacyGround && _lands.ground === legacyGround() + bounds) {
+    // Verify a pre-upgrade entry with its original hash exactly once.
+    _lands.ground = print;
+    _store?.set(`${_traceKey}:lands`, { key: _traceKey, ground: print, lands: [..._lands.set] }).catch(() => null);
+  }
   const kept = _traceKey && _lands?.ground === print ? _lands.set : null;
   if (kept) return (r) => kept.has(`${r.i},${r.j}`);
   const found = new Set(),

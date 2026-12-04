@@ -13,8 +13,9 @@ import {
   wornByRole, weighted, MENS, WOMENS, WARDROBE_BEAST_RACES,
 } from '../../src/characters/wardrobe.js';
 import { foeLook, rosterLook } from '../../src/characters/foeBodies.js';
-import { folkLookOf, FOLK_DRESS } from '../../src/characters/folkBodies.js';
+import { folkLookOf, folkLook, FOLK_DRESS } from '../../src/characters/folkBodies.js';
 import { GENDERS } from '../../src/characters/nameHelper.js';
+
 import { residentLook } from '../../src/characters/rosterBodies.js';
 import { personLook, figureLook, KIND_ROLE } from '../../src/characters/peopleBodies.js';
 import { createEquipTable } from '../../src/characters/equipTable.js';
@@ -26,6 +27,19 @@ import { peerStubEntity } from '../../src/net/remotePlayers.js';
 import { EQUIP_SLOTS } from '../../src/systems/equip.js';
 import { ARMOR_ENUM } from '../../src/combat/enemyEquipment.js';
 import { ARMOR_MATERIAL } from '../../src/systems/armorMaterials.js';
+
+test('walkers in the same costume keep their body and advance the crowd face only on spawn', () => {
+  const people = Array.from({ length: 32 }, () => ({ archive: 389, gender: GENDERS.Male, nameNPC: 'walker' }));
+  const looks = people.map(person => folkLook(person, 'Nord'));
+  const builds = looks.map(look => peerBuildOpts(look));
+  assert.equal(new Set(builds.map(b => JSON.stringify(b.npcFrame))).size, people.length);
+  for (const [i, person] of people.entries()) {
+    assert.equal(folkLook(person, 'Nord'), looks[i]);
+    assert.deepEqual(peerBuildOpts(looks[i]).npcFrame, builds[i].npcFrame);
+    assert.equal(builds[i].npcFace.crowdFace, builds[0].npcFace.crowdFace + i);
+    assert.ok(builds[i].npcFrame.width >= .92 && builds[i].npcFrame.width <= 1.10);
+  }
+});
 
 const rd = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
 const seeds = (n, salt = 0) => Array.from({ length: n }, (_, i) => ((i + 1) * 2654435761 + salt) >>> 0);
@@ -46,7 +60,7 @@ test('MWNPC17a dressPerson: one seed one person, every role dressed by its own t
         assert.equal(legs.length, d.cut === 'robe' ? 0 : 1, 'a robe hides the legs - nothing under it');
         assert.equal(feet.length, 1, 'one pair on the feet - the kit\'s boots or the cut\'s shoes, never both');
         assert.ok(d.tier >= 0 && d.tier <= 3 && WARDROBE_ROLES[role].tiers[d.tier] > 0, 'a rung the role climbs to');
-        assert.deepEqual(d.npc, npcHint(s, d.tier, ...rungsOf(role)), 'its seed, its rung and its role\'s rungs');
+        assert.deepEqual(d.npc, { ...npcHint(s, d.tier, ...rungsOf(role)), role, cut: d.cut }, 'its seed, its rung and its role\'s rungs');
       }
     }
   }
@@ -58,7 +72,7 @@ test('MWNPC17a dressPerson: one seed one person, every role dressed by its own t
   }
   assert.equal(dressPerson({ role: 'nonsense', seed: 1 }).role, 'commoner', 'an unknown role: the street\'s');
   // the cloak: a role's odds, roughly
-  const cloaks = (role) => seeds(400).filter((s) => dressPerson({ role, seed: s }).items.some((it) => it.equipSlot === EQUIP_SLOTS.Cloak1)).length / 400;
+  const cloaks = (role) => seeds(400).filter((s) => dressPerson({ role, seed: s, cut: 'pants' }).items.some((it) => it.equipSlot === EQUIP_SLOTS.Cloak1)).length / 400;
   assert.ok(cloaks('traveller') > 0.45 && cloaks('commoner') < 0.2, `a traveller's cloak (${cloaks('traveller')}) and the street's rare one (${cloaks('commoner')})`);
 });
 
@@ -189,8 +203,9 @@ test('MWNPC17d the build reads the hint: each garment its rung and pick, the hea
   assert.equal(peerBodyKey(player), peerBodyKey({ ...player }), 'a player\'s key as it was');
   assert.equal(npcKeyOf(player), '');
   for (const bad of [{ seed: -1, tier: 0, lo: 0, hi: 3 }, { seed: 1.5, tier: 0, lo: 0, hi: 3 }, { seed: 1, tier: 4, lo: 0, hi: 3 }, { seed: 2 ** 32, tier: 0, lo: 0, hi: 3 }, { seed: 1, tier: 0 }, { seed: 1, tier: 1, lo: 2, hi: 3 }, { seed: 1, tier: 2, lo: 0, hi: 1 }, { seed: 1, tier: 1, lo: -1, hi: 3 }, 'x', null]) assert.equal(npcHintOf({ npc: bad }), null, `a hint read as data: ${JSON.stringify(bad)}`);
-  // PIN MOVED (MW-FOLK1): the memo's key carries a townsperson's outfit after the hint, both inside it
-  assert.match(rd('src/net/peer/peerBodies.js'), /: lookKey\(look\)\) \+\n\s*npcKeyOf\(look\) \+\n\s*outfitKeyOf\(look\);\n\s*_bodyLookKeys\.set\(look, k\);/, 'the hint in the memo: one key a look, never a string a frame');
+  assert.notEqual(peerBodyKey(look), peerBodyKey({ ...look, npcFrame: { width: 1.1, height: 1 } }));
+  assert.notEqual(peerBodyKey(look), peerBodyKey({ ...look, flatNude: true }));
+  assert.match(rd('src/net/peer/peerBodies.js'), /_bodyLookKeys\.set\(look, k\)/, 'the key is cached on the look');
   // a beast (BEAST-BOOTS): an NPC's helm and boots reach the build as anyone's do, and the composer draws what a beast
   // wears of them (mwItemMap.js beastCut; test/formats/morrowind/mwbeast1_beastboots.test.js)
   const kit = dressPerson({ role: 'knight', gender: 'male', seed: 4 });

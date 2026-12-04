@@ -1,8 +1,10 @@
 import { build } from 'vite';
+import { applyMediumTextureDefaults } from './tools/testBuildModDefaults.mjs';
 import { resourceBuildPlugin } from './tools/buildCleanDesktop.mjs';
 import { build as bundleScript } from 'esbuild';
 import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
+import { indexDfmodBytes } from './src/systems/dfmodTextures.js';
 
 const root = process.cwd();
 const publicBuild = process.env.DFO_TEST_PUBLIC === '1';
@@ -10,9 +12,10 @@ const kit = process.env.DFO_TEST_KIT;
 const release = resolve(process.env.DFO_TEST_OUTPUT ?? 'app/release-13.11-test-medium');
 const stage = join(release, 'stage');
 const dist = join(stage, 'dist');
-const bundle = {};
-const textureKeys = ['IntelligentTextures', 'VurtsBetterClothes', 'BetterClothesRetextured',
-  'BetterMorrowindArmor', 'CompleteArmorJoints', 'WestlysFineClothiers', 'WestlysFacesRefurbished'];
+const paperdollPath = process.env.PAPERDOLL_PATH || resolve(root, '../daggerfall-js-source/paperdoll enhanced.dfmod');
+const bundle = publicBuild ? {} : { paperdoll: 'test-build/paperdoll-enhanced.dfmod', paperdollIndex: 'test-build/paperdoll-enhanced.index.json' };
+const paperdollIndex = publicBuild ? null : await indexDfmodBytes(new Uint8Array(readFileSync(paperdollPath)));
+if (paperdollIndex && !paperdollIndex.textures.length) throw new Error('Paperdoll Enhanced index is empty');
 const defaults = {
   '/src/systems/uiPrefs.js': [['morrowindThirdPersonOnly: false,', 'morrowindThirdPersonOnly: true,'], ['modelCustomization: false,', 'modelCustomization: true,']],
   '/src/systems/charPixel.js': [['fp: 360, player: 0, npc: 0', 'fp: 360, player: 360, npc: 360']],
@@ -27,8 +30,8 @@ await build({ ...config, configFile: false, root, plugins: [{
   transform(source, id) {
     const path = id.replaceAll('\\', '/');
     const replace = (old, next) => {
-      if (!source.includes(old)) throw new Error('Build default missing: ' + old);
-      source = source.replace(old, next);
+      if (!source.replaceAll('\r\n', '\n').includes(old)) throw new Error('Build default missing: ' + old);
+      source = source.replaceAll('\r\n', '\n').replace(old, next);
     };
     if (path.endsWith('/src/formats/morrowind/mwBetterBodies.js') || path.endsWith('/src/systems/bundledMorrowindMods.js')) {
       source = source.replaceAll('Mods/Bodies/High Resolution Better Body Female Textures/', 'Mods/ExcludedTexturePack/')
@@ -40,15 +43,17 @@ await build({ ...config, configFile: false, root, plugins: [{
     if (path.endsWith('/src/combat/fpArm.js')) replace("=== 2 && beast && !werewolf && !vampire", "=== 2 && false && beast && !werewolf && !vampire");
     if (path.endsWith('/src/scenes/dungeonPropPreviews.js')) replace('unbind: import.meta.env?.DEV ?', 'unbind: true ?');
     for (const [file, edits] of Object.entries(defaults)) if (path.endsWith(file)) for (const [old, next] of edits) replace(old, next);
-    if (path.endsWith('/src/systems/modSettings.js')) for (const key of textureKeys) {
-      replace(key + ': Object.freeze({\n        default: false', key + ': Object.freeze({\n        default: true');
-      replace(key + 'Source: Object.freeze({\n        default: 1', key + 'Source: Object.freeze({\n        default: 2');
-    }
+    if (path.endsWith('/src/systems/modSettings.js')) source = applyMediumTextureDefaults(source);
     return source;
   },
 }, ...(publicBuild ? [resourceBuildPlugin('none')] : []), ...config.plugins],
   worker: publicBuild ? { ...config.worker, plugins: () => [resourceBuildPlugin('none'), ...(config.worker?.plugins?.() || [])] } : config.worker,
   build: { ...config.build, outDir: dist } });
+if (paperdollIndex) {
+  mkdirSync(join(dist, 'test-build'), { recursive: true });
+  cpSync(paperdollPath, join(dist, bundle.paperdoll));
+  writeFileSync(join(dist, bundle.paperdollIndex), JSON.stringify(paperdollIndex));
+}
 if (publicBuild) writeFileSync(join(stage, 'public-test-stage'), '13.11\n');
 
 await bundleScript({ entryPoints: ['server/src/index.js'], outfile: join(dist,'private/relay.mjs'), bundle: true, format: 'esm', platform: 'neutral' });
@@ -69,7 +74,7 @@ const main = join(stage,'main.cjs');
 const shell = readFileSync(main,'utf8');
 if (!shell.includes("'DFO 13.11-test-build'")) throw new Error('Missing isolated profile anchor');
 if (process.argv.includes('--stage-for-updates')) process.exit(0);
-const saveSeed = "C:/Users/user/Desktop/Saves";
+const saveSeed = process.env.TEST_SAVES_PATH || resolve(root, '../Saves');
 for (const slot of ['SAVE0', 'SAVE2']) {
   mkdirSync(join(stage,'test-saves',slot),{recursive:true});
   for (const file of ['SaveData.txt','SaveInfo.txt'])
@@ -82,9 +87,8 @@ writeFileSync(main,shell.replace("'DFO 13.11-test-build'","'DFO 13.11-test-mediu
 const payload = join(release, 'client');
 mkdirSync(join(payload,'resources'), {recursive:true});
 const runtime = join(kit,'runtime');
-for (const name of readdirSync(runtime)) if (name !== 'resources') cpSync(join(runtime,name),join(payload,name),{recursive:true});
 cpSync(join(kit,'node_modules'), join(stage,'node_modules'), {recursive:true});
-const asar = await import('file:///C:/Users/user/AppData/Local/npm-cache/_npx/4b0e2640fe917ac8/node_modules/@electron/asar/lib/asar.js');
+const asar = await import('./app/node_modules/@electron/asar/lib/asar.js');
 {
   const source = process.env.DFO_PRIVATE_MODULES ?? resolve('app/node_modules');
   const lock = JSON.parse(readFileSync('app/package-lock.json', 'utf8'));
@@ -100,4 +104,5 @@ const asar = await import('file:///C:/Users/user/AppData/Local/npm-cache/_npx/4b
 await asar.createPackageWithOptions(stage, join(payload,'resources/app.asar'), {
   unpackDir: 'node_modules/{workerd,@cloudflare/workerd-*}',
 });
+for (const name of readdirSync(runtime)) if (name !== 'resources') cpSync(join(runtime,name),join(payload,name),{recursive:true});
 console.log('READY', join(payload,'DFO Online Mod.exe'));

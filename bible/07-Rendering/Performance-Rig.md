@@ -86,3 +86,13 @@ still animation clip is posed once and a rope's bones are read off the frame's o
 - `test/systems/comeSailAway/perfsails3.test.js`, `test/systems/comeSailAway/perfsails4.test.js` - ships in port
 - `test/net/gate/fb1013e_aoeperf.test.js` - the boss's telegraphs
 - `tools/peerLab.mjs` - a crowd of peers, measured
+
+## Reproducing a route with EMC
+
+Run `npm run perf:lab -- --scene dungeon,town,exterior --viewport 1920x1080 --desktop-medium --armour-only --walk --distance 6 --turn 90 --turn-cycle-ms 2500 --batch --sustain --settled --seconds 10 --repeats 2` from the development checkout. The local server reads that checkout and the scene equips seven steel pieces. The report includes the source directory, assets, camera, world and canvas size, timing percentiles and counts of frames longer than 25, 33 and 50 ms. Add `--no-vsync` to measure headroom. The desktop-medium preset uses 360 rows for the character and object pixel passes. A named town can be selected with `--region`, `--location` and `--street` for the travel landing. In a fixed view, `--extra-npcs 0,2,6` adds real local NPC rigs through the population lane.
+
+Use `--route-from path/to/report.json` to replay the recorded start position in the same scene and map pixel. Fast travel can choose a different start marker at the same settlement. For a comparison during development, `--source-baseline path/to/snapshot` reads source modules from the snapshot's `src/` tree. Use one snapshot for each side with the same models and settings. Compare the two reports with `node tools/provingGround/comparePerformance.mjs before/report.json after/report.json`. The table counts frames longer than 50 and 100 ms across the repeats for each camera.
+
+The shared pixel pass reuses the active world destination and tracks changes to blending and culling during fixture draws. A fully resolved HD body bypasses the pixel target. Fire phases are prepared in a worker and their meshes are uploaded as needed. The character shadow pass uses the uploaded pose at replay time. Game imagery and per-run results stay under `.proving-ground/`.
+
+The object, body and billboard pixel passes share the WebGL viewport reader in `src/render/pixelViewport.js`. The character pass reads it at `charPixelLayer.js:"target?.viewport ?? pixelViewport(gl)"`. It remembers the rectangles the driver returned for recent viewport commands on that context. An unknown rectangle is queried, and a restored context starts fresh. For a desktop comparison, load the installed game bundle and installed EMC archives, match the map pixel, pose and canvas, and collect stationary and turning samples after streaming settles. A source run with the desktop-medium preset still uses the development asset loader.

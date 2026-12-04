@@ -288,7 +288,7 @@ test('WHAT THE WATER LAW READS: the world host\'s water and ground at a scene po
   );
   assert.match(
     W,
-    /const surfaceAt = \(x, z\) => \{\n\s*const c = state\.compensation;\n\s*const px = state\.mapOrigin\.x \+ Math\.floor\(\(x - c\[0\]\) \/ TERRAIN_SIZE\);\n\s*const py = state\.mapOrigin\.y - Math\.floor\(\(z - c\[2\]\) \/ TERRAIN_SIZE\);\n\s*const p = built\.get\(`\$\{px\},\$\{py\}`\);\n\s*if \(!p\) return -Infinity;\n\s*const t = state\.pixelTranslation\(p\.px, p\.py, _stT\);\n\s*const lx = x - t\[0\], lz = z - t\[2\];\n\s*if \(lx < 0 \|\| lz < 0 \|\| lx >= TERRAIN_SIZE \|\| lz >= TERRAIN_SIZE\) return -Infinity;\n\s*if \(p\.deepWaters\) \{ const f = deepWaters\.floorLocalY\(p, lx, lz\); if \(f != null\) return f \+ t\[1\]; \}[^\n]*\n\s*return surfaceHeightAt\(p\.samples, lx, lz, p\._stride \?\? 1\) \+ t\[1\];\n\s*\};/,
+    /const dwLocate = \(x, z\) => locateGround\(state, built, x, z, groundTranslation\);[\s\S]{0,120}const at = dwLocate\(x, z\);[\s\S]{0,220}deepWaters\.floorLocalY\(p, lx, lz\);[\s\S]{0,160}p\._bed\?\.pondFloor\?\.\(lx, lz\) \?\? surfaceHeightAt\(p\.samples, lx, lz, p\._stride \?\? 1\)\) \+ baseY;/,
   );
   assert.match(
     W,

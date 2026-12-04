@@ -319,7 +319,7 @@ test('AUDIT39 #65: the interior arrow update takes the four impact options it ne
   // after the loose had spent the Arrow and tallied Archery, while
   // this host's MELEE ray hit that same watchman. Both sibling hosts
   // already fed both of theirs.
-  assert.match(call, /foeTargets: interiorFoePool\(\)\.filter\(\(t\) => !t\.dead && t\.ai\)\.map\(\(t\) => \(\{ feet: t\.ai\.feet, ref: t \}\)\),/);
+  assert.match(call, /foeTargets: arrowFoeTargets\(interiorFoePool\(\)\),/);
   assert.equal(/foeTargets: \(interiorFoes\?\.foes \?\? \[\]\)/.test(call), false,
     'the narrowed spelling is gone, not merely joined');
   assert.match(call, /onFoeHit: \(m, t\) => interiorFoes\?\.arrowHitFoe\(m, t\),/);

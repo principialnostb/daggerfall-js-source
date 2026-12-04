@@ -271,7 +271,7 @@ export function createCrewLife({ deck, roster, seed, places = [], faction = null
   const member = (r, i) => {
     const start = starts[i] ?? { p: deck?.nearest?.(0, 0) ?? [0, 0, 0], station: false };
     return {
-      i, mobile: r.mobile, gender: r.gender, station: start.station, post: [...start.p], pos: [...start.p],
+      i, mobile: r.mobile, gender: r.gender, ...(r.person === undefined ? {} : { person: r.person }), station: start.station, post: [...start.p], pos: [...start.p],
       yaw: rng() * TAU, face: null, state: 'idle', t: within(rng, CREW_IDLE_S) * rng(), path: null, leg: 0, speed: CREW_WALK,
       mate: null, talk: null, line: null, blurbT: within(rng, CREW_BLURB_S) * (0.4 + rng()), moving: false, gone: false, taken: false,
       below: false, swing: false, swingT: 0,   // SHIP-WATCH: turned in below; a worker's swing this step

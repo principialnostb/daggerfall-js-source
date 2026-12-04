@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { tilesHideBounds } from '../../src/render/fixtureDepth.js';
+import { fixtureHidden, tilesHideBounds, withFixtureDepth } from '../../src/render/fixtureDepth.js';
 import { identity } from '../../src/world/mat4.js';
 
 function snapshot() {
@@ -20,4 +20,15 @@ test('a flame touching the wall depth or the near plane always takes the regular
   const depth = (64 * 256 / 65535) * 2 - 1;
   assert.equal(tilesHideBounds(tiles, [[-.5, 0, depth]], 1), false);
   assert.equal(tilesHideBounds(tiles, [[-.5, 0, -1], [-.4, 0, .6]], 1), false);
+});
+
+test('exterior fixtures use the world depth buffer without a CPU readback', () => {
+  const fbo = {};
+  const renderer = { _worldFixtureDestination: { framebuffer: fbo }, _frameFbo: fbo, _air: { frame: { fbo, depth: {} } } };
+  const marker = {};
+  const result = withFixtureDepth(renderer, () => {
+    for (let i = 0; i < 30; i++) assert.equal(fixtureHidden(renderer, [[0, 0, 0]], 1), false);
+    return marker;
+  });
+  assert.equal(result, marker);
 });

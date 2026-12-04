@@ -137,7 +137,8 @@ export function mergeArenaRoads(into, add) {
   for (const kind of /** @type {const} */ (['roads', 'tracks', 'join'])) {
     if (!add[kind]) continue;
     const m = (into[kind] ??= new Map());
-    for (const [k, b] of add[kind]) m.set(k, (m.get(k) ?? 0) | b);
+    if ('merge' in m && typeof m.merge === 'function') m.merge(add[kind]);
+    else for (const [k, b] of add[kind]) m.set(k, (m.get(k) ?? 0) | b);
   }
   return into;
 }
@@ -170,15 +171,22 @@ export function setArenaRoads(layer, add = null) {
     arenaRoadTiles();
     return;
   }
+  const stampPixel = tileStamper();
   for (const kind of /** @type {const} */ (['roads', 'tracks']))
     for (const key of add[kind]?.keys() ?? []) stampPixel(key);
 }
-function stampPixel(key) {
-  const t = roadTileOfKey(key);
-  _tiles.set(t, _version);
-  let keys = _tilePixels.get(t);
-  if (!keys) _tilePixels.set(t, (keys = new Set()));
-  keys.add(key);
+function tileStamper() {
+  let lastTile, keys;
+  return (key) => {
+    const tile = roadTileOfKey(key);
+    if (tile !== lastTile) {
+      lastTile = tile;
+      _tiles.set(tile, _version);
+      keys = _tilePixels.get(tile);
+      if (!keys) _tilePixels.set(tile, (keys = new Set()));
+    }
+    keys.add(key);
+  };
 }
 export const arenaRoadsLayer = () => _layer;
 /** Moves on every install. */
@@ -210,6 +218,7 @@ export function arenaRoadTiles() {
   if (!_tiles) {
     _tiles = new Map();
     _tilePixels = new Map();
+    const stampPixel = tileStamper();
     for (const kind of /** @type {const} */ (['roads', 'tracks']))
       for (const key of _layer?.[kind]?.keys() ?? []) stampPixel(key);
   }

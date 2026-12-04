@@ -450,7 +450,7 @@ export const CATEGORIES = Object.freeze([
     ]),
   ]),
   tab('mods', 'Mods & files', [
-    sec('morrowind-display', 'Отображение Morrowind', ['feat:mw-npc-bodies', 'feat:mw-billboard-look']),
+    sec('morrowind-display', 'Отображение Morrowind', ['feat:enhancedEnemies', 'feat:enhancedNpcs', 'feat:mw-npc-bodies', 'feat:mw-billboard-look']),
     sec('files', 'Your files', ['card:morrowind', 'card:packs']),
     sec('dfu', "Daggerfall Unity's mod system", [
       'Enhancements/LypyL_ModSystem',
@@ -466,6 +466,7 @@ export const CATEGORIES = Object.freeze([
   tab('compatibility', 'Enhanced Mod Compatibility', [
     sec('bodies', 'Тела и анимации', ['catalog:bodies', ...STANDARDIZED_FEATURES.map((id) => 'feat:' + id)]),
     sec('environment', 'Предметы и снаряжение', ['catalog:environment']),
+    sec('world-models', '3D-модели мира', ['catalog:world-models', 'feat:mod-low-poly-trees', 'feat:enhanced-water']),
     sec('textures', 'Текстуры', [
       'catalog:textures',
       'feat:mw-textures-high-resolution-bodies',
@@ -485,6 +486,7 @@ export const CATEGORIES = Object.freeze([
       'feat:char-pixel-player',
       'feat:char-pixel-npc',
       'feat:world-pixel-objects',
+      'feat:world-pixel-landscape',
     ]),
   ]),
 ]);

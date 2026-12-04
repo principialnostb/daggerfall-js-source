@@ -404,8 +404,8 @@
   {
     "name": "WEAPON-GLOW1-one-instance-short",
     "file": "src/render/renderer.js",
-    "old": "else { gl.drawArraysInstanced(gl.TRIANGLES, r.first, r.count, n);",
-    "new": "else { gl.drawArraysInstanced(gl.TRIANGLES, r.first, r.count, n - 1);",
+    "old": "else { drawCharacterInstances(gl, mesh, r.first, r.count, n);",
+    "new": "else { drawCharacterInstances(gl, mesh, r.first, r.count, n - 1);",
     "tests": [
       "test/systems/weaponglow1.test.js"
     ],

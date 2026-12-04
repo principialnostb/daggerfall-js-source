@@ -13,6 +13,7 @@
 //   text): the muster called at boarding range in the real flows (F40), a ship going down (F45), a struck crew (F46),
 //   one crew for every player in a room (F9), the arc off (F52), a window over the world (F53), the room's re-key (F6), a
 //   Warm Ashes raid on my deck (F43).
+import { companionPerson } from '../../../src/scenes/crewAshore.js';
 import '../../modsOff.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -76,11 +77,11 @@ function liftCrewFrame(s) {
   assert.ok(from > 0 && at > from, 'the crews\' frame in the world');
   const end = WORLD.indexOf('\n  }\n', at) + 5;
   // PIN MOVED (SHIP-WATCH): the crews' night - the world's hour (noon unless a test says), read through the watch's law
-  const names = ['csa', 'modes', 'naval', 'navalCrew', 'cam', 'walkMode', 'playerSpawned', 'player', 'hullBuild', 'crewCount', 'crewRoster', 'intoDeck', 'CREW_KEEP', 'CREW_RANGE', 'navalOn', 'online', 'csaRuntime', 'asleepHour', 'hourOf', 'minuteNow'];
+  const names = ['companionPerson', 'csa', 'modes', 'naval', 'navalCrew', 'cam', 'walkMode', 'playerSpawned', 'player', 'hullBuild', 'crewCount', 'crewRoster', 'intoDeck', 'CREW_KEEP', 'CREW_RANGE', 'navalOn', 'online', 'csaRuntime', 'asleepHour', 'hourOf', 'minuteNow'];
   // eslint-disable-next-line no-new-func
   return new Function('s', `const { ${names.join(', ')} } = s;\n${WORLD.slice(from, end)}\nreturn { navalCrewFrame };`)({
     modes: null, walkMode: false, playerSpawned: false, player: null, cam: { pos: [0, 5, 0] }, online: null, csaRuntime: null, navalOn: () => true,
-    hullBuild, crewCount, crewRoster, intoDeck, CREW_KEEP, CREW_RANGE, asleepHour, hourOf, minuteNow: () => 12 * 60, ...s,
+    companionPerson, hullBuild, crewCount, crewRoster, intoDeck, CREW_KEEP, CREW_RANGE, asleepHour, hourOf, minuteNow: () => 12 * 60, ...s,
   });
 }
 /** The world's crews over a sea (navalSea.mjs): my crewed boat, the real crew host fed by the lifted frame, and the

@@ -1,4 +1,4 @@
-import { CLOTHING_DYES } from '../../characters/dyes.js';
+import { MODEL_CLOTHING_DYES } from '../../systems/modelDye.js';
 import { BODY_MORPH_FIELDS } from '../../characters/bodyMorphs.js';
 import { normalizeSavedHairColor } from '../../characters/hairColor.js';
 
@@ -28,7 +28,7 @@ export function applyCosmeticItems(slots, profile) {
     if (!item || item.group !== choice.group || item.templateIndex !== choice.templateIndex || (item.material ?? 0) !== choice.material) continue;
     if (typeof choice.model === 'string' && /^[a-z0-9_ .-]{1,160}$/i.test(choice.model)) item.__mwLook = choice.model;
     if (choice.paperdoll && typeof choice.paperdoll === 'object') item.cosmeticPaperdoll = choice.paperdoll;
-    if (CLOTHING_DYES.includes(choice.dye)) item.cosmeticDye = choice.dye;
+    if (MODEL_CLOTHING_DYES.includes(choice.dye)) item.cosmeticDye = choice.dye;
     if (typeof choice.style === 'string' && /^[a-z0-9_ -]{1,64}$/i.test(choice.style)) item.ownStyle = choice.style;
   }
   return slots;

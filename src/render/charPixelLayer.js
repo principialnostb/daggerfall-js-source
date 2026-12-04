@@ -1,3 +1,4 @@
+import { pixelViewport } from './pixelViewport.js';
 import { modGroupReady } from '../systems/enhancedModResources.js';
 // @ts-check
 // CHAR-PIX1 (2026-10-27, the owner: "в оригинале моделька персонажа немного пикселизируется как и у нпс ... сделай эту
@@ -42,6 +43,7 @@ uniform highp sampler2D uDepth;
 uniform vec3 uGrid;   // the viewport's corner and the block size, in target pixels
 uniform float uOpacity; // optional translucent mesh write-back; character blocks remain opaque
 uniform int uSub;     // CHAR-PIX-AVG: the low texels a block holds along each side (PIX_SUB_MAX at most)
+uniform float uMinCoverage;
 out vec4 outColor;
 void main() {
   ivec2 t = ivec2(floor((gl_FragCoord.xy - uGrid.xy) / uGrid.z)) * uSub;
@@ -58,7 +60,7 @@ void main() {
       d = min(d, texelFetch(uDepth, s, 0).r);
     }
   }
-  if (n < 0.5 * float(uSub * uSub)) discard;   // the body covers less than half the block: the world's
+  if (n < max(1.0, uMinCoverage * float(uSub * uSub))) discard;
   outColor = vec4(sum / n, uOpacity);
   gl_FragDepth = d;   // the nearest the body stands in the block
 }`;
@@ -82,13 +84,20 @@ function layerOf(renderer) {
     prog, vao: gl.createVertexArray(), fbo: gl.createFramebuffer(), color: gl.createTexture(), depth: gl.createTexture(),
     w: 0, h: 0, uColor: gl.getUniformLocation(prog, 'uColor'), uDepth: gl.getUniformLocation(prog, 'uDepth'),
     uGrid: gl.getUniformLocation(prog, 'uGrid'), uOpacity: gl.getUniformLocation(prog, 'uOpacity'), uSub: gl.getUniformLocation(prog, 'uSub'), proj: new Float32Array(16),
+    uMinCoverage: gl.getUniformLocation(prog, 'uMinCoverage'),
+    samplersSet: false, gridX: NaN, gridY: NaN, block: 0, sub: 0, minCoverage: NaN, opacity: NaN,
   };
   layers.set(renderer, L);
   return L;
 }
 
-function sizeLayer(gl, L, w, h) {
+function sizeLayer(renderer, L, w, h) {
   if (L.w >= w && L.h >= h) return;
+  const gl = renderer.gl;
+  // Allocate on the material unit so resizing never unbinds a lighting texture.
+  gl.activeTexture(gl.TEXTURE0);
+  renderer._activeUnit = gl.TEXTURE0;
+  renderer._tex0Bound = null;
   L.w = Math.max(L.w, w); L.h = Math.max(L.h, h);
   const tex = (t, fmt, type, internal) => {
     gl.bindTexture(gl.TEXTURE_2D, t);
@@ -106,9 +115,22 @@ function sizeLayer(gl, L, w, h) {
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, L.depth, 0);
 }
 
+// The resolve discards blocks with fewer than half of their subsamples covered.
+function samplesOnAxis(low, high, size, block, sub) {
+  const scale = sub / block;
+  // Include a quarter screen pixel on either side for transform/raster rounding.
+  const first = Math.ceil((((low + 1) * size * .5) - .25) * scale - .5);
+  const last = Math.floor((((high + 1) * size * .5) + .25) * scale - .5);
+  if (first > last) return 0;
+  const firstBlock = Math.floor(first / sub), lastBlock = Math.floor(last / sub);
+  if (firstBlock === lastBlock) return last - first + 1;
+  if (lastBlock - firstBlock > 1) return sub;
+  return Math.max((firstBlock + 1) * sub - first, last - lastBlock * sub + 1);
+}
+
 /** The screen rectangle (target pixels, relative to the viewport) the world points `corners` cover, padded a block;
  *  null when any stands behind the eye (the whole viewport then). */
-function screenRect(corners, pv, vw, vh, pad) {
+function screenRect(corners, pv, vw, vh, pad, block = 0, onEmptyCoverage = null) {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const [x, y, z] of corners) {
     const w = pv[3] * x + pv[7] * y + pv[11] * z + pv[15];
@@ -120,6 +142,14 @@ function screenRect(corners, pv, vw, vh, pad) {
   x0 -= mx; x1 += mx; y0 -= my; y1 += my;
   const l = Math.max(0, Math.floor((x0 + 1) * 0.5 * vw) - pad), b = Math.max(0, Math.floor((y0 + 1) * 0.5 * vh) - pad);
   const r = Math.min(vw, Math.ceil((x1 + 1) * 0.5 * vw) + pad), t = Math.min(vh, Math.ceil((y1 + 1) * 0.5 * vh) + pad);
+  if (onEmptyCoverage && r > l && t > b) {
+    const sub = pixSub(block);
+    const samples = samplesOnAxis(x0, x1, vw, block, sub) * samplesOnAxis(y0, y1, vh, block, sub);
+    if (2 * samples < sub * sub) {
+      onEmptyCoverage();
+      return [0, 0, 0, 0];
+    }
+  }
   return r > l && t > b ? [l, b, r - l, t - b] : [0, 0, 0, 0];
 }
 
@@ -131,9 +161,17 @@ const mul4 = (a, b, out) => {   // column-major a*b
 };
 const _pv = new Float32Array(16);
 
+import {knownPixelBlendState,knownPixelCullState} from './pixelBlendState.js';
+function readPixelBlendState(gl) {
+  const known = knownPixelBlendState(gl);
+  if (known) return known;
+  return { enabled: gl.isEnabled(gl.BLEND), depthMask: gl.getParameter(gl.DEPTH_WRITEMASK),
+    factors: [gl.BLEND_SRC_RGB, gl.BLEND_DST_RGB, gl.BLEND_SRC_ALPHA, gl.BLEND_DST_ALPHA].map(key => gl.getParameter(key)) };
+}
+
 // Keep large close-up props from gaining detail just because they cover more of the screen.
-export function footprintBlockPixels(height, rows, fraction, referenceFraction, maxScale = 1.65) {
-  const scale = Math.min(maxScale, Math.max(1, Math.sqrt(fraction / referenceFraction)));
+export function footprintBlockPixels(height, rows, fraction, referenceFraction, maxScale = 1.65, minScale = 1) {
+  const scale = Math.min(maxScale, Math.max(minScale, Math.sqrt(fraction / referenceFraction)));
   return blockPixels(height, rows / scale);
 }
 
@@ -141,30 +179,55 @@ export function footprintBlockPixels(height, rows, fraction, referenceFraction, 
  * Draw `draws` ({ mesh, model }, drawn in order under one picture) pixelated at `rows` per screen height, or straight
  * through renderer.drawCharacter when the dial is off or a block would be one pixel. `corners`, optional: world points
  * that hold the whole figure (its box's eight) - the write-back covers their rectangle alone, not the screen.
+ * A rigid mesh may supply onEmptyCoverage to record its shadow when no block could survive the resolve.
  * Optional opacity applies only to pixel write-back: translucent callers draw opaque into the isolated target;
  * their HD/one-pixel fallback belongs to the caller. Character callers keep the default one.
  */
-export function drawPixelatedCharacters(renderer, draws, rows, corners = null, draw = d => renderer.drawCharacter(d.mesh, d.model), opacity = 1, footprintProfile = null, viewport = null, alphaState = null) {
-  const gl = renderer.gl;
-  const vp = /** @type {Int32Array} */ (viewport ?? gl.getParameter(gl.VIEWPORT));
-  const footprint = footprintProfile && corners
-    ? screenRect(corners, mul4(renderer._proj, renderer._view, _pv), vp[2], vp[3], 0)
-    : null;
-  const px = footprint
-    ? footprintBlockPixels(vp[3], rows, footprint[2] * footprint[3] / (vp[2] * vp[3]), footprintProfile.area, footprintProfile.maxScale)
-    : blockPixels(vp[3], rows);
-  if (px <= 1 || renderer._spriteDepth > 0) {
+export function drawPixelatedCharacters(renderer, draws, rows, corners = null, draw = d => renderer.drawCharacter(d.mesh, d.model), opacity = 1, footprintProfile = null, target = null, onEmptyCoverage = null, minCoverage = 0.5) {
+  // HD and an already active sprite target use the original meshes at any
+  // viewport size. Querying GL here can stall the main thread every frame.
+  if (!(rows > 0) || renderer._spriteDepth > 0) {
     for (const d of draws) draw(d);
     return;
   }
+  if (Array.isArray(target) || ArrayBuffer.isView(target)) target = {viewport:target};
+  const gl = renderer.gl;
+  // The exterior body pass publishes its actual world destination. Independent
+  // views keep their own target, including a nested inventory/studio picture.
+  if (!target && !renderer._panelSaved && !renderer._studioDepth) target = renderer._worldFixtureDestination;
+  const vp = /** @type {Int32Array} */ (target?.viewport ?? pixelViewport(gl));
+  const { px, rect } = pixelLayout(renderer, vp, rows, corners, footprintProfile, onEmptyCoverage);
+  if (px <= 1) {
+    for (const d of draws) draw(d);
+    return;
+  }
+  if (!rect[2]) return;
+  drawPixelTarget(renderer, vp, px, rect, draws, draw, opacity, target, minCoverage);
+}
+
+export function pixelLayout(renderer, vp, rows, corners, footprintProfile, onEmptyCoverage) {
+  const footprintPV = footprintProfile && corners ? mul4(renderer._proj, renderer._view, _pv) : null;
+  const footprint = footprintPV ? screenRect(corners, footprintPV, vp[2], vp[3], 0) : null;
+  const px = footprint
+    ? footprintBlockPixels(vp[3], rows, footprint[2] * footprint[3] / (vp[2] * vp[3]), footprintProfile.area, footprintProfile.maxScale, footprintProfile.minScale)
+    : blockPixels(vp[3], rows);
+  if (px <= 1) return { px, rect: null };
   const vw = vp[2], vh = vp[3];
-  const rect = corners ? screenRect(corners, mul4(renderer._proj, renderer._view, _pv), vw, vh, px * 2) : [0, 0, vw, vh];
-  if (rect && rect[2] === 0) return;   // wholly off the screen
-  const [rx, ry, rw, rh] = rect ?? [0, 0, vw, vh];
+  const rect = corners ? screenRect(corners, footprintPV ?? mul4(renderer._proj, renderer._view, _pv), vw, vh, px * 2, px, onEmptyCoverage) : null;
+  return { px, rect: rect ?? [0, 0, vw, vh] };
+}
+
+export function drawFurnishingPixelGroup(renderer, target, batch, draw) {
+  drawPixelTarget(renderer, target.viewport, batch.block, batch.entries[0].rect, batch.entries, draw, 1, target, .5, true);
+}
+
+function drawPixelTarget(renderer, vp, px, rect, draws, draw, opacity, target, minCoverage, separate = false) {
+  const gl = renderer.gl, vw = vp[2], vh = vp[3];
   const L = layerOf(renderer);
   const lw = Math.ceil(vw / px), lh = Math.ceil(vh / px), sub = pixSub(px);
-  const fboWas = gl.getParameter(gl.FRAMEBUFFER_BINDING);
-  sizeLayer(gl, L, lw * sub, lh * sub);
+  const fboWas = target?.framebuffer !== undefined ? target.framebuffer : gl.getParameter(gl.FRAMEBUFFER_BINDING);
+  if (target) target.framebuffer = fboWas; // null is a real destination (the canvas)
+  sizeLayer(renderer, L, lw * sub, lh * sub);
   gl.bindFramebuffer(gl.FRAMEBUFFER, L.fbo);
   // The low target is lw*px wide, a little past the viewport: the clip space is squeezed to it, so each sub*sub texels
   // are exactly one block of the screen, its grid anchored at the viewport's corner.
@@ -175,24 +238,40 @@ export function drawPixelatedCharacters(renderer, draws, rows, corners = null, d
     Q[c * 4 + 1] = sy * P[c * 4 + 1] + (sy - 1) * P[c * 4 + 3];
     Q[c * 4 + 2] = P[c * 4 + 2]; Q[c * 4 + 3] = P[c * 4 + 3];
   }
-  const tl = Math.floor(rx / px), tb = Math.floor(ry / px), tr = Math.ceil((rx + rw) / px), tt = Math.ceil((ry + rh) / px);
   gl.viewport(0, 0, lw * sub, lh * sub);
   gl.enable(gl.SCISSOR_TEST);
-  gl.scissor(tl * sub, tb * sub, (tr - tl) * sub, (tt - tb) * sub);
-  gl.clearColor(0, 0, 0, 0);
-  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   const cc = renderer._clearColor;
-  gl.clearColor(cc[0], cc[1], cc[2], cc[3]);
+  function clearRect([rx, ry, rw, rh]) {
+    const tl = Math.floor(rx / px), tb = Math.floor(ry / px), tr = Math.ceil((rx + rw) / px), tt = Math.ceil((ry + rh) / px);
+    gl.scissor(tl * sub, tb * sub, (tr - tl) * sub, (tt - tb) * sub);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.clearColor(cc[0], cc[1], cc[2], cc[3]);
+  }
+  const incomingCull = separate ? (knownPixelCullState(gl) ?? gl.isEnabled(gl.CULL_FACE)) : null;
   const sp = renderer._proj;
-  renderer._proj = Q; renderer._cFrameStamp = -1;   // LA-COST1's block, re-sent under the squeezed camera and again after
+  renderer._proj = Q; renderer._cCameraDirty = true;
   try {
-    for (const d of draws) draw(d);
+    if (!separate) clearRect(rect);
+    for (const d of draws) {
+      if (separate) clearRect(d.rect);
+      draw(d);
+    }
+  } catch (error) {
+    gl.disable(gl.SCISSOR_TEST);
+    if (incomingCull !== null) {
+      if (incomingCull) gl.enable(gl.CULL_FACE); else gl.disable(gl.CULL_FACE);
+    }
+    gl.activeTexture(gl.TEXTURE0);
+    renderer._activeUnit = gl.TEXTURE0;
+    renderer._tex0Bound = null;
+    throw error;
   } finally {
-    renderer._proj = sp; renderer._cFrameStamp = -1;
+    renderer._proj = sp; renderer._cCameraDirty = true;
     gl.bindFramebuffer(gl.FRAMEBUFFER, fboWas);
     gl.viewport(vp[0], vp[1], vp[2], vp[3]);
   }
-  gl.scissor(vp[0] + rx, vp[1] + ry, rw, rh);
+
   renderer._use(L.prog);
   renderer._bindVao(L.vao);
   gl.activeTexture(gl.TEXTURE6);
@@ -200,33 +279,46 @@ export function drawPixelatedCharacters(renderer, draws, rows, corners = null, d
   gl.activeTexture(gl.TEXTURE0);
   gl.bindTexture(gl.TEXTURE_2D, L.color);
   renderer._tex0Bound = null;   // PERF-TEX3: unit 0 is this pass's now
-  gl.uniform1i(L.uColor, 0); gl.uniform1i(L.uDepth, 6);
-  gl.uniform3f(L.uGrid, vp[0], vp[1], px);
-  gl.uniform1i(L.uSub, sub);
-  gl.uniform1f(L.uOpacity, opacity);
+  // These uniforms belong to this private resolve program. Changing framebuffers or drawing another material preserves them.
+  if (!L.samplersSet) {
+    gl.uniform1i(L.uColor, 0); gl.uniform1i(L.uDepth, 6);
+    L.samplersSet = true;
+  }
+  if (L.gridX !== vp[0] || L.gridY !== vp[1] || L.block !== px) {
+    gl.uniform3f(L.uGrid, vp[0], vp[1], px);
+    L.gridX = vp[0]; L.gridY = vp[1]; L.block = px;
+  }
+  if (L.sub !== sub) { gl.uniform1i(L.uSub, sub); L.sub = sub; }
+  if (L.minCoverage !== minCoverage) { gl.uniform1f(L.uMinCoverage, minCoverage); L.minCoverage = minCoverage; }
+  if (L.opacity !== opacity) { gl.uniform1f(L.uOpacity, opacity); L.opacity = opacity; }
   // The renderer's front face is CW for its life (renderer.js frontFace) - this triangle would be culled as a back.
-  const culled = gl.isEnabled(gl.CULL_FACE);
+  const culled = knownPixelCullState(gl) ?? gl.isEnabled(gl.CULL_FACE);
   gl.disable(gl.CULL_FACE);
   // Translucent shells render opaque into the isolated colour/depth target, then blend once per block.
   // Keep their nearest depth for occlusion, while leaving the world's depth untouched.
   const alpha = opacity < 1;
-  const previous = alpha ? alphaState?.previous ?? {
-    blend: gl.isEnabled(gl.BLEND),
-    depthMask: gl.getParameter(gl.DEPTH_WRITEMASK),
-    factors: [gl.BLEND_SRC_RGB, gl.BLEND_DST_RGB, gl.BLEND_SRC_ALPHA, gl.BLEND_DST_ALPHA].map(k => gl.getParameter(k)),
-  } : null;
-  if (alphaState && previous) alphaState.previous = previous;
+  // Every shell restores the state it borrowed. Its neighbours can reuse that
+  // snapshot until a regular translucent mesh (e.g. lantern glass) owns it.
+  const saved = alpha ? (target?.blendState ?? readPixelBlendState(gl)) : null;
+  if (saved && target) target.blendState = saved;
   if (alpha) { gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); }
-  try { gl.drawArrays(gl.TRIANGLES, 0, 3); }
-  finally {
-    if (previous) { gl.depthMask(previous.depthMask); gl.blendFuncSeparate(...previous.factors); if (!previous.blend) gl.disable(gl.BLEND); }
+  function resolve([rx, ry, rw, rh]) {
+    gl.scissor(vp[0] + rx, vp[1] + ry, rw, rh);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
-  if (culled) gl.enable(gl.CULL_FACE);
-  gl.disable(gl.SCISSOR_TEST);
-  gl.activeTexture(gl.TEXTURE6);
-  gl.bindTexture(gl.TEXTURE_2D, null);
-  gl.activeTexture(gl.TEXTURE0);
-  gl.bindTexture(gl.TEXTURE_2D, null);   // the next body draws into this target - it may not sample it
+  try {
+    if (separate) for (const d of draws) resolve(d.rect);
+    else resolve(rect);
+  } finally {
+    if (saved) { gl.depthMask(saved.depthMask); gl.blendFuncSeparate(...saved.factors); if (!saved.enabled) gl.disable(gl.BLEND); }
+    if (culled) gl.enable(gl.CULL_FACE);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.activeTexture(gl.TEXTURE6);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, null);   // the next body draws into this target - it may not sample it
+    renderer._activeUnit = gl.TEXTURE0;
+  }
 }
 
 /** The eight corners of a box in a model's space, taken to the world by `toWorld` (x, y, z) => [x, y, z]. */

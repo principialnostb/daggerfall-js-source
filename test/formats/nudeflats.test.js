@@ -16,6 +16,7 @@ import { setValue, resetToDefaults } from '../../src/systems/settings/settings.j
 import { composeWornModest, MODESTY_SHIRT } from '../../src/formats/morrowind/mwItemMap.js';
 import { ARMOR_ENUM } from '../../src/combat/enemyEquipment.js';
 import { ARMOR_MATERIAL } from '../../src/systems/armorMaterials.js';
+import { groupFlats } from '../../src/scenes/pixelBuild.js';
 import { hostText } from '../hostText.mjs';   // HOST-SPLIT 2: the world host whole
 
 const src = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
@@ -41,7 +42,10 @@ test('NUDE-FLATS: the switch is Show Nudity itself - ChildGuard/PlayerNudity, of
     resetToDefaults();
     assert.equal(showNudity(), false, 'ships False');
     assert.deepEqual(drawnFlat(184, 11), [184, 29], 'the default draws the stand-in');
+    const rows = [{ archive: 184, record: 11, c: [0,0,0] }];
+    assert.deepEqual([...groupFlats(rows, null).groups.keys()], ['184_29']);
     setValue('ChildGuard', 'PlayerNudity', true);
+    assert.deepEqual([...groupFlats(rows, null).groups.keys()], ['184_11']);
     assert.equal(showNudity(), true);
     assert.deepEqual(drawnFlat(184, 11), [184, 11], 'on: the figure as Daggerfall drew it');
   } finally { resetToDefaults(); }
@@ -127,7 +131,10 @@ test('NUDE-FLATS by source: every host that draws a person asks drawnFlat, and t
     'drawn through RR2\'s own door, textureArchive/textureRecord untouched');
   const w = hostText('src/scenes/world.js');
   // PIN MOVED (AUDIT PRECIP HOST-7): the flats are logged, and grouped by their drawn picture (scenes/pixelBuild.js groupFlats)
-  assert.match(w, /export function groupFlats\(log, pics\) \{[^]*?const \[archive, record\] = drawnFlat\(pics\[j\]\[0\], pics\[j\]\[1\]\);\n\s+const k = `\$\{archive\}_\$\{record\}`;/, 'every flat the streaming host batches');
+  const pictures = Object.keys(NUDE_FLAT_STAND_INS).map(pairOf);
+  const log = pictures.map(([archive, record], i) => ({ archive, record, c: [i, 0, 0] }));
+  const { places } = groupFlats(log, null);
+  assert.deepEqual(places.map(([group]) => group), pictures.map(([a,r]) => drawnFlat(a,r).join('_')), 'every streamed stand-in uses the selected picture');
   assert.match(w, /const \[drawArchive, drawRecord\] = drawnFlat\(flat\.archive, flat\.record\);\s*const t = await getTexture\(drawArchive\);\s*if \(!t \|\| drawRecord >= t\.recordCount\) continue;\s*const size = billboardSize\(t, drawRecord\);/,
     'a street NPC\'s box is its picture\'s');
   assert.match(w, /pixelNpcs\.push\(\{ \.\.\.pn, drawArchive, drawRecord, width: size\.w,/);

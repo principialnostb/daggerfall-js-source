@@ -63,3 +63,42 @@ test('real Vite builds filter both the main graph and the separate Worker graph'
   rmSync(root,{recursive:true,force:true});
  }
 });
+
+test('public resource globs leave converted Skyrim shields on the local file mount', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { basename } = await import('node:path');
+  const { globSync } = await import('tinyglobby');
+  const { SHIELD_LOOKS, setLocalShieldFiles, hasLocalShield, localShieldThumb } = await import('../../src/characters/ownModels/shieldLooks.js');
+  const { addProfileShields } = await import('../../app/lib/localMorrowindShields.cjs');
+  const root = 'src/assets/mw', owner = new Map();
+  addProfileShields(owner, root);
+  assert.equal(owner.size, SHIELD_LOOKS.length * 3);
+  for (const file of ['ownMwAssets.js', 'lookVariants.js']) {
+    const source = readFileSync('src/systems/' + file, 'utf8');
+    const filesOf = code => {
+      const arg = code.match(/import\.meta\.glob\((\[[^\]]+\])/)[1];
+      const patterns = Array.from(arg.matchAll(/['"]([^'"]+)['"]/g), match => match[1]);
+      return globSync(patterns, { cwd: 'src/systems' }).map(name => basename(name)).sort();
+    };
+    const dev = filesOf(source), packaged = filesOf(withoutBundledMods(source, 'none'));
+    const removed = dev.filter(name => !packaged.includes(name));
+    const expected = [...owner.keys()].map(name => basename(name)).filter(x => file === 'lookVariants.js' ? x.endsWith('.png') : !x.endsWith('.png')).sort();
+    assert.deepEqual(removed, expected);
+  }
+  setLocalShieldFiles([...owner.keys()]);
+  try {
+    for (const { model } of SHIELD_LOOKS) {
+      assert.ok(hasLocalShield(model));
+      const thumb = localShieldThumb(model);
+      assert.ok(owner.has(new URL(thumb).pathname.replace('/local-morrowind-loose/', '')));
+    }
+    const key = [...owner.keys()].find(x => x.startsWith('meshes/'));
+    owner.set(key, '/higher-priority-owner-file');
+    addProfileShields(owner, root);
+    assert.equal(owner.get(key), '/higher-priority-owner-file');
+  } finally {
+    setLocalShieldFiles([]);
+  }
+  assert.equal(hasLocalShield(SHIELD_LOOKS[0].model), false);
+  assert.equal(localShieldThumb(SHIELD_LOOKS[0].model), null);
+});

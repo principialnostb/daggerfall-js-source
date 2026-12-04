@@ -8,7 +8,7 @@ import { sampleTrack, resetClip } from '../../formats/morrowind/mwAnim.js';
 import { pickAnimSource } from '../../formats/morrowind/mwFirstPerson.js';
 
 const states = new WeakMap();
-const isAxe = built => built?.weapon?.model === 'skyrim_steel_battleaxe.nif' || built?.weapon?.model?.startsWith('enhanced_axe_');
+const isAxe = built => built?.weapon?.model?.startsWith('enhanced_axe_');
 // Use the normal first-person camera. Only the ready hand solve needs a transition.
 export const AXE_VIEW_PLACEMENT = Object.freeze({ ease: 0.12 });
 // Retain the mod's gait phase and wrist travel; reduce the angle amplified by the long shaft.

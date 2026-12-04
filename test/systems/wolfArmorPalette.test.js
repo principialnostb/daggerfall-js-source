@@ -33,25 +33,21 @@ test('the first worn cloak and its item look decide the palette; regular steel k
   const armor = { kind: 'armor', templateIndex: 102, material: 513 };
   const legacy = { 154: 'wolf-white', 155: 'wolf-black' };
   const other = { ...cloak, templateIndex: 155, name: 'Formal Cloak' };
-  for (const [itemStyle, palette, cloakModel] of [
+  for (const [itemStyle, palette] of [
     [undefined, 'white', 'wolf_pelt_white.nif'], ['wolf-black', 'black', 'wolf_pelt_black.nif'],
     ['wolf-brown', 'classic', 'wolf_pelt_brown.nif'], ['classic', 'classic', 'cloak_blue.nif']
   ]) {
     const pieces = [armor, { ...cloak, ownStyle: itemStyle }, other];
     assert.equal(wolfArmorPalette(pieces, legacy), palette);
     const { adds } = composeWornArmor({ pieces, armors: [], bodyPool: [], cloakLooks: legacy });
-    assert.deepEqual(adds.filter(a => a.partName === 'cloak').map(a => a.model), [cloakModel]);
+    assert.deepEqual(adds.filter(a => a.partName === 'cloak').map(a => a.model), ['cloak_blue.nif']);
     assert.ok(adds.some(a => a.model === 'steel_plate_cuirass.nif'));
     assert.ok(adds.every(a => !a.model.startsWith('wolf_armor_')));
   }
-  const iron = { daggerfall_steel_cuirass: 'iron' };
-  for (const [look, palette] of [['wolf-white', 'white'], ['wolf-black', 'black'], ['classic', 'classic']]) {
-    const pieces = [armor, { ...cloak, ownStyle: look }];
-    const { adds } = composeWornArmor({ pieces, looks: iron, cloakLooks: legacy, armors: [], bodyPool: [] });
-    assert.ok(adds.some(a => a.model === wolfArmorModel('iron_cuirass.nif', palette)));
-  }
-  const removed = composeWornArmor({ pieces: [armor], looks: iron, cloakLooks: legacy, armors: [], bodyPool: [] });
-  assert.ok(removed.adds.some(a => a.model === 'iron_cuirass.nif'));
+  const models = pieces => composeWornArmor({ pieces, looks: { daggerfall_steel_cuirass: 'iron' }, cloakLooks: legacy, armors: [], bodyPool: [] }).adds.filter(a => a.piece === armor).map(a => a.model);
+  const baseline = models([armor]);
+  assert.ok(baseline.length);
+  for (const ownStyle of ['wolf-white', 'wolf-black', 'classic']) assert.deepEqual(models([armor, { ...cloak, ownStyle }]), baseline);
   assert.equal(wolfArmorPalette([cloak, other], { 155: 'wolf-white' }), 'classic');
   assert.equal(wolfArmorPalette([armor], legacy), 'classic');
   assert.equal(wolfArmorModel('wolf_pelt_white.nif', 'black'), 'wolf_pelt_white.nif');

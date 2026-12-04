@@ -200,7 +200,7 @@
   {
     "name": "WL1-forget-lost",
     "file": "src/render/windowLight.js",
-    "old": "  forget(mesh) {\n    this.sources.street.delete(mesh);\n    this.sources.inside.delete(mesh);\n  }",
+    "old": "  forget(mesh) {\n    const street = this.sources.street.delete(mesh);\n    const inside = this.sources.inside.delete(mesh);\n    if (street || inside) this._releaseCandidateTails(0, 0);\n  }",
     "new": "  forget(mesh) {}",
     "tests": [
       "test/render/wl1_windowlight.test.js"

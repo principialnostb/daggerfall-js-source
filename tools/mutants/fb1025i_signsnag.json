@@ -113,7 +113,7 @@
   {
     "name": "SIGN-PASS-the-world-host-stands-the-whole-sign",
     "file": "src/scenes/pixelBuild.js",
-    "old": "sight: sightMarksOf(placed.modelIdNum, cpu) });",
+    "old": "sight: sightMarksOf(placed.modelIdNum, solid) });",
     "new": "sight: null });",
     "tests": [
       "test/world/fb1025i_signsnag.test.js"
@@ -122,7 +122,7 @@
   {
     "name": "SIGN-PASS-the-exterior-host-stands-the-whole-sign",
     "file": "src/scenes/exterior.js",
-    "old": "matrix, null, null, false, sightMarksOf(placed.modelIdNum, cpu));",
+    "old": "matrix, null, null, false, sightMarksOf(placed.modelIdNum, cpu.collision ?? cpu));",
     "new": "matrix, null, null, false, null);",
     "tests": [
       "test/world/fb1025i_signsnag.test.js"

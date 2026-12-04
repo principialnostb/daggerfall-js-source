@@ -116,7 +116,8 @@ async function bytes(entry) {
     });
     cache.set(entry.url, pending);
   }
-  return new Uint8Array(await pending);
+  // Clip readers share the same KF bytes. Each rig keeps its own playback state.
+  return pending;
 }
 
 /**
