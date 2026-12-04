@@ -103,7 +103,8 @@ test('ONLINE1: the pose - changed past a hair, eased between two with the yaw by
   assert.match(rd('src/systems/appStorage.js'), /export function tabStorage\(\) \{\n\s*try \{\n\s*return globalThis\.sessionStorage \?\? null;\n\s*\} catch \{\n\s*return null;\n\s*\}/);
   assert.equal(relayUrl('wss://daggerfall-online.example.workers.dev/'), 'wss://daggerfall-online.example.workers.dev'); assert.equal(relayUrl('ws://localhost:8787'), 'ws://localhost:8787');
   for (const bad of ['http://relay.test', 'ws://relay.test', 'wss://relay.test/x?y=1', 'javascript:alert(1)', '']) assert.equal(relayUrl(bad), null, `${bad || 'empty'} is no relay`);
-  assert.match(DEFAULT_SERVER, /^wss:\/\/daggerfall-online\./, 'the relay this port hosts');
+  assert.equal(DEFAULT_SERVER, 'wss://relay.daggerfalljs.dev');
+  assert.equal(new OnlineSession({url: 'wss://daggerfall-online.mackcothran.workers.dev/'}).url, DEFAULT_SERVER);
 });
 
 test('ONLINE1: the session over a fake socket, on its own clock - hello on open, a pose at most POSE_HZ when moved and a heartbeat when someone is here, the welcome merged, join, pose, leave, a walk eased and a jump snapped, the silent peer hidden not dropped, the relay\'s frames checked (mutants: tick fed the frame\'s clock, a pose every frame, the welcome wiping the peers, a peer dropped for standing still)', () => {
@@ -334,7 +335,7 @@ test('ONLINE1: the compositor\'s door is PURE - composePaperDollPixels composes 
   names(body, ['_art', '_deps', '_live', '_pixels', '_layout', '_identity', '_refreshing', '_pending'], 'the compose reads no');
   assert.match(body, /for \(let y = 0; background && y < OH; y\+\+\) \{/, 'the background loop is skipped for a peer, the panel stays clear');   // DFMOD4: OH = PAPERDOLL_H * S, and a peer composes at S = 1
   assert.match(pd, /export async function refreshPaperDoll\(entity\) \{[\s\S]*?const \{ out, layout, bgSize, width: OW, height: OH \} = await composeDoll\(_art, _deps, entity, \{ background: !packBg, scale: composeScale\(\) \}\);/, 'the inventory\'s doll rides the same compose (OVH2: on nothing, when a worn UI pack draws its backdrop under it)');
-  const door = pd.slice(pd.indexOf('export async function composePaperDollPixels('), pd.indexOf('/** Test seam. */'));
+  const door = pd.slice(pd.indexOf('export async function composePaperDollPixels('), pd.indexOf('\n}', pd.indexOf('export async function composePaperDollPixels(')));
   names(door, ['_art', '_deps', '_live', '_pixels', '_layout', '_identity', 'refreshPaperDoll', 'preloadPaperDollArt'], 'the door touches no');
   assert.match(door, /_artSets\.set\(key, art\)/, 'an art set per identity');
   assert.match(rd('src/net/remotePlayers.js'), /import \{ composePaperDollPixels \} from '\.\.\/ui\/paperDoll\.js';/, 'the others compose through the door alone');

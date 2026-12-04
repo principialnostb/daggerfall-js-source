@@ -68,6 +68,7 @@ export function iconTag(tokens = ENHANCED_TOKENS) {
  *  verifies dev). Shared with build-tag-meta, which used to read it
  *  itself. */
 export function readBuildSha(read = (p) => readFileSync(p, 'utf8')) {
+  if (/^[0-9a-f]{12}$/.test(process.env.DFO_LOCAL_BUILD_SHA ?? '')) return process.env.DFO_LOCAL_BUILD_SHA;
   try {
     return read('src/buildTag.js').match(/'([^']*)'/)?.[1] ?? '';
   } catch {

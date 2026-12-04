@@ -210,6 +210,8 @@ function buildTagMeta() {
 // base is './' - RELATIVE, so the same build serves from a project path
 // (lattymoy.github.io/daggerfall-js-source/) and from the apex of the
 // custom domain (daggerfalljs.dev, U64) without a rebuild.
+import { prepareOfficialRealm } from './scripts/officialRealm.mjs';
+
 export default defineConfig({ worker: { format: "es" },
   base: './',
   // Client modules use native ESM. Discover third-party imports on demand instead
@@ -395,5 +397,5 @@ export default defineConfig({ worker: { format: "es" },
       },
     },
   },
-  plugins: [wolfMantleAssets(), devAssetWatch(), devLazyUrlGlobs(), arena2DevServer(), localMorrowindDevServer(), cosmeticsDevHost(), buildTagMeta(), landingHtml(), studioArtIndex(), firstVisitPinsPlugin(), floraPlaygroundAlias(), noImportedTopLevelAwait()],
+  plugins: [{ name: 'official-realm', buildStart: prepareOfficialRealm }, wolfMantleAssets(), devAssetWatch(), devLazyUrlGlobs(), arena2DevServer(), localMorrowindDevServer(), cosmeticsDevHost(), buildTagMeta(), landingHtml(), studioArtIndex(), firstVisitPinsPlugin(), floraPlaygroundAlias(), noImportedTopLevelAwait()],
 });

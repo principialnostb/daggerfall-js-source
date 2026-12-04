@@ -4,6 +4,8 @@ async function startTestBuild() {
     await import('./systems/enhancedModResources.js').then((mod) => mod.initEnhancedModResources());
     (await import('./systems/enhancedModProfile.js')).enableStandardModProfile();
   }
+  const { installOfficialSession } = await import('./net/officialSession.js');
+  await installOfficialSession();
   await import('./main.js');
 }
 

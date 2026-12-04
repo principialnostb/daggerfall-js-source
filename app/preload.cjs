@@ -53,6 +53,10 @@ contextBridge.exposeInMainWorld('daggerShell', {
   // player ended the lock) is re-run by the main process AS a gesture (src/player/pointerLock.js shellRelock)
   relockPointer: () => ipcRenderer.send('dagger:relock'),
   // DA8: { version, manual } - `manual` when this copy updates by hand (the notice transport)
+  discordBack: {
+    open: () => ipcRenderer.invoke('dagger:discord-back-open'),
+    wait: (state) => ipcRenderer.invoke('dagger:discord-back-wait', state),
+  },
   onUpdateReady: (cb) => {
     updateListeners.push(cb);
     if (updateHeard) cb(updateHeard);

@@ -253,6 +253,7 @@ import '../../systems/featureLanes.js';   // FT18: the wind, the quick slots and
 // ACC1e: the account card at the head of the Online pane - the flow
 // thinks (ui/accountFlow.js, node-drivable), this draws it
 import { AccountFlow } from '../accountFlow.js';
+import { realmAccount } from '../../net/officialSession.js';
 import { accountCard } from './enhancedAccount.js';
 import { skinCard } from '../skinCard.js';   // DISC23-B2: the skin, on the profile
 import { startCharacterStage } from '../../render/characterStage.js';   // PROFILE-SLOTS: the character on its stage, on the profile
@@ -1213,7 +1214,8 @@ function closeAccount() {
 }
 /** COLLECTIONS-II: THE ONE CONSTRUCTION of an account flow (Home.md, THE ONE CONSTRUCTION SEAM) - the account card's,
  *  and the Collections page's that reads the wardrobe and wears from it (ui/collections/wardrobePart.js). */
-const newAccountFlow = (onChange) => AccountFlow({ io: { fetch: (...a) => globalThis.fetch(...a), base: serviceBase(appStorage()) }, storage: appStorage(), onChange });
+const activeRealmAccount = () => serviceBase(appStorage()).replace(/\/$/, '') === 'https://accounts.daggerfalljs.dev' ? realmAccount : null;
+const newAccountFlow = (onChange) => (activeRealmAccount()?.AccountFlow ?? AccountFlow)({ io: { fetch: (...a) => globalThis.fetch(...a), base: serviceBase(appStorage()) }, storage: appStorage(), onChange });
 function accountBody() {
   const host = el('div', 'acctmount');
   const fresh = !acctFlow;
@@ -1222,7 +1224,7 @@ function accountBody() {
   // the mark shows (profileCharacter), its face asked for as a COPY (the mark and a save tile may draw this very face)
   injectNameStyle(document);   // PROFILE-SLOTS: the plate over the character's stage wears the world's name sheet
   const save = profileCharacter();
-  const card = accountCard(document, acctFlow, {
+  const card = (activeRealmAccount()?.accountCard ?? accountCard)(document, acctFlow, {
     onClose: closeAccount,
     face: save ? loadFace(save, { scale: 2, copy: true }) : null,
     character: save ? `Playing ${characterLine(save)}` : null,

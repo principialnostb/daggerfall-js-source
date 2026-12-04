@@ -253,7 +253,9 @@ const TRADE_IN_SENDERS_MAX = 64;
 /** AUDIT 68 S14-quest-inbound-ungated: the quest shares one room passes a second - an honest hub's worst case, every
  *  other seat of my party sharing at the hub's own per-socket cooldown (QUEST_HUB_MIN_MS), with all of them at once for its burst. */
 const QUEST_IN_ROOM_HZ = ((PARTY_MAX - 1) * 1000) / QUEST_HUB_MIN_MS;
-export const DEFAULT_SERVER = 'wss://daggerfall-online.mackcothran.workers.dev';
+export const DEFAULT_SERVER = 'wss://relay.daggerfalljs.dev';
+import { officialSession } from './officialSession.js';
+const LEGACY_SERVER = 'wss://daggerfall-online.mackcothran.workers.dev';
 /** A peer silent this long is HIDDEN (out of range, or its socket is
  *  gone and the leave is on its way); only the room's leave removes it. */
 // RELAY-H1: DERIVED from the heartbeat, never a literal beside it. The silence law hides a peer this long after its
@@ -641,7 +643,11 @@ const GATE_SITES_SAID_MAX = 64;
 
 export class OnlineSession {
   constructor({ url = DEFAULT_SERVER, name = 'Traveller', look = null, id = null, secret = null, presence = true, acct = null, asecret = null, mintToken = null, ownerTm = () => ownerClock.tm(), WebSocketImpl = globalThis.WebSocket, now = steadyNow, rand = Math.random, wave = reconnectWave(), wire2 = false } = {}) {
-    this.url = relayUrl(url || DEFAULT_SERVER);   // wss:// anywhere, ws:// on localhost alone; anything else is no relay (A16/E11)
+    this.url = relayUrl(!url || url === LEGACY_SERVER || url === LEGACY_SERVER + '/' ? DEFAULT_SERVER : url);   // wss:// anywhere, ws:// on localhost alone; anything else is no relay (A16/E11)
+    if (this.url === DEFAULT_SERVER || this.url === DEFAULT_SERVER + '/') {
+      const Session = officialSession();
+      if (Session) return new Session({ url: this.url, name, look, id: id ?? peerId(), secret: secret ?? peerSecret(), presence, acct, asecret, mintToken, ownerTm, WebSocketImpl, now, rand, wave, wire2 });
+    }
     this.secret = secret ?? peerSecret();
     // SOC2: the ACCOUNT rides the hello only when the caller hands both halves in - the hub link's alone (world.js
     // chatStart); a presence session names none, and a session made without them is a build before this slice to

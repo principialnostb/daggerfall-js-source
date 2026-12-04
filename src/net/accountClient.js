@@ -38,6 +38,7 @@
 // once" a sentence rather than a fact.
 // ═══════════════════════════════════════════════════════════════════
 
+import { realmAccount } from './officialSession.js';
 import { privateRunOn, privateRunMinter } from './privateServer.js';   // a private run reaches no account service (serviceBase)
 import { HANDLE_RE } from './handleShape.js';
 import { GUILD_RENAME_SILVER } from './guild/guildShopLaw.js';
@@ -85,7 +86,8 @@ import { MINT_VERSION } from './productRecord.js';   // AUDIT FB1026d C3: a craf
  *  DEFAULT_SERVER (net/online.js), because they are two Workers and
  *  ACC0's whole argument is that they deploy apart - a player pointing
  *  at a test relay has not moved their account. */
-export const DEFAULT_ACCOUNT_SERVICE = 'https://daggerfall-accounts.mackcothran.workers.dev';
+export const DEFAULT_ACCOUNT_SERVICE = 'https://accounts.daggerfalljs.dev';
+const LEGACY_ACCOUNT_SERVICE = 'https://daggerfall-accounts.mackcothran.workers.dev';
 /** The account service on a private server - none (`.invalid` never resolves, RFC 2606). */
 export const PRIVATE_NO_SERVICE = 'https://private.invalid';
 
@@ -1720,6 +1722,9 @@ export const lineHoldMs = (/** @type {unknown} */ wait, rand = Math.random) => {
 export function accountTokenMinter({ fetch, storage, onIssued = null, character = null, now = () => Date.now(), rand = Math.random }) {
   const onPrivate = privateRunMinter();   // a private run signs in at its host (net/privateServer.js), never here
   if (onPrivate) return Object.assign(onPrivate, { lastWhy: null, opened() {}, unopened() {}, coolMs: () => 0, ahead: () => false, forget() {}, holds: () => false });
+  if (realmAccount && serviceBase(storage).replace(/\/$/, '') === DEFAULT_ACCOUNT_SERVICE) {
+    return realmAccount.accountTokenMinter({ fetch, storage, onIssued, character, now, rand });
+  }
   /** @type {{ token: string, secret: string, character: string|null, at: number, sent: number, rooms: Set<string> } | null} */
   let held = null;
   /** @type {Promise<string|null> | null} */
@@ -2779,6 +2784,10 @@ export function serviceBase(storage) {
   if (privateRunOn()) return PRIVATE_NO_SERVICE;
   try {
     const v = storage?.getItem?.(SERVICE_KEY);
+    if (v === LEGACY_ACCOUNT_SERVICE || v === LEGACY_ACCOUNT_SERVICE + '/') {
+      storage?.setItem?.(SERVICE_KEY, DEFAULT_ACCOUNT_SERVICE);
+      return DEFAULT_ACCOUNT_SERVICE;
+    }
     return (typeof v === 'string' && /^https:\/\/\S+$/.test(v)) ? v : DEFAULT_ACCOUNT_SERVICE;
   } catch { return DEFAULT_ACCOUNT_SERVICE; }
 }

@@ -1,4 +1,5 @@
 import { build } from 'vite';
+import { tagSource } from './scripts/buildTag.mjs';
 import { applyMediumTextureDefaults } from './tools/testBuildModDefaults.mjs';
 import { resourceBuildPlugin } from './tools/buildCleanDesktop.mjs';
 import { build as bundleScript } from 'esbuild';
@@ -25,6 +26,8 @@ const config = (await import('./vite.config.js')).default;
 await build({ ...config, configFile: false, root, plugins: [{
   name: 'cosmetics-edition-defaults', enforce: 'pre',
   load(id) {
+    const sha = process.env.DFO_LOCAL_BUILD_SHA;
+    if (/^[0-9a-f]{12}$/.test(sha ?? '') && id.replaceAll('\\', '/').endsWith('/src/buildTag.js')) return tagSource(sha, null);
     if (id.replaceAll('\\', '/').endsWith('/src/systems/testBuildContent.js')) return 'export const TEST_BUILD_CONTENT = ' + JSON.stringify(bundle);
   },
   transform(source, id) {
