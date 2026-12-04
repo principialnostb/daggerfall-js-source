@@ -307,7 +307,7 @@ test('PRECIP4 A SET\'S TWIN IS THE SET (AUDIT PRECIP GROUND-2): its summer recor
   assert.equal(t[3].colors[(1 * 4 + 1) * 4 + 3], summer[3].colors[0 * 4 + 3], 'a texel repeated, its alpha its own');
   assert.equal(t[3].colors[(3 * 4 + 3) * 4 + 3], summer[3].colors[(1 * 2 + 1) * 4 + 3]);
   const w = read('src/scenes/groundSets.js');   // PIN MOVED (OW-HITCH): the world host's ground sets' home (HOST-SPLIT), uploading a few layers a breath
-  assert.match(w, /const layers = winter == null \? own\.layers : twinLayers\(own\.layers, \(await groundLayersOf\(winter, await getTexture\(winter\)\)\)\.layers\);\n\s+await stepsBreathing\(renderer\.uploadTileArraySteps\(key, layers\), breathe\);/);
+  assert.match(w, /const layers = winter == null \? own\.layers : twinLayers\(own\.layers, \(await groundLayersOf\(winter, await getTexture\(winter\)\)\)\.layers\);\n\s+await stepsBreathing\(renderer\.uploadTileArraySteps\(key, layers, turf\), breathe\);/);
   assert.equal(typeof RENDER.Renderer.prototype.makeTwinArray, 'undefined', 'no blit');
 });
 
@@ -567,7 +567,7 @@ test('PRECIP4 THE WIRING: a build settles the snow, then keeps every season it t
   assert.match(skin, /const pixelSeason = rec\.pixel\(sk\.groundMid - SEA_LEVEL_M, host\.season\);/);
   assert.equal((skin.match(/host\.season\b(?!sReady|sActive)/g) ?? []).length, 1, 'no re-skin line reads the host\'s season past it');
   // PIN MOVED (TESA-LANDS): the pixel's set its zone's dress of it past the Bay (scenes/pixelBuild.js landSetOf)
-  assert.match(b, /const groundArchive = landSetOf\(px, py, snowCover \? snowCover\.groundArchive\(climate, pixelSeason\) : getTerrainGroundArchive\(climate, pixelSeason\)\);/);
+  assert.match(b, /const regionalGround = landSetOf\(px, py, snowCover \? snowCover\.groundArchive\(climate, pixelSeason\) : getTerrainGroundArchive\(climate, pixelSeason\)\);/);
   // PIN MOVED (TESA-LANDS, AUDIT): the pixel's set and its neighbours' loaded together, each with its winter twin, every
   // one awaited before the pixel is drawn
   assert.match(b, /const ownSet = loadGroundSet\(groundArchive, pipeline, snowCover\?\.winterOf\(climate\) \?\? null\);/);
@@ -584,7 +584,7 @@ test('PRECIP4 THE WIRING: a build settles the snow, then keeps every season it t
   assert.equal(w.split('snowCover.drawOf(').length - 1, 4, 'both ground draws and both water lists');
   assert.equal(w.split('snowCover.arrayOf(').length - 1, 8, 'every reader of a pixel\'s set: its ground (both draws), its water (both lists), its shadow, the sea, the ring\'s sea, the border');
   assert.doesNotMatch(w, /renderer\.tileArrays\.get\(p\.groundArchive\)|renderer\.tileArrays\.get\(cell\.groundArchive\)/, 'no reader of the bare set the lane does not upload');
-  assert.match(w, /if \(snowCover\.on && snowCover\.buries\(p, lx, lz, h \+ t\[1\]\)\) return null;/);
+  assert.match(w, /if \(snowCover\.on && snowCover\.buries\(p, lx, lz, root, grassSnowPatch \?\?= \{\}\)\) return null;/);
   assert.match(w, /p\._stride === 1 && p\.tilemapBytes && \(snowCover\.on \|\| p\.season !== SEASON\.Winter\)/);
   assert.match(w, /seasons, siegeFieldsByTown, snowCover, snowfall, standPixelNpcs,/);
   assert.match(b, /seasons, siegeFieldsByTown, snowCover, snowfall, standPixelNpcs,/);

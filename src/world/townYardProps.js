@@ -6,6 +6,7 @@ import { blendRgb, image, noiseField, putTexel, rng } from './superDungeon/sdPix
 
 const { boards, beam, endGrain } = WORKSHOP_WOOD;
 const BARK = 143, SHALE = 144, SHADED_STONE = 145;
+export const WOODPILE_PAINT = Object.freeze({ bark: BARK, boards, endGrain });
 const ROPE = 5, SACK = 0, STRAW = 125, DARK_STONE = 128;
 const CLOTH = 151, NET_BODY = 152, MOSS = 153;
 const WEATHERED_BARK = 188;

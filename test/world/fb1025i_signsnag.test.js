@@ -268,9 +268,9 @@ test('SIGN-PASS with ARENA2, the report\'s case: TVRNBM04\'s tavern sign (43727)
 
 test('SIGN-PASS THE TOWN HOSTS: the world\'s town build and the exterior host stand every placed model\'s triangles and hand a sign\'s marks beside them (sightMarksOf, the one law), and the late gate carries them to the collider - no interior and no dungeon stands a sign (mutants: either host back to the whole mesh a body\'s)', () => {
   const pb = rd('src/scenes/pixelBuild.js'), ex = rd('src/scenes/exterior.js'), ls = rd('src/player/lateSolid.js');
-  assert.match(pb, /late\.add\(gateKey, cpu\.positions, cpu\.indices, local,\n[^\n]*\[0, 0, 0\]\)\), sight: sightMarksOf\(placed\.modelIdNum, cpu\) \}\);/);
+  assert.match(pb, /late\.add\(gateKey, solid\.positions, solid\.indices, local,\n[^\n]*\[0, 0, 0\]\)\), sight: sightMarksOf\(placed\.modelIdNum, solid\) \}\);/);
   assert.match(pb, /import \{ sightMarksOf \} from '\.\.\/world\/signSolid\.js';/);
-  assert.match(ex, /collider\.addMesh\(bucketKey, cpu\.positions, cpu\.indices, matrix, null, null, false, sightMarksOf\(placed\.modelIdNum, cpu\)\);/);
+  assert.match(ex, /collider\.addMesh\(bucketKey, \(cpu\.collision \?\? cpu\)\.positions, \(cpu\.collision \?\? cpu\)\.indices, matrix, null, null, false, sightMarksOf\(placed\.modelIdNum, cpu\.collision \?\? cpu\)\);/);
   assert.match(ex, /import \{ sightMarksOf \} from '\.\.\/world\/signSolid\.js';/);
   assert.match(ls, /const stand = \(key, h\) =>\n\s*collider\.addMesh\?\.\(key, h\.positions, h\.indices, h\.matrix, h\.translation, null, false, h\.sight\);/);
 });

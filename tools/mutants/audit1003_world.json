@@ -243,8 +243,8 @@
   {
     "name": "AUDIT1003-W6-PIXEL-UNHANDED",
     "file": "src/scenes/pixelBuild.js",
-    "old": "const gpu = await getGpuMesh(placed.modelIdNum, () => breather.breathe());",
-    "new": "const gpu = await getGpuMesh(placed.modelIdNum);",
+    "old": "let gpu = await getGpuMesh(placed.modelIdNum, () => breather.breathe());",
+    "new": "let gpu = await getGpuMesh(placed.modelIdNum);",
     "tests": [
       "test/world/audit1003_world.test.js"
     ]

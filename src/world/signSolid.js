@@ -63,10 +63,11 @@ const FLATS = new WeakMap();
  * flats (world/capitalShapes.js flatTriangles - its leaf sprays' cards and its lianas, once a model): a body passes
  * through a tree's leaves as through Daggerfall's own trees' flats, and a ray stops at them as at a sign's board.
  * @param {number} modelIdNum
- * @param {{ positions: ArrayLike<number>, indices: ArrayLike<number>, subMeshes?: ReadonlyArray<any> }} model its CPU mesh, as the host's model cache holds it
+ * @param {{ positions: ArrayLike<number>, indices: ArrayLike<number>, subMeshes?: ReadonlyArray<any>, sight?: Uint8Array }} model its CPU mesh, as the host's model cache holds it
  * @returns {Uint8Array | null}
  */
 export function sightMarksOf(modelIdNum, model) {
+  if (model?.sight) return model.sight;
   if (model && !FLATS.has(model)) FLATS.set(model, flatTriangles(model)); // CAPITAL-TREES: a capital tree's leaf sprays and lianas pass a body, as a sign's board
   const flats = model ? FLATS.get(model) : null;
   if (flats) return flats;

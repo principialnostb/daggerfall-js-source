@@ -14,7 +14,7 @@ import { SEA_LEVEL_M } from '../systems/weather/airTemperature.js';   // PRECIP4
 import { ARENA_BLOCK } from '../world/arena/arenaCity.js';
 import { armFlatAnim, FlatAnimator } from '../render/flatAnimation.js';
 import { billboardSize, BLOCK_FLATS_OFFSET_Y, centredBase, collectBlockFlats, isNatureArchive, NATURE_FLATS_Y } from '../world/rmbFlats.js';
-import { blockHillPatch, blockHillSeat, blockRockSeat, rootInsideBoulder, seatNatureFlat } from '../world/townStandIns.js';
+import { blockHillPatch, blockHillSeat, blockRockSeat, drawnHillStandIn, rootInsideBoulder, seatNatureFlat } from '../world/townStandIns.js';
 import { blockSolids } from '../world/flatFields.js';
 import { BODY } from '../world/windmillMesh.js';
 import { boxNearGate, gateSiteTest, pointNearGate, WOD_FLAT_GATE_CLEAR_M } from '../world/gate/gateClearance.js';
@@ -49,6 +49,13 @@ import { standVillageShrubFlats } from '../render/villageShrubFlats.js';
 import { VillagePlantClearance } from '../world/tamriel/villagePlantClearance.js';
 import { MAX_TREE_CLEARANCE, selectVillageTrees, villageTreeLitter } from '../world/tamriel/villageTrees.js';
 import { isHelbernar, treeFloorMap, villageMargins } from '../world/tamriel/helbernar.js';
+import { helbenarExteriorFor } from '../world/tamriel/helbenarStore.js';
+import { townHillFor, townHillGrass } from '../world/townHillFinishes.js';
+import { isStonefallsFamilyLocation, isStonefallsFamilyBuilding } from '../world/tamriel/stonefallsFamily.js';
+import { isStonefallsFence, stonefallsFence } from '../world/tamriel/stonefallsFences.js';
+import { installStonefallsMaterials } from '../world/tamriel/stonefallsMaterials.js';
+import { stonefallsFinishPlan, stonefallsExterior, stonefallsPaintExterior, holdStonefallsPictures } from '../world/tamriel/stonefallsExteriors.js';
+import { chimneyCapsByLot, isStonefallsFlue, stonefallsChimneys } from '../world/tamriel/stonefallsChimneys.js';
 import { landGroundSet, landKeyAt } from '../world/tamriel/tamrielLands.js';   // TESA-LANDS: a zone's dress of its ground
 import { SKYRIM_FLORA_ARCHIVE, SKYRIM_HANGING_RECORDS } from '../world/tamriel/skyrimFlora.js';   // Skyrim crossed plants + hanging moss
 import { isSkyrimMossRock, standSkyrimFlora } from '../world/tamriel/skyrimFloraMesh.js';
@@ -68,7 +75,7 @@ import { hasPort } from '../systems/travel/travelPorts.js';
 import { portIdOf } from '../world/worldWide/worldPorts.js';   // WW3: a port's one number
 import { HEIGHTMAP_DIMENSION, TERRAIN_SIZE } from '../world/terrain/terrainSampler.js';
 import { HOLD_FLATS, HOLD_MODELS, holdFireLights, holdModelMatrix, PRIVATEERS_HOLD_BLOCK } from '../world/worldOfDaggerfall/wodPrivateersHold.js';
-import { HOME_LOOK_BUILD_WAIT_MS, homeLookRemap } from '../world/homeLook.js';
+import { HOME_LOOK_BUILD_WAIT_MS, homeFacadeAppearance, refreshHomeFacade } from '../world/homeLook.js';
 import { homeLookSig } from '../net/homeLaw.js';
 import { insideRocks, rockFootprint } from '../world/terrain/terrainNature.js';
 import { isClimateFreeModel, NO_CLIMATE_REMAP, isSolidModel } from '../world/customModels.js';   // IC-GRAND: a far skyline is drawn, never solid
@@ -498,6 +505,7 @@ export function createPixelBuild(host) {
     const submergedRoot = readPond ? pondSubmergedAt(pondGround, readPond) : () => false;
     const flatLog = [], skinBlocks = [];
     const pixelLights = []; // archive-210 lanterns, pixel-local (R3)
+    const hillGrass = [];
     const pixelHearths = []; // HEARTH1: the braziers and fire bowls among them, pixel-local
     const pixelAnimals = []; // A4: archive-201 town animals, pixel-local {pos, sound}
     const pixelSprings = []; // SURV3: the mod's water sources - fountains and wells (212: 0, 2, 8, 9; 85: 0), the dry fountain (212: 3), the troughs (41220-41222) - pixel-local {pos, dry}
@@ -570,6 +578,9 @@ export function createPixelBuild(host) {
       setLastLocationKeyTo(dfLocation.regionIndex, dfLocation.locationIndex ?? 0);   // AUDIT-RR F32: WorldDataVariants' last key is THIS location's before its blocks are read - DFU reads the DFLocation right before RMBLayout (MapsFile.cs:999 sets it); the boot index here read every location and left the key on the last
       const loc = await stepsBreathing(layoutLocationSteps(dfLocation, maps, blocks, { enhanced: isEnhanced(), windmills: windmillsOn() }), () => breather.breathe());   // WM3: the pack's own switch; IC-STUTTER: a block a step
       locBlocks = loc.blocks;
+      const familyFinishes = isEnhanced() && isStonefallsFamilyLocation(px, py, dfLocation)
+        ? stonefallsFinishPlan(px, py, loc.blocks) : null;
+      const familyPictures = familyFinishes ? new Set() : null;
       const fabric = await townFabricFor(dfLocation, loc.blocks, { px, py, breathe: () => breather.breathe(), ground: townGround, paths });   // URBANIZER U3 (world/urban/townFabricStand.js): planned before its yards and its walkers are placed - TOWN-BOARDS: on the town's ground, the outline TS2 flattens, its painted roads its roads (TS10)
       // GOTHWAY-MONUMENT, STEWART-MONUMENT: a monument's spot, a function of the layout alone - found before the yards, which keep off it
       lefaySpot = farView ? null : monumentSpotOf(dfLocation, loc);
@@ -646,36 +657,105 @@ export function createPixelBuild(host) {
             windmills.push({ local, state: { angle: rotorPhase(px + local[12], py + local[14]) } });
           }
         }
+        const enhanced = isEnhanced();
+        const helbenarExteriors = enhanced && isHelbernar(px, py);
+        const townHills = enhanced ? new Map() : null;
+        const replacedChimneys = new Set();
+        const chimneyCaps = familyFinishes ? chimneyCapsByLot(b.layout.models) : null;
         for (const placed of b.layout.models) {
           // WM2f: the mill's companion building is part of an enhanced-skin
           // departure; the 1:1 lane must not see it.
           if (placed.enhancedOnly && !isEnhanced()) continue;
+          if (isStonefallsFlue(placed.modelIdNum) && replacedChimneys.has(placed.recordIndex)) continue;
           if (isHouseSign(placed, b, (id) => cpuModels.get(id)?.doors)) continue;   // HOUSE-SIGN: a shop's sign at a house's door does not stand
-          const gpu = await getGpuMesh(placed.modelIdNum, () => breather.breathe());   // AUDIT PRE-MERGE 1003 W6: a model built here breathes with the pixel (the colosseum's seal)
+          let gpu = await getGpuMesh(placed.modelIdNum, () => breather.breathe());   // AUDIT PRE-MERGE 1003 W6: a model built here breathes with the pixel (the colosseum's seal)
           if (!gpu) continue;
           const local = multiply(originMatrix, placed.matrix);
           markFixedPixelLocal(local);
-          const cpu = cpuModels.get(placed.modelIdNum);
-          const box = transformedAabb(archAabb(placed.modelIdNum, cpu.positions), local);
+          let cpu = cpuModels.get(placed.modelIdNum);
+          let visualId = placed.modelIdNum, visual = cpu;
+          const homeKey = Number.isSafeInteger(placed.recordIndex) ? makeBuildingKey(b.x, b.y, placed.recordIndex) : null;
+          const homeRow = homeKey != null ? townHomes?.get(homeKey) ?? null : null;
+          const homeLook = homeRow ? lookOfHome(homeTown, homeKey, homeRow) : null;
+          const privateFacade = homeRow && (homeLook || homeRow.mine || homeRow.keeper);
+          const nativeGpu = gpu;
+          let paintGpu = nativeGpu;
+          const exterior = enhanced && (townHillFor(placed.modelIdNum, groundArchive) ?? (helbenarExteriors && helbenarExteriorFor(placed, b)));
+          if (exterior) {
+            try {
+              const { modelId, collision, hill } = await exterior();
+              const replacementGpu = await getGpuMesh(modelId);
+              const replacementCpu = cpuModels.get(modelId);
+              if (replacementGpu && replacementCpu) {
+                visualId = modelId;
+                gpu = replacementGpu;
+                visual = replacementCpu;
+                if (hill) townHills.set(placed.modelIdNum, hill);
+                if (placed.modelIdNum === 156 || placed.modelIdNum === 205) replacedChimneys.add(placed.recordIndex);
+                if (placed.modelIdNum === 205 && plantClearance) {
+                  // Keep grass off the stone sill and the first pace outside the two cottage doors.
+                  const step = transformedAabb([-6.98, 0, -2.05, -5.47, 0, -.8], local);
+                  plantClearance.add(step[0], step[2], step[3], step[5]);
+                }
+                // The RMB record owns its entrance; the replacement owns its solid exterior.
+                cpu = { ...collision, doors: cpu.doors };
+              }
+            } catch (error) {
+              console.warn('[Helbenar] Using the ARCH3D exterior:', error);
+            }
+          } else if (familyFinishes && isStonefallsFence(placed.modelIdNum)) {
+            const fence = stonefallsFence(placed, cpu, px, py);
+            if (fence) {
+              visual = fence.model;
+              visualId = fence.id;
+              await holdStonefallsPictures(visual, familyPictures, getTexture, uploadRecord);
+              if (privateFacade || gpu.pixelFootprint) gpu = await pipeline.getGpuVisual(visualId, visual);
+              if (privateFacade) paintGpu = gpu;
+            }
+          } else if (familyFinishes?.has(placed) && isStonefallsFamilyBuilding(placed, b, cpu)) {
+            const variant = familyFinishes.get(placed);
+            const family = stonefallsExterior(cpu, variant);
+            await holdStonefallsPictures(family.model, familyPictures, getTexture, uploadRecord);
+            if (privateFacade) {
+              gpu = await pipeline.getGpuVisual(family.id, family.model);
+              if (family.model.roofCollision) {
+                const paint = stonefallsPaintExterior(cpu);
+                if (paint) paintGpu = await pipeline.getGpuVisual(paint.id, paint.model);
+              }
+            }
+            visualId = family.id;
+            visual = family.model;
+            const stack = stonefallsChimneys(visual, placed.matrix, chimneyCaps.get(placed.recordIndex), variant);
+            if (stack) {
+              await holdStonefallsPictures(stack, familyPictures, getTexture, uploadRecord);
+              addStatic(stack, local, true);
+              unionBox(transformedAabb(localAabb(stack.positions), local));
+              replacedChimneys.add(placed.recordIndex);
+            }
+            for (const solid of [stack, visual.roofCollision]) {
+              if (solid) late.add(key, solid.positions, solid.indices, local,
+                { translation: onFloatingFrame(host.state, ((o) => () => host.state.pixelTranslation(px, py, o))([0, 0, 0])) });
+            }
+          }
+          const box = transformedAabb(archAabb(visualId, visual.positions), local);
           // NOTICE-PANEL (scenes/townPanelHost.js): a town's board (RMBLayout's standalone 41739) does not stand - the town
           // panel under the compass is its press. Its place is kept, the very box a drawn model's is (AUDIT FB1029g R1: one
           // reckoning, so the siege field's Market every machine lays never drifts from where a board stood)
           if (isBulletinBoard(placed.modelIdNum)) { pixelBoards.push({ box, local }); continue; }
-          const climateFree = isClimateFreeModel(placed.modelIdNum);   // ARENA1: the colosseum - never swapped, nor a key of the pixel's table
-          if (!climateFree) await remapSubMeshes(gpu.subMeshes, texRemap, townClimateArchive, pipeline, townClimateBase);   // AUDIT PRECIP HOST-7: kept in the table's recipe under its climate
+          const climateFree = isClimateFreeModel(visualId);   // ARENA1: the colosseum - never swapped, nor a key of the pixel's table
+          if (!climateFree) await remapSubMeshes(visual.subMeshes, texRemap, townClimateArchive, pipeline, townClimateBase);   // AUDIT PRECIP HOST-7: kept in the table's recipe under its climate
           if (WATER_SOURCE_MODELS.includes(placed.modelIdNum)) pixelSprings.push({ pos: [local[12], local[13], local[14]], dry: false });   // SURV3: a trough is a water source
           unionBox(box);
           const entry = { gpu, local, _box: box, _order: placed.modelIdNum };   // EV6: sort key
           if (climateFree) entry.texRemap = NO_CLIMATE_REMAP;   // ARENA1: drawn by its own table (an empty one - never the pixel's)
           // HOME-LOOK / HOME-YARD
-          const homeKey = Number.isSafeInteger(placed.recordIndex) ? makeBuildingKey(b.x, b.y, placed.recordIndex) : null;
           if (homeKey != null) treeRoofs?.add(box[0],box[2],box[3],box[5]);
           const fencePiece = placed.modelIdNum >= 41206 && placed.modelIdNum <= 41208;
-          const rects = homeKey != null || (plantClearance && !fencePiece) ? footRectsAt(modelFeetOf(placed.modelIdNum, cpu), local) : null;
+          const rects = homeKey != null || (plantClearance && !fencePiece) ? footRectsAt(modelFeetOf(exterior ? visualId : placed.modelIdNum, cpu), local) : null;
           if (plantClearance) {
             if (fencePiece) {
               plantClearance.addFence(archAabb(placed.modelIdNum,cpu.positions),local);
-            } else {
+            } else if (!townHills?.has(placed.modelIdNum)) {
               for (const [x0,z0,x1,z1] of rects)
                 plantClearance.add(x0,z0,x1,z1);
             }
@@ -694,17 +774,20 @@ export function createPixelBuild(host) {
             if (!f && at) pixelHomeFrames.set(homeKey, { at, box: [...box], rects, grounds: [ground], type: bd?.buildingType ?? null, faction: bd?.factionId ?? 0, parts: [[cpu, local]], terraced: isFabricDoorId(placed.modelIdNum), block: b.blockName, record: placed.recordIndex });   // AUDIT RPT1026 J2: its models (hallBanners.js wallBehind); IC-BACKYARD: its block and record, its yard's
             else if (f) { for (let i = 0; i < 3; i++) { f.box[i] = Math.min(f.box[i], box[i]); f.box[i + 3] = Math.max(f.box[i + 3], box[i + 3]); } f.rects.push(...rects); f.grounds?.push(ground); f.parts?.push([cpu, local]); }
           }
-          const homeRow = homeKey != null ? townHomes?.get(homeKey) ?? null : null;
-          const homeLook = homeRow ? lookOfHome(homeTown, homeKey, homeRow) : null;
           // AUDIT: a painted home, or this account's, leaves the merge (PERF4 for every other); unpainted, the pixel's table
           // GUILD-YARD: and a guild's hall this character keeps - its painter tries a look on it as an owner's does
-          if (homeRow && (homeLook || homeRow.mine || homeRow.keeper)) {
-            entry._home = { bk: homeKey, sig: homeLookSig(homeLook), seq: 0 };
-            entry.texRemap = homeLook ? await homeLookRemap(gpu.subMeshes, texRemap, homeLook, pixelSeason, pipeline) : null;
+          if (privateFacade) {
+            entry._home = { bk: homeKey, seq: 0 };
+            if (gpu !== nativeGpu) {
+              entry._home.streetGpu = gpu;
+              entry._home.paintGpu = paintGpu;
+              await remapSubMeshes(paintGpu.subMeshes, texRemap, townClimateArchive, pipeline, townClimateBase);
+            }
+            await refreshHomeFacade(entry, homeLook, texRemap, pixelSeason, pipeline);
             pixelHomeKeys.add(homeKey);
           }
           models.push(entry);
-          if (!entry._home && !isStreetFountain(placed.modelIdNum) && !isCityGate(placed.modelIdNum) && cpu.normals && cpu.uvs) { addStatic(cpu, local, climateFree); entry._batched = true; }   // PERF4: the remap for this model's textures is in the map by now (awaited above); HOME-LOOK: a home stays out
+          if ((!exterior || visualId === placed.modelIdNum) && !entry._home && !isStreetFountain(placed.modelIdNum) && !isCityGate(placed.modelIdNum) && !gpu.pixelFootprint && visual.normals && visual.uvs) { addStatic(visual, local, climateFree); entry._batched = true; }
           await breather.breathe();   // PERF7: a warm build gives the frame back every few milliseconds
           // AUDIT 64 F14: a city gate takes a collider bucket of its own
           // (the pixel's shared bucket has no per-mesh removal), keyed
@@ -717,16 +800,19 @@ export function createPixelBuild(host) {
             const rk = placed.recordIndex;
             if (!pixelFirstModel.has(rk)) {
               pixelFirstModel.add(rk);
-              const sbox = staticBuildingBox(dfMeshSize(placed.modelIdNum));
+              const aabb = !exterior || visualId === placed.modelIdNum
+                ? staticBuildingWorldAabb(staticBuildingBox(dfMeshSize(placed.modelIdNum)), local)
+                : { min: box.slice(0, 3), max: box.slice(3, 6) };
               pixelBuildings.push({
                 recordIndex: placed.recordIndex, dfBlock: b.dfBlock, matrix: local,
-                aabb: staticBuildingWorldAabb(sbox, local),
+                aabb,
               });
             }
           }
           const gateKey = isCityGate(placed.modelIdNum) ? `${key}:gate:${pixelGates.length}` : key;
-          if (isSolidModel(placed.modelIdNum)) late.add(gateKey, cpu.positions, cpu.indices, local,
-            { translation: onFloatingFrame(host.state, ((o) => () => host.state.pixelTranslation(px, py, o))([0, 0, 0])), sight: sightMarksOf(placed.modelIdNum, cpu) });   // BLOOD1 AUDIT 3: the same; PERF-COL2: riding the floating origin; SIGN-PASS: a sign's board met by every ray, by no body
+          const solid = visual.baseCollision ?? cpu.collision ?? cpu;
+          if (isSolidModel(placed.modelIdNum)) late.add(gateKey, solid.positions, solid.indices, local,
+            { translation: onFloatingFrame(host.state, ((o) => () => host.state.pixelTranslation(px, py, o))([0, 0, 0])), sight: sightMarksOf(placed.modelIdNum, solid) });   // BLOOD1 AUDIT 3: the same; PERF-COL2: riding the floating origin; SIGN-PASS: a sign's board met by every ray, by no body
           if (dfLocation?.mapTableData?.locationType === LOCATION_TYPES.Graveyard && isTombstoneModel(placed.modelIdNum)) pixelGraves.push({ box, n: pixelGraves.length });   // SEARCH1: numbered in the build's own order - the same stone, the same key, every visit
           // AUDIT 64 F14: ...and the CITY GATES, stood standalone for
           // exactly the same reason (RMBLayout.cs:857) so
@@ -787,10 +873,14 @@ export function createPixelBuild(host) {
             }
           }
         }
-        const hillSeat = blockHillSeat(b.layout.models);   // TREES-SEATED: the block's hills as the port draws them, null for none of ours. No RMB ground plane on terrain (addGroundPlane = false).
+        const hillArt = id => townHills?.get(id) ?? drawnHillStandIn(id);
+        const hillSeat = blockHillSeat(b.layout.models, hillArt);
+        if (labGrass && townHills?.size) {
+          hillGrass.push(townHillGrass(b.layout.models, townHills, originMatrix[12], blockY, originMatrix[14]));
+        }
         // FIELD BUGS 2026-10-13e HILL-SEAT: the pads under what the author stood on those hills (laid into the seat, so the trees below stand on them too) - merged with the pixel's statics and solid in its bucket, both freed with the pixel (destroyPixel)
         const rocks = blockRockSeat(b.layout.models, id => cpuModels.get(id));
-        const hillPatch = blockHillPatch(hillSeat, b.layout.models, (m) => (m.enhancedOnly && !isEnhanced() ? null : cpuModels.get(m.modelIdNum)));
+        const hillPatch = blockHillPatch(hillSeat, b.layout.models, (m) => (m.enhancedOnly && !isEnhanced() ? null : cpuModels.get(m.modelIdNum)), hillArt);
         if (hillPatch) { addStatic(hillPatch, originMatrix, false); collider.addMesh(key, hillPatch.positions, hillPatch.indices, originMatrix, onFloatingFrame(host.state, ((o) => () => host.state.pixelTranslation(px, py, o))([0, 0, 0]))); unionBox(transformedAabb(localAabb(hillPatch.positions), originMatrix)); }
         // FIELD BUGS 2026-10-04d CROPS: a crop field's batch reads the climate (the second desert's plant is its own) and
         // keeps a metre off the block's solids - the models this build drew and collided just above (IsOverlapping)
@@ -892,13 +982,15 @@ export function createPixelBuild(host) {
       // streets' cobbles, its yards' fences and walls, its dead ends' walls, its woodpiles - one model at its origin, merged
       // and solid as its blocks' are, its Daggerfall pieces in the town's climate
       if (fabric) {
-        const gpuF = await getGpuMesh(fabric.modelId, () => breather.breathe()), cpuF = cpuModels.get(fabric.modelId);
+        const fabricId = familyFinishes && fabric.stonefallsModelId != null ? fabric.stonefallsModelId : fabric.modelId;
+        if (fabricId !== fabric.modelId) installStonefallsMaterials();
+        const gpuF = await getGpuMesh(fabricId, () => breather.breathe()), cpuF = cpuModels.get(fabricId);
         if (gpuF && cpuF) {
           await remapSubMeshes(gpuF.subMeshes, texRemap, townClimateArchive, pipeline, townClimateBase);
-          const local = trs(locLocal[0], locLocal[1], locLocal[2], 0, 0, 0), box = transformedAabb(archAabb(fabric.modelId, cpuF.positions), local);
+          const local = trs(locLocal[0], locLocal[1], locLocal[2], 0, 0, 0), box = transformedAabb(archAabb(fabricId, cpuF.positions), local);
           markFixedPixelLocal(local);
           unionBox(box);
-          const entry = { gpu: gpuF, local, _box: box, _order: fabric.modelId };
+          const entry = { gpu: gpuF, local, _box: box, _order: fabricId };
           models.push(entry);
           if (cpuF.normals && cpuF.uvs) { addStatic(cpuF, local, false); entry._batched = true; }
           late.add(key, cpuF.positions, cpuF.indices, local, { translation: onFloatingFrame(host.state, ((o) => () => host.state.pixelTranslation(px, py, o))([0, 0, 0])) });
@@ -1602,6 +1694,7 @@ export function createPixelBuild(host) {
       _skinGen: 0,
       townClimate: townClimateBase,   // DECOR-OUTDOOR: the climate its town's buildings wear - a yard's pieces wear it too (scenes/homeYards.js)
       waterSourceGrass: labGrass ? placedWaterSourceGrass(batches) : null,
+      hillGrass: hillGrass.length ? hillGrass : null,
       paths,   // GRASS-PATH1: which tiles the road painter wrote; null on a pixel built before the network arrived
       withRoads,   // ROADS 25: painted with the network present, or before it arrived (see below)
       _box: bounds,   // EV3: pixel-local presentation bounds (terrain + models + flats)
@@ -1831,12 +1924,13 @@ export function createPixelBuild(host) {
         const merged = await merge.finishSliced(() => breather.breathe());   // PERF-EXT23: a unit a breath, as the build's
         made.mesh = merged ? renderer.createMesh(merged, { bounds: merged.bounds }) : null;
       }
-      const homes = [];   // HOME-LOOK: [a home drawn on its own, its look's table in the season - null: the pixel's]
+      const homes = [];
+      const readLook = m => onlineHomes && p.homeTown ? lookOfHome(p.homeTown, m._home.bk, onlineHomes.homesIn(p.homeTown)?.get(m._home.bk) ?? null) : null;
       if (turns) {
         for (const m of p.models) {
           if (!m._home) continue;
-          const look = onlineHomes && p.homeTown ? lookOfHome(p.homeTown, m._home.bk, onlineHomes.homesIn(p.homeTown)?.get(m._home.bk) ?? null) : null;
-          homes.push([m, look ? await homeLookRemap(m.gpu.subMeshes, table, look, pixelSeason, pipeline) : null]);
+          const look = readLook(m);
+          homes.push([m, homeLookSig(look), await homeFacadeAppearance(m, look, table, pixelSeason, pipeline)]);
         }
       }
       const mill = turns && p.models.some((m) => m._mill) ? (await getWindmillMeshes(p.townClimate, pixelSeason === SEASON.Winter)).body : null;
@@ -1875,7 +1969,17 @@ export function createPixelBuild(host) {
       p._snow = rec.done(sk.usesSeason);
       p.texRemap = table;
       if (made.mesh !== undefined) { if (p.staticBatch) renderer.destroyMesh(p.staticBatch); p.staticBatch = made.mesh; }
-      for (const [m, map] of homes) { m._home.seq++; m.texRemap = map; }   // an ask of refreshHomeLooks under way is the old season's: spent
+      for (const [m, sig, appearance] of homes) {
+        const look = readLook(m);
+        if (homeLookSig(look) === sig) {
+          m._home.seq++;
+          m._home.sig = sig;
+          Object.assign(m, appearance);
+        } else {
+          // A preview changed while the season's meshes and textures were being prepared.
+          refreshHomeFacade(m, look, table, pixelSeason, pipeline, true).catch(() => {});
+        }
+      }
       if (mill) for (const m of p.models) if (m._mill) m.gpu = mill;
       if (flats) {
         for (const b of sk.batches) {

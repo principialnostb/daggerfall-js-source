@@ -618,7 +618,7 @@
   {
     "name": "AUDIT-PRECIP-HOST-7-the-homes-left",
     "file": "src/scenes/pixelBuild.js",
-    "old": "      for (const [m, map] of homes) { m._home.seq++; m.texRemap = map; }",
+    "old": "          Object.assign(m, appearance);",
     "new": "",
     "tests": [
       "test/scenes/audit_precip_host7.test.js"

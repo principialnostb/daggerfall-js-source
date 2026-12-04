@@ -155,8 +155,8 @@ function readPixelBlendState(gl) {
 }
 
 // Keep large close-up props from gaining detail just because they cover more of the screen.
-export function footprintBlockPixels(height, rows, fraction, referenceFraction, maxScale = 1.65) {
-  const scale = Math.min(maxScale, Math.max(1, Math.sqrt(fraction / referenceFraction)));
+export function footprintBlockPixels(height, rows, fraction, referenceFraction, maxScale = 1.65, minScale = 1) {
+  const scale = Math.min(maxScale, Math.max(minScale, Math.sqrt(fraction / referenceFraction)));
   return blockPixels(height, rows / scale);
 }
 
@@ -194,7 +194,7 @@ export function pixelLayout(renderer, vp, rows, corners, footprintProfile, onEmp
   const footprintPV = footprintProfile && corners ? mul4(renderer._proj, renderer._view, _pv) : null;
   const footprint = footprintPV ? screenRect(corners, footprintPV, vp[2], vp[3], 0) : null;
   const px = footprint
-    ? footprintBlockPixels(vp[3], rows, footprint[2] * footprint[3] / (vp[2] * vp[3]), footprintProfile.area, footprintProfile.maxScale)
+    ? footprintBlockPixels(vp[3], rows, footprint[2] * footprint[3] / (vp[2] * vp[3]), footprintProfile.area, footprintProfile.maxScale, footprintProfile.minScale)
     : blockPixels(vp[3], rows);
   if (px <= 1) return { px, rect: null };
   const vw = vp[2], vh = vp[3];

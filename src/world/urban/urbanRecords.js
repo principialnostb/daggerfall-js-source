@@ -19,6 +19,7 @@ export const URBAN_ART = Object.freeze({
   sandBrick: 205,
   logEnds: 206,
 });
+export const URBAN_WOODPILE = Object.freeze({ bark: 207, boards: 208, endGrain: 209 });
 
 /** A picture's [archive, record] - a shared one by its URBAN_ART name, a style's by its index and kind. */
 export const urbanArt = (name) => [URBAN_ARCHIVE, URBAN_ART[name]];

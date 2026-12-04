@@ -289,6 +289,7 @@ import { canopyLight, canopyKey, canopyMoon } from '../world/jungle/jungleCanopy
 import { createJungleFloorHost, floorPictures } from './jungleFloorHost.js';   // BANTHA2: the jungle's floor - a second field of the grass
 import { createSnowCoverHost } from './snowCoverHost.js';
 import { villageGrassAt, villageGrassBank, updateVillageMeadow } from '../world/tamriel/helbernar.js';
+import { hillSurfaceForGrass } from '../world/townHillFinishes.js';
 import { createGroundSets } from './groundSets.js';   // OW-HITCH: a ground set made and uploaded a breath at a time (HOST-SPLIT)   // PRECIP4: the snow the ground keeps, about the player
 import { realForestsOn, roadVergesOn, climateBlendOn, jungleOn, jungleHazeOn } from './shared.js';   // FOREST1: the Real forests switch, and the places the woods hide; VERGE1: the clear roadsides' switch; ECOTONE1: the blended climates'
 import { tamrielLandsOn, landformsOn, tamrielLandOn, tamrielTraceOn, etherSeaOn, etherCrossOutOn, arenaPlacesOn } from './shared.js';   // LANDFORM1-3: the Landforms switch; TAMRIEL2: the land beyond the Bay's; TAMRIEL3: the trace's door; ETHER-SEA: the Eltheric Ocean's
@@ -1095,7 +1096,7 @@ import { warmPrograms } from '../render/warmPrograms.js';
 import { ROTOR_HUB, advanceRotor, mountRotor, MILL_SOUND, millSoundPosition } from '../world/windmills.js';   // WM2b: the sails; WM4c: the hum
 import { BODY } from '../world/windmillMesh.js';   // WM2d: the tower, for the collider
 import { remapSubMeshes } from '../world/texRemap.js';   // WM3: the one climate/dungeon remap seam; AUDIT MENU-ORDER C3: a table named by its law
-import { homeLookRemap } from '../world/homeLook.js';   // HOME-LOOK: a painted house's own table
+import { refreshHomeFacade } from '../world/homeLook.js';
 import { createStandingHorses } from '../world/standingHorses.js';   // STAND-HORSE: the town's and the Stable's horses as the 3D horse
 import { isStandFlat, standFlatId, standFlatRecord } from '../world/standFlats.js';   // STAND-FLAT: a town horse and a person's flat no StaticNPC holds, a batch each
 import { DECOR_DRAW, decorCullVerdict, offerDecorFigures } from './decor/decorRoom.js';   // PERF-YARD: a placed piece's verdict, from the host's view test; MWNPC18: a yard's figures in their bodies
@@ -1105,7 +1106,6 @@ import { homeYardWallet } from './homeYards.js';   // INSTANCES' HOST-SPLIT: the
 import { loadIcon } from '../ui/textureCanvas.js';   // HOME-YARD: the decorator's pictures
 import { decorScanDeps } from '../systems/decor/decorScan.js';   // HOME-YARD: the catalogue's scan (DECOR-DUNGEON: one constructor for both hosts)
 import { DOOR_TYPE } from '../world/meshReader.js';   // ARENA1: the undercroft's stair is a dungeon entrance (DECOR-DUNGEON: GLOBAL_SCALE went with the yards' scan deps, systems/decor/decorScan.js)
-import { homeLookSig } from '../net/homeLaw.js';
 import { setAirGround, altitudeOfWorldY } from '../systems/weather/airTemperature.js'; import { lawAirGround } from '../systems/weather/airGround.js';   // PRECIP1: the air's map, and the player's height in it
 import { eventMinuteOfSky } from '../systems/skyCalendar.js';   // AUDIT PRECIP HOST-2: a trip's arrival, on the event clock the snow is read by
 import { setWeather, setHeardWeather, heardWeather, fallingWeather, currentWeather, currentWeatherRaw, tickWeather, weatherRespawn, applyClimateWeather, importClimateWeathers, weatherJumpStamp, setSharedWeather, rollClimateWeathersForDay, sampleWeatherField, weatherCrossingStamp, currentFieldCells, currentWeatherIntensity, currentCloudBase, currentWindApproach, currentMapSystems, sampleWeatherIndoors, weatherArrivalStamp, mapGround, precipLawOn, weatherSystemStamp, weatherPhaseFlip, systemWordOf } from '../systems/weather/weatherSim.js';
@@ -5884,12 +5884,7 @@ export async function bootWorld(canvas, renderer, params, status) { handHeroGend
       for (const m of p.models) {
         if (!m._home) continue;
         const look = lookOfHome(p.homeTown, m._home.bk, homes.get(m._home.bk));
-        const sig = homeLookSig(look);
-        if (sig === m._home.sig) continue;
-        m._home.sig = sig;
-        const seq = ++m._home.seq;
-        if (!look) { m.texRemap = null; continue; }   // the town's own: the pixel's table
-        homeLookRemap(m.gpu.subMeshes, p.texRemap, look, p.season, pipeline).then((map) => { if (m._home.seq === seq) m.texRemap = map; }, () => {});
+        refreshHomeFacade(m, look, p.texRemap, p.season, p.placeHold).catch(() => {});
       }
     }
   }
@@ -32566,7 +32561,10 @@ const _pixelOrder = [];   // NEAR-FIRST: the frame's pixel walk, nearest first -
         const ga = p.ecoGround ? borderGround(p, lx, lz) : p.groundArchive;
         const g = ga === p.groundArchive ? grass : grassRecords.get(ga);
         const village = !floor && landscapePlants && !!g?.has(2);
-        if (rec === 0 || !(village ? villageGrassAt(byte, lx / 6.4, lz / 6.4, p.paths?.[ti], g, p.plantClearance) : (floor ? floorRecords.get(ga) : g)?.has(rec)) || (!floor && jungleFloor?.claims(x, z))) return null;
+        const hill = !floor && hillSurfaceForGrass(p, lx, lz);
+        const grows = hill ? !!g?.has(2) && hill.grows && !p.paths?.[ti] && !p.plantClearance?.blocks(lx, lz, .48)
+          : village ? villageGrassAt(byte, lx / 6.4, lz / 6.4, p.paths?.[ti], g, p.plantClearance) : (floor ? floorRecords.get(ga) : g)?.has(rec);
+        if (rec === 0 || !grows || (!floor && jungleFloor?.claims(x, z))) return null;
         // GRASS-PATH1 (2026-09-19, Mac: "Grass shouldnt be on dirt
         // paths"): the road painter's own mask. A track across grass
         // writes 10/11/12/51 - the SAME records the natural dirt-grass
@@ -32609,9 +32607,10 @@ const _pixelOrder = [];   // NEAR-FIRST: the frame's pixel walk, nearest first -
         // is the ground's one law (FLORA-GROUND: the walker's and every
         // plant's, terrainSurface.js walkGroundAt).
         const h = p._bed?.pondFloor?.(lx, lz) ?? walkGroundAt(p.samples, lx, lz);
-        if (h <= sea) return null;
-        if (snowCover.on && snowCover.buries(p, lx, lz, h + t[1], grassSnowPatch ??= {})) return null;   // PRECIP4: no blade through the snow the ground shows there (AUDIT PRECIP HOST-9: at the blade's own height)
-        return h + t[1];
+        const root = (hill ? hill.y : h) + t[1];
+        if (root <= sea + t[1]) return null;
+        if (snowCover.on && snowCover.buries(p, lx, lz, root, grassSnowPatch ??= {})) return null;   // PRECIP4: no blade through the snow the ground shows there (AUDIT PRECIP HOST-9: at the blade's own height)
+        return root;
       };
       // GR4: the SAME lookup keep makes, answering with the tile's mean
       // colour instead of its height - so the root under a blade takes
@@ -32622,7 +32621,7 @@ const _pixelOrder = [];   // NEAR-FIRST: the frame's pixel walk, nearest first -
         const { p, t } = hit;
         const lx = x - t[0]; const lz = z - t[2];
         const tx = Math.floor(lx / 6.4); const tz = Math.floor(lz / 6.4);
-        const rec = p.tilemapBytes[tz * TERRAIN_TILE_DIM + tx] >> 2;
+        const rec = hillSurfaceForGrass(p, lx, lz)?.grows ? 2 : p.tilemapBytes[tz * TERRAIN_TILE_DIM + tx] >> 2;
         return groundMeanColour.get(p.ecoGround ? borderGround(p, lx, lz) : p.groundArchive)?.[rec] ?? null;   // ECOTONE1: the border's
       };
       // GRASS-LIT2: the ground's normal under a blade - the drawn surface's own (the near grid's vertex normals over the

@@ -115,6 +115,7 @@ export function pixelWorldDraw(r,kind,mesh,m,draw,opacity=1,alphaState=null,onEm
  const footprint=mesh?.pixelFootprint;
  const center = footprint ? footprint.bounds.center : mesh?.bounds;
  const corners = center ? worldCorners(r, m, center, footprint?.bounds.extent) : null;
+ if (footprint?.minScale < 1 && !grouped && pixelLayout(r,vp,rows,corners,footprint).px<=1) return false;
  // A one-pixel translucent draw still needs the native material's blending.
  if(opacity<1 && baseBlock<=1 && pixelLayout(r,vp,rows,corners,footprint).px<=1)return false;
  if(mesh?.pixelKind==='effect' && fixtureHidden(r,corners,blockPixels(vp[3],rows)+1))return true;

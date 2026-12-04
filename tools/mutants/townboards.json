@@ -65,7 +65,7 @@
   {
     "name": "TB-the-old-model-left-on-the-door",
     "file": "src/world/urban/townFabricStand.js",
-    "old": "    unregisterCustomModel(had.modelId);\n  } // its ground moved under it (the land or its roads landed): planned again",
+    "old": "    releaseFabricModels(had);\n  } // its ground moved under it (the land or its roads landed): planned again",
     "new": "  } // its ground moved under it (the land or its roads landed): planned again",
     "tests": [
       "test/world/urban/townboards.test.js"

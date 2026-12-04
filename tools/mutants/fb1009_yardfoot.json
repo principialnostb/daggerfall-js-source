@@ -111,7 +111,7 @@
   {
     "name": "FB1009-the-host-measures-the-box",
     "file": "src/scenes/pixelBuild.js",
-    "old": "const rects = homeKey != null || (plantClearance && !fencePiece) ? footRectsAt(modelFeetOf(placed.modelIdNum, cpu), local) : null;",
+    "old": "const rects = homeKey != null || (plantClearance && !fencePiece) ? footRectsAt(modelFeetOf(exterior ? visualId : placed.modelIdNum, cpu), local) : null;",
     "new": "const rects = [[box[0], box[2], box[3], box[5]]];",
     "tests": [
       "test/world/fb1009_yardfoot.test.js"

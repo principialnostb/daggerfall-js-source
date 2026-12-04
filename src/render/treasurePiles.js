@@ -26,6 +26,7 @@ import { buildDungeonRemains, currentDungeonRemainsParts, dungeonRemainsKind, du
 import { multiply, trs } from '../world/mat4.js';
 import { sphereInPlanes, spherePlanes } from './bounds.js';
 import { localAabb } from './frustum.js';
+import { meshPixelFootprint } from './meshPixelFootprint.js';
 
 import { RANDOM_TREASURE_ARCHIVE } from '../systems/loot/lootDataTables.js';
 import { furnishingMorrowind, releaseFurnishingMorrowind, markPlacedFurnishing } from './furnishingMorrowind.js';
@@ -134,6 +135,9 @@ export function acquireTreasureModel(renderer, record, remains = null, authored 
     // Stone burial shells keep the selected object grid as the camera approaches.
     if (record === 'coffin-shell') mesh.pixelFootprint = { bounds: data.aabb, area: .028, maxScale: 1.9 };
     if (isVioletSarcophagusShell(record) || record === VIOLET_SARCOPHAGUS_REMAINS) mesh.pixelBlockScale = 1.5;
+    if (isFittedPondProp(record.rackId ?? record) || record === '212:0') {
+      mesh.pixelFootprint = meshPixelFootprint(data.positions, { area: .025 });
+    }
     // Crop cells carry an explicit grid for the whole batch. Single props use their own projected bounds.
     if (!mesh.pixelFootprint && authored?.pixelBlockScale == null) {
       mesh.pixelFootprint = modelFootprint(data, mesh.pixelKind);

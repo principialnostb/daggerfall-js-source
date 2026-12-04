@@ -12,12 +12,18 @@ import { indexedAppearanceColor32 } from '../systems/appearanceDyes.js';
 import { isStreetFountain } from '../world/streetFountain.js';
 import { isTownFence, weatheredTownFence } from '../world/weatheredTownFence.js';
 import { WATERSIDE_ARCHIVE } from '../world/townWatersideArt.js';
+import { isTimberTable, refinishTimberTable } from '../world/timberTableFinish.js';
 import {classicPixelKind} from '../systems/worldPixelConfig.js';
+import { isEnhanced } from '../systems/uiSkin.js';
+import { isShopSignModel } from '../world/houseSigns.js';
+import { townShopSignArt } from '../world/townShopArt.js';
 import { TextureFile, LAST_CLASSIC_TEXTURE_ARCHIVE } from '../formats/textureFile.js'; import { changeMask } from '../formats/baseImageFile.js';   // HM1: the item icons' removeMask (one line: the cites below stand)
 import { FlatsFile } from '../formats/flatsFile.js';   // NPC1: captions + portrait indices
 import { isExteriorWindow } from '../world/climateSwaps.js';
 import { exteriorWindowMask } from '../world/exteriorGlass.js';   // WL1: a window DFU names whose glass is painted in its own colour
 import { standInWindowMask, facadeGlass } from '../world/imperialWindows.js';   // BLD: a stand-in wall that carries its own glass
+import { isHelbenarLitFacade } from '../world/tamriel/helbenarStore.js';
+import { isStonefallsLitFacade } from '../world/tamriel/stonefallsMaterials.js';
 import { isInteriorGlassArchive, interiorGlassMask, interiorWindowOf } from '../world/interior/interiorGlass.js';   // RW1: an interior's own glass
 import { isEmissive, FIRE_WALLS_ARCHIVE, FIRE_WALL_COLOR, FIRE_WALL_SCALE } from '../world/emissiveTextures.js';   // TextureReader's auto-emissive table (lit lanterns, fireplaces, fire daedra)
 import { dfMeshToModel } from '../world/meshReader.js'; import { patchSeams } from '../world/arch3dSeams.js';   // DUNGEON-SEAMS (one line: the cites below stand)
@@ -270,6 +276,10 @@ export function createDataPipeline({ renderer, arch, palette, fetch = fetchBytes
       renderer.uploadEmissionTexture(archive, record, exteriorWindowMask(archive, record, bitmap, t), { replacement, window: true });   // RW1: DFU's window mask - the rooms' glass from the street, the street's from inside (render/realWindows.js); WL1: the twelve DFU names whose glass is not 0xff, read off their own colour (world/exteriorGlass.js)
     } else if (ownGlass) {
       renderer.uploadEmissionTexture(archive, record, ownGlass, { replacement, window: true });
+    } else if (t.vendor && (isHelbenarLitFacade(archive, record) || isStonefallsLitFacade(archive, record)) && !hasPlayerReplacement(archive, record, 0)) {
+      // Only the painted panes in these opaque materials receive evening light.
+      const glow = decodedTexture(archive, record, 0, 'Emission');
+      if (glow) renderer.uploadEmissionTexture(archive, record, glow, { replacement });
     } else if (isEmissive(archive, record)) {
       // AUDIT 39 F49: THE AUTO-EMISSIVE ARM (MaterialReader.cs:419-423
       // -> TextureReader.cs:301-308 "Just reuse albedo map for basic
@@ -461,8 +471,17 @@ export function createDataPipeline({ renderer, arch, palette, fetch = fetchBytes
     }
     const dfMesh = patchSeams(modelIdNum, arch.getMesh(index));   // DUNGEON-SEAMS: the holes in Daggerfall's own stairs and ceilings closed - on a copy, the archive's mesh is shared
     for (const sm of dfMesh.subMeshes) await getTexture(sm.textureArchive);
-    const model = weatheredTownFence(modelIdNum, dfMeshToModel(dfMesh, getTextureSize));
-    if (isTownFence(modelIdNum)) await getTexture(WATERSIDE_ARCHIVE);
+    const classic = dfMeshToModel(dfMesh, getTextureSize);
+    if (isShopSignModel(modelIdNum) && isEnhanced()) {
+      const replacement = await townShopSignArt(modelIdNum, classic);
+      if (replacement) {
+        const gpu = await uploadModel(modelIdNum, replacement);
+        cpuModels.set(modelIdNum, { ...replacement, modelIdNum });
+        return gpu;
+      }
+    }
+    const model = refinishTimberTable(modelIdNum, weatheredTownFence(modelIdNum, classic));
+    if (isTownFence(modelIdNum) || isTimberTable(modelIdNum)) await getTexture(WATERSIDE_ARCHIVE);
     const pictures = [];   // PLACE-LRU: what this model's build put up, the model's to hold
     for (const sm of model.subMeshes) meshPicture(pictures, sm, () => uploadRecord(sm.textureArchive, sm.textureRecord, { opaque: true }));   // a mesh material: alphaIndex -1
     const gpu = renderer.createMesh(model);
@@ -525,6 +544,7 @@ export function createDataPipeline({ renderer, arch, palette, fetch = fetchBytes
     const pictures = [];
     for (const sm of model.subMeshes) meshPicture(pictures, sm, () => uploadRecord(sm.textureArchive, sm.textureRecord, { opaque: true }));
     const gpu = renderer.createMesh(model);
+    if (model.pixelFootprint) gpu.pixelFootprint = model.pixelFootprint;
     gpuMeshes.set(key, gpu);
     holds.meshBuilt(key, pictures);   // PLACE-LRU
     return gpu;
@@ -588,6 +608,10 @@ export function createDataPipeline({ renderer, arch, palette, fetch = fetchBytes
     const h = holds.place(kind, key);
     return {
       getGpuMesh: (modelIdNum, breathe = null) => { h.hold('mesh', modelIdNum); return getGpuMesh(modelIdNum, breathe); },
+      getGpuVisual: (modelId, model) => {
+        h.hold('mesh', modelId);
+        return cachedMesh(modelId, () => uploadModel(modelId, model));
+      },
       uploadRecord: (archive, record, opts) => {
         const { value, keys } = uploadsOf(() => uploadRecord(archive, record, opts));
         for (const k of keys) h.hold('tex', k);

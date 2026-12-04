@@ -100,7 +100,7 @@ import { frustumPlanes, aabbOutside, localAabb, transformedAabb, flatBatchAabb, 
 import { decorCullVerdict, DECOR_DRAW } from './decor/decorRoom.js';   // PERF-WAGON: the street's verdict on a cart's, a wagon's and a tent's box
 import { withMoonAmbient, lightStreetAt } from '../render/enhancedSky.js';   // EV5: secunda rides the ambient; WL1: the street lit by the clock
 import { drawCharacterSprite } from '../render/characterSprite.js';
-import { collectBlockFlats, billboardSize, mobileBillboardSize, centredBase, isNatureArchive, NATURE_FLATS_Y } from '../world/rmbFlats.js'; import { blockHillSeat, seatNatureFlat, blockHillPatch } from '../world/townStandIns.js';   // TREES-SEATED: a block's trees on the hills drawn under them; FIELD BUGS 2026-10-13e HILL-SEAT: and the pads under what its author stood on them
+import { collectBlockFlats, billboardSize, mobileBillboardSize, centredBase, isNatureArchive, NATURE_FLATS_Y } from '../world/rmbFlats.js'; import { blockHillSeat, seatNatureFlat, blockHillPatch, drawnHillStandIn } from '../world/townStandIns.js';   // TREES-SEATED: a block's trees on the hills drawn under them; FIELD BUGS 2026-10-13e HILL-SEAT: and the pads under what its author stood on them
 import { blockSolids } from '../world/flatFields.js';   // FIELD BUGS 2026-10-04d CROPS: a crop field keeps a metre off the block's solids
 import { modSetting, modSettingsOf } from '../systems/modSettings.js';
 import { timeScale as hccTimeScale } from '../systems/timeScale.js';   // AUDIT HCC: the runtime's Time.deltaTime rides Time.timeScale, as the motor's does   // SIB1: the mod's own switch; HCC: Horse Cart and Cargo's eight
@@ -260,6 +260,7 @@ import {
 import { ROTOR_HUB, rotorPhase, advanceRotor, mountRotor, MILL_SOUND, millSoundPosition } from '../world/windmills.js';   // WM4c: and the hum
 import { BODY } from '../world/windmillMesh.js';   // WM2d: the tower, for the collider
 import { remapSubMeshes } from '../world/texRemap.js';   // WM3: the one climate/dungeon remap seam
+import { standaloneTownHills } from '../world/townHillFinishes.js';
 import { isEnhanced, isEnhancedPlus } from '../systems/uiSkin.js';
 import { getPref } from '../systems/uiPrefs.js';   // WATER1: the water's switch
 import { monsterVolume } from '../systems/monsterVolume.js';   // MONSTER-VOL: a monster's pain cry rides the Audio tab's Monster Volume
@@ -504,6 +505,8 @@ export async function bootExterior(canvas, renderer, params, status) {
   }
   status(`loading ${modelIds.size} models`);
   await Promise.all([...modelIds].map((id) => getGpuMesh(id)));
+  const townHills = isEnhanced() ? await standaloneTownHills(modelIds, groundArchive, pipeline, dfmodGroundLayers) : null;
+  const hillArt = id => townHills?.get(id)?.hill ?? drawnHillStandIn(id);
   // Climate swap table over every submesh, exactly as the world's
   // per-pixel pass: pixels from the swapped archive, UVs from the
   // original (verbatim MaterialReader.ChangeClimate; missing-record
@@ -749,13 +752,14 @@ export async function bootExterior(canvas, renderer, params, status) {
       // NOTICE-PANEL: a town's board (RMBLayout's standalone 41739) does not stand. FLAGGED: the bench stands no town panel.
       // It runs no account service and no rumour mill, the panel's two halves (scenes/townPanelHost.js)
       if (isBulletinBoard(placed.modelIdNum)) continue;
-      const mesh = gpuMeshes.get(placed.modelIdNum);
+      const visualId = townHills?.get(placed.modelIdNum)?.modelId ?? placed.modelIdNum;
+      const mesh = gpuMeshes.get(visualId);
       if (!mesh) continue;
       const matrix = multiply(originMatrix, placed.matrix);
       if (WATER_SOURCE_MODELS.includes(placed.modelIdNum)) springs.push({ pos: [matrix[12], matrix[13], matrix[14]], dry: false });   // SURV3: a trough
-      const cpu = cpuModels.get(placed.modelIdNum);
-      const entry = { mesh, matrix, order: placed.modelIdNum, box: transformedAabb(archAabb(placed.modelIdNum, cpu.positions), matrix) };   // EV3; EV6: sort key
-      if (isClimateFreeModel(placed.modelIdNum)) entry.texRemap = NO_CLIMATE_REMAP;   // ARENA1: never the location's swap table
+      const cpu = cpuModels.get(visualId);
+      const entry = { mesh, matrix, order: placed.modelIdNum, box: transformedAabb(archAabb(visualId, cpu.positions), matrix) };   // EV3; EV6: sort key
+      if (isClimateFreeModel(visualId)) entry.texRemap = NO_CLIMATE_REMAP;   // ARENA1: never the location's swap table
       drawList.push(entry);
       // AUDIT 64 F11: the StaticBuilding for this subrecord, if this is
       // its first LOADED model (RMBLayout.cs:866-882).
@@ -780,11 +784,11 @@ export async function bootExterior(canvas, renderer, params, status) {
       // ticks below.
       const bucketKey = isCityGate(placed.modelIdNum)
         ? `gate:${b.dfBlock.index}:${placed.recordIndex}:${cityGates.length}` : 'world';
-      collider.addMesh(bucketKey, cpu.positions, cpu.indices, matrix, null, null, false, sightMarksOf(placed.modelIdNum, cpu));   // SIGN-PASS: a sign's board met by every ray, by no body
+      collider.addMesh(bucketKey, (cpu.collision ?? cpu).positions, (cpu.collision ?? cpu).indices, matrix, null, null, false, sightMarksOf(placed.modelIdNum, cpu.collision ?? cpu));   // SIGN-PASS: a sign's board met by every ray, by no body
       if (isCityGate(placed.modelIdNum)) {
         cityGates.push({ gate: makeCityGate(placed.modelIdNum), entry, matrix, bucketKey });
       }
-      colliderTris += cpu.indices.length / 3;
+      colliderTris += (cpu.collision ?? cpu).indices.length / 3;
       // Building models expose their static doors for E-transitions
       // (P7: the world's registry shape; matrices are already
       // world-space, so entries feed the machine unshifted).
@@ -854,9 +858,9 @@ export async function bootExterior(canvas, renderer, params, status) {
     // FIELD BUGS 2026-10-04d CROPS: a crop field's batch reads the location's climate and keeps a metre off the block's
     // solids - the models this host drew and collided just above (IsOverlapping)
     const fieldSolids = blockSolids(b.layout.models, (m) => (m.enhancedOnly && !isEnhanced()) || !gpuMeshes.get(m.modelIdNum) ? null : cpuModels.get(m.modelIdNum));
-    const blockFlats = layoutTownFlats(b.dfBlock, collectBlockFlats(b.dfBlock, natureArchive, { climateIndex: locClimateIndex, solid: fieldSolids }), fieldSolids), hillSeat = blockHillSeat(b.layout.models);   // TREES-SEATED: the block's hills as the port draws them, null for none of ours
+    const blockFlats = layoutTownFlats(b.dfBlock, collectBlockFlats(b.dfBlock, natureArchive, { climateIndex: locClimateIndex, solid: fieldSolids }), fieldSolids), hillSeat = blockHillSeat(b.layout.models, hillArt);
     // FIELD BUGS 2026-10-13e HILL-SEAT: the pads under what the author stood on those hills (laid into the seat, so the trees below stand on them too) - drawn and solid for the scene's life, as every model of this host's one location is (it never unloads it; the pipeline pins the fixed city for good)
-    const hillPatch = blockHillPatch(hillSeat, b.layout.models, (m) => ((m.enhancedOnly && !isEnhanced()) || !gpuMeshes.get(m.modelIdNum) ? null : cpuModels.get(m.modelIdNum)));
+    const hillPatch = blockHillPatch(hillSeat, b.layout.models, (m) => ((m.enhancedOnly && !isEnhanced()) || !gpuMeshes.get(m.modelIdNum) ? null : cpuModels.get(m.modelIdNum)), hillArt);
     if (hillPatch) { drawList.push({ mesh: renderer.createMesh(hillPatch), matrix: originMatrix, order: -2, box: transformedAabb(localAabb(hillPatch.positions), originMatrix) }); collider.addMesh('world', hillPatch.positions, hillPatch.indices, originMatrix); colliderTris += hillPatch.indices.length / 3; }
     const _people = new Set(collectExteriorNpcs(blockFlats));   // AUDIT TACT B3: the street's people are no cover (the streamed world's never are)
     for (const flat of blockFlats) {

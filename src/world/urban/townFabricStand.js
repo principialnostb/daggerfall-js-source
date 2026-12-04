@@ -26,6 +26,9 @@
 import { registerCustomModel, unregisterCustomModel } from '../customModels.js';
 import { LOCATION_TYPES } from '../../formats/mapsFile.js';
 import { provinceKeyBeyondBay } from '../tamriel/tamrielLand.js';
+import { isHelbernar } from '../tamriel/helbernar.js';
+import { isStonefallsFamilyLocation } from '../tamriel/stonefallsFamily.js';
+import { cottageLandingCells } from '../tamriel/helbenarCottageLots.js';
 import { CAPITALS, BLOCK_M, capitalBlockLift } from '../tamrielCapitals.js'; // SOLITUDE-RELIEF: a block's tier
 import { townWallGatesOf, townWallWaits, townWallOf, townWallCells } from '../townWalls.js'; // ROAD-FOLLOW: a wall still waiting for its roads plans no streets yet
 import { NAV_CELL } from '../city/cityNavigation.js';
@@ -151,6 +154,11 @@ export function fabricBlockOf(b) {
 const _fabrics = new Map(); // map id -> { plan, modelId, style, groundKey }
 let _next = 0;
 
+function releaseFabricModels(fabric) {
+  unregisterCustomModel(fabric.modelId);
+  if (fabric.stonefallsModelId != null) unregisterCustomModel(fabric.stonefallsModelId);
+}
+
 /** TOWN-BOARDS: the town's ground and its painted roads under its grid as a key (FNV-1a over its tiles, on and off each)
  *  - a plan is its town's and its ground's; '' where it has neither (a capital: its whole grid its own, before its roads
  *  land). @param {?ArrayLike<number>} ground @param {?ArrayLike<number>} paths @param {{x: number, y: number}} tilePos
@@ -193,7 +201,7 @@ export async function townFabricFor(dfLocation, blocks, { px, py, breathe = () =
   }
   if (had) {
     _fabrics.delete(mapId);
-    unregisterCustomModel(had.modelId);
+    releaseFabricModels(had);
   } // its ground moved under it (the land or its roads landed): planned again
   const at = new Map(blocks.map((b) => [b.y * ed.width + b.x, b]));
   // WALL-FLICKER (bible/03-World/Town-Shapes.md section 15): nothing of it where its wall stands - a gate's floor lies on the
@@ -210,7 +218,8 @@ export async function townFabricFor(dfLocation, blocks, { px, py, breathe = () =
     onRoad,
   });
   const { mains, ends, centre } = fabricEnds(dfLocation, grid.W, grid.H);
-  const steps = planSteps(grid, { ends, centre, seed: mapId, mains });
+  const landings = isHelbernar(px, py) ? cottageLandingCells(blocks, W) : null;
+  const steps = planSteps(grid, { ends, centre, seed: mapId, mains, landings });
   let r = steps.next();
   while (!r.done) {
     await breathe();
@@ -227,25 +236,27 @@ export async function townFabricFor(dfLocation, blocks, { px, py, breathe = () =
   // build that has it in hand and has not stood it yet (a later build on another ground plans it again)
   const meanwhile = _fabrics.get(mapId);
   if (meanwhile) return meanwhile;
-  const modelId = TOWN_FABRIC_MODEL_BASE + _next++;
   // SOLITUDE-RELIEF: a capital on a relief of its own lays each block's pieces on its block's tier (none elsewhere)
   const lift = CAPITALS[dfLocation.capital?.k]?.lift ? (bx, by) => capitalBlockLift(dfLocation, bx, by) : null;
-  const opts = (ctx) => ({ cobbles, classicModel: (id) => ctx?.classicModel?.(id) ?? null, lift });
-  registerCustomModel(
-    modelId,
-    (ctx) => townFabricModel(plan, style, opts(ctx)),
-    () => true,
-    {
+  const registerMesh = (stonefallsFences) => {
+    const id = TOWN_FABRIC_MODEL_BASE + _next++;
+    const opts = (ctx) => ({ cobbles, classicModel: (id) => ctx?.classicModel?.(id) ?? null, lift, stonefallsFences });
+    registerCustomModel(id, (ctx) => townFabricModel(plan, style, opts(ctx)), () => true, {
       needs: Object.values(FABRIC_PIECES),
-      buildSliced: (ctx, breathe) => townFabricModelSliced(plan, style, opts(ctx), breathe), // made a breath at a time as it was planned
-    },
-  );
-  const made = Object.freeze({ plan, modelId, style, groundKey, faces: fabricFaces(plan, style, cobbles).faces }); // AUDIT PROP-GROUND: what is laid, for its flats
+      buildSliced: (ctx, breathe) => townFabricModelSliced(plan, style, opts(ctx), breathe),
+    });
+    return id;
+  };
+  // Both skins share one street and navigation plan. Only the displayed
+  // mesh is built, with its own id so a skin change cannot reuse stale art.
+  const modelId = registerMesh(false);
+  const stonefallsModelId = isStonefallsFamilyLocation(px, py, dfLocation) ? registerMesh(true) : null;
+  const made = Object.freeze({ plan, modelId, stonefallsModelId, style, groundKey, faces: fabricFaces(plan, style, cobbles).faces });
   _fabrics.set(mapId, made);
   for (const [id, f] of _fabrics) {
     if (_fabrics.size <= TOWN_FABRIC_KEEP) break;
     _fabrics.delete(id);
-    unregisterCustomModel(f.modelId);
+    releaseFabricModels(f);
   }
   return made;
 }
@@ -297,6 +308,6 @@ export const fabricWalkShut = (shut, dfLocation) => {
 
 /** Test seam. */
 export function _resetTownFabrics() {
-  for (const f of _fabrics.values()) unregisterCustomModel(f.modelId);
+  for (const f of _fabrics.values()) releaseFabricModels(f);
   _fabrics.clear();
 }

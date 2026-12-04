@@ -591,7 +591,7 @@
   {
     "name": "PRECIP4-grass-through-the-snow",
     "file": "src/scenes/world.js",
-    "old": "if (snowCover.on && snowCover.buries(p, lx, lz, h + t[1], grassSnowPatch ??= {})) return null;",
+    "old": "if (snowCover.on && snowCover.buries(p, lx, lz, root, grassSnowPatch ??= {})) return null;",
     "new": "// grass through the snow",
     "tests": [
       "test/render/precip4_snowground.test.js"

@@ -326,8 +326,8 @@
   {
     "name": "PG-the-kept-faces-a-hamlet",
     "file": "src/world/urban/townFabricStand.js",
-    "old": "  const made = Object.freeze({ plan, modelId, style, groundKey, faces: fabricFaces(plan, style, cobbles).faces }); // AUDIT PROP-GROUND: what is laid, for its flats",
-    "new": "  const made = Object.freeze({ plan, modelId, style, groundKey, faces: fabricFaces(plan, style, false).faces }); // AUDIT PROP-GROUND: what is laid, for its flats",
+    "old": "const made = Object.freeze({ plan, modelId, stonefallsModelId, style, groundKey, faces: fabricFaces(plan, style, cobbles).faces });",
+    "new": "const made = Object.freeze({ plan, modelId, stonefallsModelId, style, groundKey, faces: fabricFaces(plan, style, false).faces });",
     "tests": [
       "test/world/urban/propground.test.js"
     ]

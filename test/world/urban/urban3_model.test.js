@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { cellRects, runSegment, pieceAlong, townFabricModel, FABRIC_PIECES, FABRIC_ROAD_Y, FABRIC_PAVE_Y, FABRIC_LAND_Y, FABRIC_WALL, FABRIC_DEAD_WALL, FABRIC_PILE } from '../../../src/world/urban/townFabricModel.js';
 import { FABRIC_KIND as K, edgeRuns } from '../../../src/world/urban/townFabric.js';
-import { URBAN_ARCHIVE, URBAN_STYLE_KEYS, URBAN_KINDS, URBAN_ART } from '../../../src/world/urban/urbanRecords.js';
+import { URBAN_ARCHIVE, URBAN_STYLE_KEYS, URBAN_KINDS, URBAN_ART, URBAN_WOODPILE } from '../../../src/world/urban/urbanRecords.js';
 import { MeshBuilder } from '../../../src/world/detStandIns.js';
 
 const C = 1.6;
@@ -148,8 +148,12 @@ test('URBANIZER U3 the model\'s yards: a fenced style\'s runs in Daggerfall\'s o
   const pillar = (x) => wall.some((t) => t.every((v) => Math.abs(v[0] - x) <= FABRIC_WALL.pillar / 2 + 1e-6 && v[1] <= FABRIC_WALL.pillarH + 1e-6) && t.some((v) => Math.abs(v[1] - FABRIC_WALL.pillarH) < 1e-6));
   assert.ok(pillar(8 * C) && pillar(10 * C), 'a pillar either side of the gate');
   // the woodpile: log ends to the yard and against the fence, FABRIC_PILE high
-  const ends = faces(w, URBAN_ARCHIVE, URBAN_ART.logEnds);
-  assert.equal(ends.length, 4, 'its two faces');
+  const ends = faces(w, URBAN_ARCHIVE, URBAN_WOODPILE.endGrain);
+  assert.ok(ends.length > 4, 'individual log ends');
+  assert.ok(faces(w, URBAN_ARCHIVE, URBAN_WOODPILE.bark).length > 4);
+  assert.ok(faces(w, URBAN_ARCHIVE, URBAN_WOODPILE.boards).length > 4);
+  assert.ok(w.subMeshes.every(part => Number.isInteger(part.textureRecord)));
+  assert.equal(faces(w, URBAN_ARCHIVE, URBAN_ART.logEnds).length, 0);
   for (const t of ends) for (const v of t) { assert.ok(v[2] >= 6 * C - 1e-6 && v[2] <= 7 * C, 'in its cell, against the fence'); assert.ok(v[1] <= FABRIC_PILE.h + 1e-6); }
 });
 

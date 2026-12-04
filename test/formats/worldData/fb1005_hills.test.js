@@ -19,6 +19,7 @@ import { ROW_CODECS } from '../../../src/formats/worldData/worldDataPack.js';
 import { blockFromJson } from '../../../src/formats/worldData/worldDataReplacement.js';
 import { layoutRmbBlock } from '../../../src/world/rmbLayout.js';
 import { RMBRP_HILLS, RMBRP_PIECES, blockHillSeat, hillMesh } from '../../../src/world/townStandIns.js';
+import { buildTownHill } from '../../../src/world/townHillFinishes.js';
 import { RMBRP_HILL_SHAPES, SHAPE_BEARINGS, SHAPE_RINGS } from '../../../src/world/rmbrpHillShapes.js';
 
 const drawn = (id) => (RMBRP_HILLS[id] ? RMBRP_PIECES[id]() : null);
@@ -141,6 +142,7 @@ test('HILL-SHAPES with ARENA2: over every block of both packs that stands a hill
   const arch = new Arch3dFile(); arch.load(rd('ARCH3D.BSA')); arch.autoDiscard = false;
   const quiet = console.log; console.log = () => {};
   const hung = [];
+  const finishedHills = new Map(Object.keys(RMBRP_HILLS).map(id => [Number(id), buildTownHill(Number(id))]));
   let blocksWithHills = 0, placed = 0;
   try {
     WDR._resetWorldDataReplacement();
@@ -167,6 +169,7 @@ test('HILL-SHAPES with ARENA2: over every block of both packs that stands a hill
       const { models: laid } = layoutRmbBlock(b, { enhanced: true });
       const seat = blockHillSeat(laid, drawn);
       if (!seat) continue;
+      const finishedSeat = blockHillSeat(laid, id => finishedHills.get(id));
       blocksWithHills++;
       for (const m of laid) {
         if (RMBRP_HILLS[m.modelIdNum]) continue;
@@ -177,10 +180,12 @@ test('HILL-SHAPES with ARENA2: over every block of both packs that stands a hill
         const mid = [(lo[0] + hi[0]) / 2, (lo[2] + hi[2]) / 2];
         if (lo[1] < 0.5 || seat.topAt(mid[0], mid[1]) === null) continue;   // on the plane, or on no hill
         placed++;
-        const gaps = [];
-        for (let u = 0; u <= 4; u++) for (let v = 0; v <= 4; v++) gaps.push(lo[1] - Math.max(0, seat.topAt(lo[0] + (hi[0] - lo[0]) * (0.25 + u / 8), lo[2] + (hi[2] - lo[2]) * (0.25 + v / 8)) ?? 0));
-        gaps.sort((a, b2) => a - b2);
-        if (gaps[12] > 1) hung.push(`${name} ${m.modelIdNum} ${gaps[12].toFixed(2)} m`);
+        for (const [mode, surface] of [['classic', seat], ['enhanced', finishedSeat]]) {
+          const gaps = [];
+          for (let u = 0; u <= 4; u++) for (let v = 0; v <= 4; v++) gaps.push(lo[1] - Math.max(0, surface.topAt(lo[0] + (hi[0] - lo[0]) * (0.25 + u / 8), lo[2] + (hi[2] - lo[2]) * (0.25 + v / 8)) ?? 0));
+          gaps.sort((a, b2) => a - b2);
+          if (gaps[12] > 1) hung.push(`${mode} ${name} ${m.modelIdNum} ${gaps[12].toFixed(2)} m`);
+        }
       }
     }
   } finally {

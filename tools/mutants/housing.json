@@ -304,17 +304,17 @@
   {
     "name": "HOME-LOOK-the-home-merged",
     "file": "src/scenes/pixelBuild.js",
-    "old": "          if (!entry._home && !isStreetFountain(placed.modelIdNum) && !isCityGate(placed.modelIdNum) && cpu.normals && cpu.uvs) {",
-    "new": "          if (!isStreetFountain(placed.modelIdNum) && !isCityGate(placed.modelIdNum) && cpu.normals && cpu.uvs) {",
+    "old": "&& !entry._home && !isStreetFountain(placed.modelIdNum)",
+    "new": "&& !isStreetFountain(placed.modelIdNum)",
     "tests": [
       "test/net/homelook.test.js"
     ]
   },
   {
     "name": "HOME-LOOK-the-older-ask-landing",
-    "file": "src/scenes/world.js",
-    "old": ".then((map) => { if (m._home.seq === seq) m.texRemap = map; }",
-    "new": ".then((map) => { m.texRemap = map; }",
+    "file": "src/world/homeLook.js",
+    "old": "    if (home.seq === seq) Object.assign(entry, ready);",
+    "new": "    Object.assign(entry, ready);",
     "tests": [
       "test/net/homelook.test.js"
     ]
@@ -662,8 +662,8 @@
   {
     "name": "HOME-LOOK-the-unpainted-unmerged",
     "file": "src/scenes/pixelBuild.js",
-    "old": "          if (homeRow && (homeLook || homeRow.mine || homeRow.keeper)) {",
-    "new": "          if (homeRow) {",
+    "old": "          if (privateFacade) {\n            entry._home",
+    "new": "          if (homeRow && homeLook) {\n            entry._home",
     "tests": [
       "test/net/homelook.test.js"
     ]

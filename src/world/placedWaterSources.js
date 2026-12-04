@@ -70,6 +70,7 @@ function wellCanopy(kit) {
     }
   }
   kit.box(beam, [-.482, .919, -.023], [.482, .962, .023], { uvScale: 3 });
+  const capHalfSpan = .055, capFoot = .928;
   for (const side of [-1, 1]) {
     const roof = (x, t, lift = 0) =>
       [x, ROOF_EAVE + (ROOF_RIDGE - ROOF_EAVE) * t + lift, side * ROOF_SPAN * (1 - t)];
@@ -88,8 +89,12 @@ function wellCanopy(kit) {
     for (const x of [-ROOF_LENGTH, ROOF_LENGTH]) {
       kit.sweep(beam, plank.map(([u, v]) => [u * .46, v * .63]), [roof(x, 0, -.008), roof(x, 1, -.012)]);
     }
-    kit.quad(SHINGLES, [-.498, .977, side * .044], [.498, .977, side * .044],
+    // The ridge cap laps down into both shingle slopes.
+    kit.quad(SHINGLES, [-.498, capFoot, side * capHalfSpan], [.498, capFoot, side * capHalfSpan],
       [.498, 1, 0], [-.498, 1, 0], out, true, [[0, .035], [1.75, .035], [1.75, .21], [0, .21]]);
+  }
+  for (const x of [-.498, .498]) {
+    kit.tri(SHINGLES, [x, capFoot, -capHalfSpan], [x, capFoot, capHalfSpan], [x, 1, 0], [Math.sign(x), 0, 0]);
   }
 }
 

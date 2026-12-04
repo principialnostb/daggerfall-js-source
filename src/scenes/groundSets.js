@@ -28,6 +28,7 @@ import { setExposure, CLASS_RECORDS } from '../world/tamriel/groundDress.js';   
 import { dressClient } from '../world/tamriel/groundDressClient.js';   // TESA-LANDS (AUDIT): dressed on its own worker
 import { tamrielLandsOn } from '../systems/landsSwitch.js';
 import { reliefLayer, helbernar } from '../world/tamriel/helbernar.js';
+import { holdTownHillGround } from '../world/townHillFinishes.js';
 import { LANDS, parseGroundSetKey } from '../world/tamriel/tamrielLands.js';
 
 /** TESA-LANDS (AUDIT): each dressed set's records' mean colours, by key - the module's, so they outlive the scene as the
@@ -81,6 +82,7 @@ export function createGroundSets({ renderer, getTexture: archiveTexture, labGras
       DRESSED_MEANS.set(groundArchive, own.layers.map(tileMeanColour));
     }
     if (groundDetail && !dress) own.layers = own.layers.map((layer, record) => reliefLayer(layer, record));
+    holdTownHillGround(groundArchive, own.layers);
     const layers = winter == null ? own.layers : twinLayers(own.layers, (await groundLayersOf(winter, await getTexture(winter))).layers);
     await stepsBreathing(renderer.uploadTileArraySteps(key, layers, turf), breathe);   // OW-HITCH: a few layers a breath
     // AUDIT GRASS-LIT2 B2: the grass's colours off THESE layers - the ones drawn - and not a second ask of the mod

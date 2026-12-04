@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { urbanPictures, installUrbanArt, _resetUrbanArt } from '../../../src/world/urban/urbanArt.js';
-import { URBAN_ARCHIVE, URBAN_KINDS, URBAN_ART, URBAN_STYLES, URBAN_STYLE_KEYS, PROVINCE_STYLE, styleOf, styleArt, urbanArt } from '../../../src/world/urban/urbanRecords.js';
+import { URBAN_ARCHIVE, URBAN_KINDS, URBAN_ART, URBAN_WOODPILE, URBAN_STYLES, URBAN_STYLE_KEYS, PROVINCE_STYLE, styleOf, styleArt, urbanArt } from '../../../src/world/urban/urbanRecords.js';
 import { CAPITAL_ARCHIVE } from '../../../src/world/capitalShapes.js';
 import { PROVINCE_OF_ID } from '../../../src/world/tamriel/tamrielLand.js';
 import { buildCastleDour, buildSolitudeDocks, WAREHOUSE_PLINTH, levelY } from '../../../src/world/capitalSolitude.js';
@@ -76,7 +76,11 @@ test('URBANIZER U2 the install: every picture on the texture door once, painted 
   const got = [];
   assert.equal(installUrbanArt({ addTextures: (e) => { got.push(...e); return e.length; } }), true);
   assert.equal(installUrbanArt({ addTextures: (e) => { got.push(...e); return e.length; } }), false);
-  assert.deepEqual(got.map((e) => e.record).sort((a, b) => a - b), records().sort((a, b) => a - b));
+  assert.deepEqual(got.map((e) => e.record).sort((a, b) => a - b), [...records(), ...Object.values(URBAN_WOODPILE)].sort((a, b) => a - b));
+  for (const record of Object.values(URBAN_WOODPILE)) {
+    const texture = await got.find(entry => entry.record === record).build();
+    assert.equal(texture.data.length, texture.width * texture.height * 4);
+  }
   assert.ok(got.every((e) => e.archive === URBAN_ARCHIVE && e.standIn));
   const img = await got[0].build();
   assert.equal(img.width, 64);

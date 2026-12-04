@@ -1,6 +1,7 @@
 import packed from './art/classicStreetLantern.json' with { type: 'json' };
 import { TORCH_ARCHIVE } from './torchModel.js';
 import { packedArtBytes as bytes } from './packedArtBytes.js';
+import { meshPixelFootprint } from '../render/meshPixelFootprint.js';
 
 const MATERIALS = [40, 41, 42];
 export { usesClassicStreetLantern } from './streetLanternPlacement.js';
@@ -19,14 +20,16 @@ export function createClassicStreetLantern(renderer) {
     startIndex += count;
     return part;
   });
+  const positions = new Float32Array(bytes(packed.positions).buffer);
   const mesh = renderer.createMesh({
-    positions: new Float32Array(bytes(packed.positions).buffer),
+    positions,
     normals: new Float32Array(bytes(packed.normals).buffer),
     uvs: new Float32Array(bytes(packed.uvs).buffer),
     indices: new Uint32Array(bytes(packed.indices).buffer),
     subMeshes,
   });
   mesh.pixelKind = 'objects';
+  mesh.pixelFootprint = meshPixelFootprint(positions, { area: .025 });
   // The single-arm fixture shares the vertex and index buffers with the street post.
   const single = { ...mesh, subMeshes: mesh.subMeshes.map((part, i) => ({ ...part, primitiveCount: packed.singleCounts[i] / 3 })) };
   return {

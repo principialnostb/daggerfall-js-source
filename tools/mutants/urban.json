@@ -345,8 +345,8 @@
   {
     "name": "U3M-the-gate-fenced",
     "file": "src/world/urban/townFabricModel.js",
-    "old": "  for (const run of runsOf(plan.fences)) {",
-    "new": "  for (const run of runsOf([...plan.fences, ...plan.gates])) {",
+    "old": "  for (const run of localWalls ? [] : runsOf(plan.fences)) {",
+    "new": "  for (const run of localWalls ? [] : runsOf([...plan.fences, ...plan.gates])) {",
     "tests": [
       "test/world/urban/urban3_model.test.js"
     ]
@@ -399,8 +399,8 @@
   {
     "name": "U3S-a-model-left-on-the-door",
     "file": "src/world/urban/townFabricStand.js",
-    "old": "    unregisterCustomModel(f.modelId);\n  }",
-    "new": "  }",
+    "old": "  for (const f of _fabrics.values()) releaseFabricModels(f);",
+    "new": "",
     "tests": [
       "test/world/urban/urban3_stand.test.js"
     ]
@@ -408,8 +408,8 @@
   {
     "name": "U3S-an-id-reused",
     "file": "src/world/urban/townFabricStand.js",
-    "old": "  const modelId = TOWN_FABRIC_MODEL_BASE + _next++;",
-    "new": "  const modelId = TOWN_FABRIC_MODEL_BASE + _fabrics.size;",
+    "old": "    const id = TOWN_FABRIC_MODEL_BASE + _next++;",
+    "new": "    const id = TOWN_FABRIC_MODEL_BASE + _fabrics.size;",
     "tests": [
       "test/world/urban/urban3_stand.test.js"
     ]
@@ -426,8 +426,8 @@
   {
     "name": "U3S-the-model-made-in-one-piece",
     "file": "src/world/urban/townFabricStand.js",
-    "old": "      buildSliced: (ctx, breathe) => townFabricModelSliced(plan, style, opts(ctx), breathe), // made a breath at a time as it was planned",
-    "new": "      buildSliced: null, // made a breath at a time as it was planned",
+    "old": "      buildSliced: (ctx, breathe) => townFabricModelSliced(plan, style, opts(ctx), breathe),",
+    "new": "      buildSliced: null,",
     "tests": [
       "test/world/urban/urban3_stand.test.js"
     ]

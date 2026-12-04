@@ -29,7 +29,7 @@
   {
     "name": "TREES-world-seat-not-built",
     "file": "src/scenes/pixelBuild.js",
-    "old": "const hillSeat = blockHillSeat(b.layout.models);",
+    "old": "const hillSeat = blockHillSeat(b.layout.models, hillArt);",
     "new": "const hillSeat = null;",
     "tests": [
       "test/world/fb1003b_trees.test.js"
@@ -47,7 +47,7 @@
   {
     "name": "TREES-exterior-seat-not-built",
     "file": "src/scenes/exterior.js",
-    "old": ", hillSeat = blockHillSeat(b.layout.models);",
+    "old": ", hillSeat = blockHillSeat(b.layout.models, hillArt);",
     "new": ", hillSeat = null;",
     "tests": [
       "test/world/fb1003b_trees.test.js"
