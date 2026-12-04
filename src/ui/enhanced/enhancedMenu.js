@@ -253,7 +253,7 @@ import '../../systems/featureLanes.js';   // FT18: the wind, the quick slots and
 // ACC1e: the account card at the head of the Online pane - the flow
 // thinks (ui/accountFlow.js, node-drivable), this draws it
 import { AccountFlow } from '../accountFlow.js';
-import { realmAccount } from '../../net/officialSession.js';
+import { installOfficialSession, realmAccount } from '../../net/officialSession.js';
 import { accountCard } from './enhancedAccount.js';
 import { skinCard } from '../skinCard.js';   // DISC23-B2: the skin, on the profile
 import { startCharacterStage } from '../../render/characterStage.js';   // PROFILE-SLOTS: the character on its stage, on the profile
@@ -1216,8 +1216,25 @@ function closeAccount() {
  *  and the Collections page's that reads the wardrobe and wears from it (ui/collections/wardrobePart.js). */
 const activeRealmAccount = () => serviceBase(appStorage()).replace(/\/$/, '') === 'https://accounts.daggerfalljs.dev' ? realmAccount : null;
 const newAccountFlow = (onChange) => (activeRealmAccount()?.AccountFlow ?? AccountFlow)({ io: { fetch: (...a) => globalThis.fetch(...a), base: serviceBase(appStorage()) }, storage: appStorage(), onChange });
+// Only the public account and online panes depend on the release client.
+function waitForRealm(host) {
+  if (realmAccount || serviceBase(appStorage()).replace(/\/$/, '') !== 'https://accounts.daggerfalljs.dev') return false;
+  const message = el('p', null, t('menu.realm.loadingClient', 'Loading online client…'));
+  host.append(message);
+  installOfficialSession().then(() => {
+    if (host.isConnected) render();
+  }).catch(error => {
+    message.textContent = t('menu.realm.clientFailed', 'Could not load the online client.');
+    console.error('[realm]', error);
+    const retry = el('button', null, t('menu.realm.retryClient', 'Retry'));
+    retry.onclick = () => location.reload();
+    host.append(retry);
+  });
+  return true;
+}
 function accountBody() {
   const host = el('div', 'acctmount');
+  if (waitForRealm(host)) return host;
   const fresh = !acctFlow;
   if (fresh) acctFlow = newAccountFlow(() => acctPaint?.());
   // PROFILE-MENU: the card's plate wears the corner mark's portrait and says whose face it is - the same character
@@ -1336,6 +1353,7 @@ function accountWindow() {
 // head and the relay to join ride the prefs shelf. The action boots
 // the world host with ?online beside ?load (main.js).
 function paneOnline(body) {
+  if (waitForRealm(body)) return;
   // ═══ ACC1h: THE PANE IS THE TILES ══════════════════════════════════
   //
   // Mac: "So the online pane should just be the new save panels,
@@ -4980,11 +4998,14 @@ function renderHome() {
     else if (shopOpen) {
       // SHOP: the shop's window, on the hourglass's own stage; its flow is the visit's, read on its first open
       const shstage = el('div', 'px-stage px-timersstage px-shopstage');
-      shopView = shopWindow(document, { flow: shopFlowOf, keep: shopKeep, onClose: closeShop, focus: shopFocusIn, wearer: shopBody, now: shopNow });
-      shopFocusIn = false;
-      shstage.append(shopView.root);
+      const waiting = waitForRealm(shstage);
+      if (!waiting) {
+        shopView = shopWindow(document, { flow: shopFlowOf, keep: shopKeep, onClose: closeShop, focus: shopFocusIn, wearer: shopBody, now: shopNow });
+        shopFocusIn = false;
+        shstage.append(shopView.root);
+      }
       home.append(shstage);
-      closeOnOutsideTap(home, '.px-shopwin', closeShop, { swallow: true });
+      closeOnOutsideTap(home, waiting ? '.px-shopstage' : '.px-shopwin', closeShop, { swallow: true });
       for (const n of [stage, home.querySelector?.('.px-profile'), mark, envelope, laurel, gem]) n?.setAttribute?.('inert', '');
     }
     // OT1 (Mac: "tapping outside of any UI closes the UI"): a tap on the
@@ -5307,7 +5328,7 @@ function pauseHoldings(body) {
     companions: (d) => drawCompanionsPage(d, render, { ...kit, kindName: enemyDisplayName, here: swornBodyOf, stars: typeof hooks.openRevenantStars === 'function' ? hooks.openRevenantStars : null }),   // COMPANION-ROSTER - RVN-STARS: a sworn one's stars, over this window
     revenants: (d) => drawRevenantsPage(d, render, { ...kit, player: playerEntity, kindName: enemyDisplayName }),   // REVENANT-PAGE
     stores: (d) => drawStoresPage(d, render, kit),   // PROF1
-    collections: (d) => drawCollectionsPage(d, render, { ...kit, player: playerEntity, account: newAccountFlow }),   // COLLECTIONS: the codex and the cards - COLLECTIONS-II: and the account's wardrobe, read through its own flow
+    collections: (d) => !waitForRealm(d) && drawCollectionsPage(d, render, { ...kit, player: playerEntity, account: newAccountFlow }),   // COLLECTIONS: the codex and the cards - COLLECTIONS-II: and the account's wardrobe, read through its own flow
   }[holdSec];
   draw?.(detail);
   wrap.append(detail);

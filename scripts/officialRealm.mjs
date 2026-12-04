@@ -44,6 +44,7 @@ export async function prepareOfficialRealm() {
   const entries = new Map(manifest.files.map(entry => [entry.path, entry]));
   const bundle = await rollup({
     input: 'realm-entry',
+    external: ['node:zlib'], // The release uses this only in Node, after checking DecompressionStream.
     treeshake: {moduleSideEffects:false},
     onwarn(warning, report) {
       if (warning.code === 'UNRESOLVED_IMPORT') throw new Error(warning.message);
@@ -52,12 +53,13 @@ export async function prepareOfficialRealm() {
     plugins: [{
       name:'official-game-pack',
       resolveId(id, importer) {
-        if (id === 'realm-entry' || id === 'assets/original-text-manager.js') return id;
+        if (id === 'realm-entry' || id === 'character-sessions' || id === 'assets/original-text-manager.js') return id;
         const name = id.startsWith('./') ? path.posix.join(path.posix.dirname(importer), id) : id;
         return entries.has(name) ? name : null;
       },
       load(id) {
-        if (id === 'realm-entry') return 'export { Fy as OnlineSession } from "assets/worldTick-D4tsyU5g.js"; export { O as AccountFlow, n as accountCard } from "assets/enhancedAccount-CGPsTb6y.js"; export { bindLanguage } from "assets/textManager-iTFX0q4J.js"; export { V as accountTokenMinter } from "assets/accountClient-YyVCFYlR.js";';
+        if (id === 'character-sessions') return 'export { openCharacter, attachCharacter } from "assets/world-C9ZtcBcp.js";';
+        if (id === 'realm-entry') return 'export const characterSessions = () => import("character-sessions"); export { Fy as OnlineSession } from "assets/worldTick-D4tsyU5g.js"; export { O as AccountFlow, n as accountCard } from "assets/enhancedAccount-CGPsTb6y.js"; export { bindLanguage } from "assets/textManager-iTFX0q4J.js"; export { V as accountTokenMinter, Ut as sessionPassFor, Ot as noteSessionPass, ft as forgetSessionPass } from "assets/accountClient-YyVCFYlR.js";';
         // Use the modded game's current language for account and relay messages.
         const textManager = 'assets/textManager-iTFX0q4J.js';
         if (id === textManager) return [
@@ -69,7 +71,10 @@ export async function prepareOfficialRealm() {
         ].join('\n');
         const f = entries.get(id === 'assets/original-text-manager.js' ? textManager : id);
         if (!f) return null;
-        return channel.decodeFile(f, pack.subarray(f.offset, f.offset + f.length)).toString('utf8');
+        const source = channel.decodeFile(f, pack.subarray(f.offset, f.offset + f.length)).toString('utf8');
+        // These two release functions share the socket acquired during character selection.
+        if (id === 'assets/world-C9ZtcBcp.js') return source + '\nexport { ntn as openCharacter, itn as attachCharacter };';
+        return source;
       },
     }],
   });

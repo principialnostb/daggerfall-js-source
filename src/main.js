@@ -135,6 +135,7 @@ async function boot() {
   // it. Every other path still gates first, exactly as before.
   let _data = null;
   const ensureData = () => (_data ??= (async () => {
+    if (params.has('online')) await import('./net/officialSession.js').then(m => m.installOfficialSession());
     await ensureArena2();
   })());
   // M-EXT: ?music opens the replacement-music pick. It goes through

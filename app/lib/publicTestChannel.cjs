@@ -60,6 +60,40 @@ function publicTestChannel({ userData, net, safeStorage, copy, emc, clientId, op
     return response.json();
   }
 
+  // The static index avoids the API rate limit for game and shell updates.
+  const indexUrl = 'https://raw.githubusercontent.com/' + repository + '/04.12-build/test-channel/04.12-releases.json';
+  let lastIndex;
+  let indexRequest;
+  async function readStaticIndex() {
+    try {
+      const response = await net.fetch(indexUrl, {
+        headers: { Accept: 'application/json' }, cache: 'no-cache', signal: AbortSignal.timeout(2500),
+      });
+      if (response.ok) {
+        const rows = await response.json();
+        if (Array.isArray(rows) && testRelease(rows)) {
+          lastIndex = { rows, time: Date.now() };
+          return rows;
+        }
+      }
+    } catch { /* GitHub's releases API can answer when the static host fails. */ }
+    return null;
+  }
+
+  function staticIndex() {
+    if (lastIndex && Date.now() - lastIndex.time < 15000) return Promise.resolve(lastIndex.rows);
+    indexRequest ??= readStaticIndex().finally(() => { indexRequest = undefined; });
+    return indexRequest;
+  }
+
+  async function releaseIndex(options) {
+    options?.signal?.throwIfAborted();
+    const rows = await staticIndex();
+    options?.signal?.throwIfAborted();
+    if (rows) return Response.json(rows);
+    return net.fetch(api + '?per_page=100', options);
+  }
+
   async function roster(token) {
     let rows;
     let sha;
@@ -309,11 +343,12 @@ function publicTestChannel({ userData, net, safeStorage, copy, emc, clientId, op
 
   return {
     action, authorizeUpdate, installDeveloperEmc, repository, page: 'https://github.com/' + repository + '/releases',
+    staticIndex,
     async releases(options) {
-      const response = await net.fetch(api + '?per_page=100', options);
+      const response = await releaseIndex(options);
       if (response.ok) {
         const rows = await response.clone().json();
-        publishedAssets = new Map(rows.filter((r) => !r.draft && !r.prerelease && /^dfo-1311-v13\.11\.\d+$/.test(r.tag_name))
+        publishedAssets = new Map(rows.filter((r) => !r.draft && !r.prerelease && /^dfo-0412-v13\.12\.\d+$/.test(r.tag_name))
           .flatMap((r) => r.assets ?? []).filter((a) => a.browser_download_url?.startsWith(downloadPrefix))
           .map((a) => [String(a.id), a.browser_download_url]));
       }
@@ -327,11 +362,11 @@ function publicTestChannel({ userData, net, safeStorage, copy, emc, clientId, op
       return net.fetch(download, options);
     },
     async setupLink() {
-      const release = testRelease(await json(await net.fetch(api + '?per_page=100', { signal: AbortSignal.timeout(12000) })));
-      const direct = release?.assets?.find((file) => file.name === 'DFO-13.11-Setup.exe')?.browser_download_url;
+      const release = testRelease(await json(await releaseIndex({ signal: AbortSignal.timeout(12000) })));
+      const direct = release?.assets?.find((file) => file.name === 'DFO-04.12-Setup.exe')?.browser_download_url;
       if (direct) return direct;
-      const tag = /<!-- setup-tag: (dfo-1311-v13\.11\.[1-9]\d*) -->/.exec(release?.body ?? '')?.[1];
-      return tag ? downloadPrefix + tag + '/DFO-13.11-Setup.exe' : undefined;
+      const tag = /<!-- setup-tag: (dfo-0412-v13\.12\.[1-9]\d*) -->/.exec(release?.body ?? '')?.[1];
+      return tag ? downloadPrefix + tag + '/DFO-04.12-Setup.exe' : undefined;
     },
   };
 }

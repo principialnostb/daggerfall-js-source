@@ -1,0 +1,141 @@
+name: 04.12 client
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [04.12-build]
+    paths-ignore: ['test-channel/04.12-releases.json']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: dfo-04-12-client-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.event.created == false && github.repository == 'principialnostb/daggerfall-js-source'
+    runs-on: windows-latest
+    env:
+      RELEASE_REPO: principialnostb/daggerfall-js-source
+      DFO_TEST_PUBLIC: 1
+      DFO_TEST_GITHUB_CLIENT_ID: ${{ vars.DFO_TEST_GITHUB_CLIENT_ID }}
+      DFO_TEST_OUTPUT: app/release/workflow-04.12
+    steps:
+      - run: git config --global core.autocrlf false
+        shell: pwsh
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            app/package-lock.json
+      - name: Find the public channel and published setup
+        id: setup
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $isPrivate = gh repo view $env:RELEASE_REPO --json isPrivate --jq .isPrivate
+          if ($LASTEXITCODE -or $isPrivate -ne 'false') { throw 'The build must target the public source repository.' }
+          $releases = gh release list --repo $env:RELEASE_REPO --limit 100 --exclude-drafts --exclude-pre-releases --json tagName | ConvertFrom-Json
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $previous = $releases | Where-Object tagName -Match '^dfo-0412-v13\.12\.[1-9]\d*$' |
+            Sort-Object { [version] $_.tagName.Substring(10) } -Descending | Select-Object -First 1
+          if (!$previous) { throw 'Publish the first 04.12 setup before enabling push releases.' }
+          $tag = $previous.tagName
+          $metadata = gh release view $tag --repo $env:RELEASE_REPO --json assets,body | ConvertFrom-Json
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ($metadata.assets.name -contains 'DFO-04.12-Setup.exe') {
+            $setupTag = $tag
+          } elseif ($metadata.body -match '<!-- setup-tag: (dfo-0412-v13\.12\.[1-9]\d*) -->') {
+            $setupTag = $Matches[1]
+          } else { throw 'Previous release has no installation reference.' }
+          "setup_tag=$setupTag" >> $env:GITHUB_OUTPUT
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          $source = git rev-parse "refs/tags/$tag^{}"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "source=$source" >> $env:GITHUB_OUTPUT
+          # Reserve numbers from surviving tags, including withdrawn releases.
+          $latestTagPatch = git tag --list 'dfo-0412-v13.12.*' |
+            Where-Object { $_ -match '^dfo-0412-v13\.12\.[1-9]\d*$' } |
+            ForEach-Object { ([version] $_.Substring(10)).Build } |
+            Measure-Object -Maximum
+          $patch = [math]::Max(([version] $tag.Substring(10)).Build, [int]$latestTagPatch.Maximum) + 1
+          "version=13.12.$patch" >> $env:GITHUB_OUTPUT
+          gh release download $tag --repo $env:RELEASE_REPO --pattern DFO-Online-game.json.gz --dir previous-04.12
+      - name: Check and stage the test client
+        shell: pwsh
+        run: |
+          npm ci
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm ci --prefix app --ignore-scripts
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run lint
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run types
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --test test/tooling/da13_gamechannel.test.js test/tooling/testBuildUpdates.test.js test/tooling/publicTestChannel.test.js
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --max-old-space-size=8192 .build-13.11-test-medium.mjs --stage-for-updates
+      - uses: actions/cache@v4
+        with:
+          path: .test-pack-cache
+          key: public-game-pack-v1-${{ github.sha }}
+          restore-keys: public-game-pack-v1-
+      - name: Pack the patch
+        shell: pwsh
+        env:
+          DFO_PACK_CACHE: .test-pack-cache
+          DFO_TEST_PREVIOUS_SOURCE: ${{ steps.setup.outputs.source }}
+          VERSION: ${{ steps.setup.outputs.version }}
+        run: |
+          node tools/prepareTestUpdate.mjs --game-only "$env:DFO_TEST_OUTPUT/stage" "$env:DFO_TEST_OUTPUT/assets" $env:VERSION previous-04.12/DFO-Online-game.json.gz
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Verify installer HTTPS on Windows Framework
+        if: hashFiles('app/release/workflow-04.12/assets/DFO-Test-Build-Setup.exe') != ''
+        shell: powershell
+        env:
+          PREVIOUS_TAG: ${{ steps.setup.outputs.setup_tag }}
+        run: ./tools/verifyTestSetupTls.ps1 -Setup "$env:DFO_TEST_OUTPUT/assets/DFO-Test-Build-Setup.exe" -PreviousTag $env:PREVIOUS_TAG
+      - name: Verify automatic shell replacement and restart
+        if: hashFiles('app/release/workflow-04.12/assets/latest.yml') != ''
+        shell: pwsh
+        run: node tools/verifyTestShellSwap.mjs "$env:DFO_TEST_OUTPUT/assets"
+      - name: Publish the public client
+        if: github.ref_name == '04.12-build'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.setup.outputs.version }}
+        run: |
+          $isPrivate = gh repo view $env:RELEASE_REPO --json isPrivate --jq .isPrivate
+          if ($LASTEXITCODE -or $isPrivate -ne 'false') { throw 'The build must target the public source repository.' }
+          $tag = "dfo-0412-v$env:VERSION"
+          $setupTag = '${{ steps.setup.outputs.setup_tag }}'
+          if (Test-Path "$env:DFO_TEST_OUTPUT/assets/DFO-04.12-Setup.exe") { $setupTag = $tag }
+          $setupUrl = "https://github.com/$env:RELEASE_REPO/releases/download/$setupTag/DFO-Test-Build-Setup.exe"
+          $title = "DFO Test Build $env:VERSION"
+          $description = "Test build from $env:GITHUB_SHA"
+          $subject = git log -1 --format=%s
+          if ($subject.StartsWith("$env:VERSION - ")) {
+            $title = $subject
+            $body = ((git log -1 --format=%b) -join "`n").Trim()
+            if ($body) { $description = $body }
+          }
+          $notes = "$description`n`n<details>`n<summary>Download setup</summary>`n`n[Download setup]($setupUrl)`n`n<!-- setup-tag: $setupTag -->`n</details>"
+          gh release create $tag --repo $env:RELEASE_REPO --target $env:GITHUB_SHA --latest=false --draft --title $title --notes $notes
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $files = (Get-ChildItem -LiteralPath "$env:DFO_TEST_OUTPUT/assets" -File).FullName
+          gh release upload $tag --repo $env:RELEASE_REPO @files
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          gh release edit $tag --repo $env:RELEASE_REPO --draft=false --latest=false
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node tools/publishTestChannel.mjs

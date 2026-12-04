@@ -1126,7 +1126,17 @@ export const realmNotYoursText = () => t('realm.notYours', 'This character does 
 /** Why a refused boot came back to the Online door: a character not the account's says so, a 4xx says the server
  *  cannot be found, any other failure of the service says it has issues, and a refusal this device made keeps its words. */
 export const realmBootRefusalText = (/** @type {{ error: string, status?: number }} */ refusal) =>
-  (refusal.error === 'no-realm-character' ? realmNotYoursText() : realmFailureText(refusal, { missing: true }) ?? realmRefusalText(refusal.error));
+  {
+  if (refusal.error === 'no-realm-character') return realmNotYoursText();
+  const status = refusal.status ?? 0;
+  if (status >= 400 && status < 500 && status !== 429 && refusal.error !== 'not-found') {
+    const reason = refusal.error === 'discord-again' || refusal.error === 'discord-only'
+      ? t('account.refusal.discordAgain', 'Sign in with Discord again to keep playing.')
+      : realmRefusalText(refusal.error);
+    return /^[a-z0-9-]{1,60}$/.test(refusal.error) ? `${reason} (HTTP ${status}, ${refusal.error})` : reason;
+  }
+  return realmFailureText(refusal, { missing: true }) ?? realmRefusalText(refusal.error);
+};
 /** A refused boot's word, kept across the reload for the Online door's popup. */
 export const noteRealmBootRefused = (/** @type {any} */ storage, /** @type {{ error: string, status?: number }} */ refusal) =>
   setRealmNotice(storage, realmBootRefusalText(refusal), { popup: true });

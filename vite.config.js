@@ -212,6 +212,27 @@ function buildTagMeta() {
 // custom domain (daggerfalljs.dev, U64) without a rebuild.
 import { prepareOfficialRealm } from './scripts/officialRealm.mjs';
 
+function officialRealmDev() {
+  let ready;
+  return {
+    name: 'official-realm-dev',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use('/official-realm/0.1.16336', (req, res, next) => {
+        const name = req.url.split('?')[0].slice(1);
+        if (!/^[A-Za-z0-9_-]+\.mjs$/.test(name)) return next();
+        ready ??= prepareOfficialRealm().catch(error => { ready = undefined; throw error; });
+        ready.then(() => {
+          const file = join(server.config.publicDir, 'official-realm/0.1.16336', name);
+          if (!existsSync(file)) return next();
+          res.setHeader('Content-Type', 'text/javascript');
+          createReadStream(file).on('error', next).pipe(res);
+        }).catch(next);
+      });
+    },
+  };
+}
+
 export default defineConfig({ worker: { format: "es" },
   base: './',
   // Client modules use native ESM. Discover third-party imports on demand instead
@@ -397,5 +418,5 @@ export default defineConfig({ worker: { format: "es" },
       },
     },
   },
-  plugins: [{ name: 'official-realm', buildStart: prepareOfficialRealm }, wolfMantleAssets(), devAssetWatch(), devLazyUrlGlobs(), arena2DevServer(), localMorrowindDevServer(), cosmeticsDevHost(), buildTagMeta(), landingHtml(), studioArtIndex(), firstVisitPinsPlugin(), floraPlaygroundAlias(), noImportedTopLevelAwait()],
+  plugins: [{ name: 'official-realm', apply: 'build', buildStart: prepareOfficialRealm }, officialRealmDev(), wolfMantleAssets(), devAssetWatch(), devLazyUrlGlobs(), arena2DevServer(), localMorrowindDevServer(), cosmeticsDevHost(), buildTagMeta(), landingHtml(), studioArtIndex(), firstVisitPinsPlugin(), floraPlaygroundAlias(), noImportedTopLevelAwait()],
 });

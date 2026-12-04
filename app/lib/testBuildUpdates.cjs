@@ -3,15 +3,15 @@
 const { GAME_FILES } = require('./gameChannel.cjs');
 const { isNewerRelease } = require('./updateCheck.cjs');
 
-const TEST_TAG = /^dfo-1311-v13\.11\.(0|[1-9]\d*)$/;
+const TEST_TAG = /^dfo-0412-v13\.12\.(0|[1-9]\d*)$/;
 const PART_SIZE = 1024 ** 3;
-const SETUP = 'DFO-13.11-Setup.exe';
+const SETUP = 'DFO-04.12-Setup.exe';
 const packPartName = (index) => `${GAME_FILES.pack}.${index + 1}`;
 
 function testReleases(releases) {
   return Array.isArray(releases)
     ? releases.filter((release) => !release?.draft && !release?.prerelease && TEST_TAG.test(release?.tag_name))
-      .map((release) => ({ ...release, tag_name: release.tag_name.replace('dfo-1311-v', 'app-v') }))
+      .map((release) => ({ ...release, tag_name: release.tag_name.replace('dfo-0412-v', 'app-v') }))
     : [];
 }
 
@@ -31,7 +31,7 @@ function assetOf(release, name) {
 }
 
 function testReleaseDownload(release, repository) {
-  const tag = release?.tag_name?.replace(/^app-v/, 'dfo-1311-v');
+  const tag = release?.tag_name?.replace(/^app-v/, 'dfo-0412-v');
   const releases = `https://github.com/${repository}/releases`;
   if (!TEST_TAG.test(tag)) return releases;
   return assetOf(release, SETUP) ? `${releases}/download/${tag}/${SETUP}` : `${releases}/tag/${tag}`;

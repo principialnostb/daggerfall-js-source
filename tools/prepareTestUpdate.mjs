@@ -95,7 +95,7 @@ async function packPublicSeed(dist, work) {
 }
 
 async function prepare(legacyPath, buildPath, outputPath, version, mode, reusablePath) {
-  if (!/^13\.11\.[1-9]\d*$/.test(version ?? '')) throw new Error('Expected a release version 13.11.<positive patch>');
+  if (!/^13\.12\.[1-9]\d*$/.test(version ?? '')) throw new Error('Expected a release version 13.12.<positive patch>');
   const legacy = resolve(legacyPath);
   const build = resolve(buildPath);
   const output = resolve(outputPath);
@@ -146,12 +146,12 @@ async function prepare(legacyPath, buildPath, outputPath, version, mode, reusabl
   const seedArchive = reusedPublicSeed ?? (publicBuild ? await packPublicSeed(dist, work) : await packSeed(legacy, files, work, output, reusable));
   const seed = await seedParts(seedArchive, output);
   await packReleaseGame(dist, work, output, { version, shell }, reusable);
-  const tag = 'dfo-1311-v' + version;
+  const tag = 'dfo-0412-v' + version;
   const lines = [publicBuild ? 'public:' + repository : repository, tag, zip + ' ' + await digest(join(output, zip)), publicBuild ? '-' : await digest(oldArchive), await digest(seedArchive), ...seed.map((p) => p.name + ' ' + p.sha256)];
   const config = join(work, 'setup.txt');
   writeFileSync(config, lines.join('\n'));
   const compiler = join(process.env.WINDIR, 'Microsoft.NET/Framework64/v4.0.30319/csc.exe');
-  execFileSync(compiler, ['/nologo', '/codepage:65001', '/target:winexe', '/reference:System.IO.Compression.dll', '/reference:System.IO.Compression.FileSystem.dll', '/reference:System.Web.Extensions.dll', '/reference:System.Drawing.dll', '/out:' + join(output, 'DFO-13.11-Setup.exe'), '/resource:' + config + ',setup.txt', join(root, 'tools/testUpdateSetup.cs')], { stdio: 'inherit' });
+  execFileSync(compiler, ['/nologo', '/codepage:65001', '/target:winexe', '/reference:System.IO.Compression.dll', '/reference:System.IO.Compression.FileSystem.dll', '/reference:System.Web.Extensions.dll', '/reference:System.Drawing.dll', '/out:' + join(output, 'DFO-04.12-Setup.exe'), '/resource:' + config + ',setup.txt', join(root, 'tools/testUpdateSetup.cs')], { stdio: 'inherit' });
   console.log(tag, output);
 }
 
@@ -240,23 +240,25 @@ function previousShell(previous, build, work) {
 
 
 async function packOnly(buildPath, outputPath, version, previousPath) {
-  if (!/^13\.11\.[1-9]\d*$/.test(version ?? '')) throw new Error('Expected a release version 13.11.<positive patch>');
+  if (!/^13\.12\.[1-9]\d*$/.test(version ?? '')) throw new Error('Expected a release version 13.12.<positive patch>');
   const build = resolve(buildPath);
   const output = resolve(outputPath);
-  const previous = parseManifestFile(readFileSync(previousPath));
+  const previous = previousPath ? parseManifestFile(readFileSync(previousPath)) : null;
   requirePublicStage(build);
   checkReleaseFiles(gameFilesOf(join(build, 'dist')));
   mkdirSync(output);
   const work = mkdtempSync(join(resolve(output, '..'), 'pack-'));
-  let shell = previousShell(previous, build, work);
+  let shell = previous ? previousShell(previous, build, work) : null;
   if (shell === null) {
     const { buildTestShell } = await import('./buildTestShell.mjs');
     shell = await buildTestShell({ build, work, output, version, stageShell, gameSeed, require });
   }
   const manifest = packGame(join(build, 'dist'), work, { version, shell, cacheDir: process.env.DFO_PACK_CACHE });
-  const delta = judgeDelta(previous, manifest);
-  if (delta.problems.length) throw new Error(delta.problems.join('\n'));
-  console.log(delta.said);
+  if (previous) {
+    const delta = judgeDelta(previous, manifest);
+    if (delta.problems.length) throw new Error(delta.problems.join('\n'));
+    console.log(delta.said);
+  }
   await split(join(work, GAME_FILES.pack), output, packPartName);
   cpSync(join(work, GAME_FILES.manifest), join(output, GAME_FILES.manifest));
 }

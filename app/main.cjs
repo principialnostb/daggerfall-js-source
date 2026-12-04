@@ -753,7 +753,7 @@ async function askUpdater() {
     const setup = await TEST_RELEASES.setupLink();
     const prefix = 'https://github.com/' + TEST_RELEASES.repository + '/releases/download/';
     const tail = setup?.startsWith(prefix) ? setup.slice(prefix.length) : '';
-    if (!/^dfo-1311-v13\.11\.[1-9]\d*\/DFO-13\.11-Setup\.exe$/.test(tail)) throw new Error('Invalid shell release');
+    if (!/^dfo-0412-v13\.12\.[1-9]\d*\/DFO-04\.12-Setup\.exe$/.test(tail)) throw new Error('Invalid shell release');
     autoUpdater().setFeedURL({ provider: 'generic', url: setup.slice(0, setup.lastIndexOf('/') + 1), useMultipleRangeRequest: false });
   }
   access?.throwIfAborted();
@@ -1295,7 +1295,7 @@ async function askGame() {
       if (TEST_CONFIG?.nsis) {
         const setup = await TEST_RELEASES.setupLink();
         access.throwIfAborted();
-        const shell = /\/dfo-1311-v(13\.11\.\d+)\//.exec(setup ?? '')?.[1];
+        const shell = /\/dfo-0412-v(13\.12\.\d+)\//.exec(setup ?? '')?.[1];
         if (shell && isNewerRelease(app.getVersion(), 'app-v' + shell)) return 'installer';
       }
       return 'current';

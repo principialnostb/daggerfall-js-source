@@ -31,7 +31,8 @@ test('the owner’s words: busy, issues, missing, contacting and OK', () => {
 });
 
 test('a refused Play: a 4xx says the server cannot be found, any other service failure says issues, a local refusal its own words', () => {
-  assert.equal(realmBootRefusalText({ error: 'auth', status: 401 }), realmMissingText());
+  assert.equal(realmBootRefusalText({ error: 'auth', status: 401 }), realmRefusalText('auth') + ' (HTTP 401, auth)');
+  assert.match(realmBootRefusalText({ error: 'discord-again', status: 403 }), /Discord.*403, discord-again/);
   assert.equal(realmBootRefusalText({ error: 'not-found', status: 404 }), realmMissingText());
   assert.equal(realmBootRefusalText({ error: 'server', status: 503 }), realmIssuesText(), 'a 5xx past the wait');
   assert.equal(realmBootRefusalText({ error: 'rate', status: 429 }), realmIssuesText(), 'a 429 past the wait');

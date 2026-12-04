@@ -1144,9 +1144,13 @@ export function forgetD1Bookmark() { _d1Mark = { secret: null, mark: null }; _d1
  *  is never sent one: it never handed one. */
 let _pass = { secret: /** @type {string|null} */ (null), pass: /** @type {string|null} */ (null) };
 /** The pass to send with a call under `secret` - null for none, or for another session's. */
-export function sessionPassFor(/** @type {string|null} */ secret) { return secret && _pass.secret === secret ? _pass.pass : null; }
+export function sessionPassFor(/** @type {string|null} */ secret) {
+  if (realmAccount) return realmAccount.sessionPassFor(secret);
+  return secret && _pass.secret === secret ? _pass.pass : null;
+}
 /** An answer under `secret` (`res`, a fetch Response) handed a pass: kept. An answer with none keeps the one held. */
 export function noteSessionPass(/** @type {string|null} */ secret, /** @type {any} */ res) {
+  if (realmAccount) return realmAccount.noteSessionPass(secret, res);
   let p = null;
   try { p = res?.headers?.get?.(SESSION_PASS_HEADER) ?? null; } catch { p = null; }   // a fake answer with no headers hands none
   if (secret && typeof p === 'string' && p) _pass = { secret, pass: p };
@@ -1154,7 +1158,10 @@ export function noteSessionPass(/** @type {string|null} */ secret, /** @type {an
 /** Forget the pass: a sign-out, a refusal of the session (`auth`), a call that could not be made (a preflight refusing the
  *  header - a service rolled back past SESSION-SIGN), and an answer to a call that changes the account a pass names under
  *  its secret (PASS_MOVES) - the next call asks without one. */
-export function forgetSessionPass() { _pass = { secret: null, pass: null }; }
+export function forgetSessionPass() {
+  realmAccount?.forgetSessionPass();
+  _pass = { secret: null, pass: null };
+}
 /** AUDIT PLAN-1000 E2: the calls whose answer moves what a pass says - a guest registered under the same secret is a pass's
  *  handle changed (a guest's pass answered `mail-needs-account` for four minutes), and a sign-in, a recovery, a new guest,
  *  a sign-out or a password changed move the session itself. */

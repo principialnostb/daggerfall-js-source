@@ -24,7 +24,7 @@ export async function buildTestShell({ build, work, output, version, stageShell,
   await require('@electron/asar').createPackage(seed, archive);
   const { build: pack, Platform, Arch } = require('electron-builder');
   const out = join(work, 'installer');
-  const tag = 'dfo-1311-v' + version;
+  const tag = 'dfo-0412-v' + version;
   await pack({ projectDir, targets: Platform.WINDOWS.createTarget('nsis', Arch.x64), publish: 'never', config: {
     appId: 'dev.dfo.test1311', electronVersion: require('electron/package.json').version,
     directories: { output: out }, npmRebuild: false,
@@ -46,6 +46,6 @@ export async function buildTestShell({ build, work, output, version, stageShell,
     '/target:winexe', '/reference:System.IO.Compression.dll', '/reference:System.IO.Compression.FileSystem.dll',
     '/reference:System.Web.Extensions.dll', '/reference:System.Drawing.dll', '/out:' + master,
     '/resource:' + config + ',setup.txt', require.resolve('../tools/testUpdateSetup.cs')]);
-  cpSync(master, join(output, 'DFO-13.11-Setup.exe')); // Existing clients request this exact name.
+  cpSync(master, join(output, 'DFO-04.12-Setup.exe')); // Existing clients request this exact name.
   return shell;
 }

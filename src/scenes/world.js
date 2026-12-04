@@ -55,7 +55,7 @@ import { arenaReplaysRestore } from '../systems/arena/arenaReplay.js';   // AREN
 import { createArenaGate, nearArenaGate } from './arena/arenaGate.js';   // ARENA3; ARENA4b: the Herald's choice and the pause door's banner too
 import { createArenaOnline } from './arena/arenaOnline.js';   // ARENA4: the arena online - the hall, a relay's bout, the boards and the receipts
 import { arenaFloorRoomOf } from '../net/arena/arenaLaw.js';   // ARENA4: a bout's room (ARENA4b: or the hour's exhibition's)
-import { accountArena, accountIliac, iliacRefusalText, onHomeOrders, accountGambit } from '../net/accountClient.js';   // ARENA4: the arena's records on the account service; CARDS10: Iliac Hand's season board; AUDIT CARDS-6 E14: and its refusals' own words
+import { DEFAULT_ACCOUNT_SERVICE, accountArena, accountIliac, iliacRefusalText, onHomeOrders, accountGambit } from '../net/accountClient.js';   // ARENA4: the arena's records on the account service; CARDS10: Iliac Hand's season board; AUDIT CARDS-6 E14: and its refusals' own words
 import { fighterIdentity } from '../systems/arena/arenaFighters.js';   // ARENA4: the relay's fighters billed by the bout's seed
 import { bossStandIn } from '../world/gate/gateBoss.js';   // ARENA4: my opponent's stand-in for the formulas
 import { closeArenaDoor, arenaDoorOpen } from '../ui/arena/arenaDoor.js'; import { createArenaSessionButton } from '../ui/arena/arenaSessionButton.js';   // HOTFIX 1003f: the session's button on the screen   // ARENA4: the window goes when a bout calls
@@ -1377,7 +1377,24 @@ export async function bootWorld(canvas, renderer, params, status) { handHeroGend
   const privateHost = privateBoot(params, publishBootParams, () => playerEntity.name);
   const realmNew = params.has('online') && params.has('realmnew');
   const realmIoNow = () => realmIo({ fetch: (u, i) => globalThis.fetch(u, i), storage: appStorage() });
-  const realmBoot = params.has('online') && params.has('realm') && params.has('load') ? await openRealmBoot({ io: realmIoNow(), id: params.get('realm') }, bootLoading) : null;
+  const joining = params.has('online') && params.has('realm') && params.has('load');
+  const realmAt = joining ? { io: realmIoNow(), id: params.get('realm') } : null;
+  let characterSessions = null;
+  if (realmAt && !privateHost && realmAt.io?.base.replace(/\/$/, '') === DEFAULT_ACCOUNT_SERVICE) {
+    const official = await import('../net/officialSession.js');
+    await official.installOfficialSession();
+    characterSessions = await official.realmAccount.characterSessions();
+  }
+  const realmBoot = !realmAt ? null : characterSessions
+    ? await characterSessions.openCharacter(realmAt, {
+      params,
+      words: {
+        now: () => bootLine('world'),
+        say: (line) => bootLoading.line(line),
+        back: (line) => bootLoading.line(line),
+      },
+    })
+    : await openRealmBoot(realmAt, bootLoading);
   if (realmBoot && !realmBoot.ok) { noteRealmBootRefused(globalThis.sessionStorage, realmBoot); exitToTitleMenu(); return; }
   const realmRefused = params.has('online') && !realmBoot && !realmNew;
   if (realmRefused) { params.delete('online'); publishBootParams(params); }
@@ -1385,7 +1402,10 @@ export async function bootWorld(canvas, renderer, params, status) { handHeroGend
   /** The playing tab's session over the realm character (systems/realmSaves.js): every save of it is the service's
    *  checkpoint (the composers' sink, scenes/shared.js realmSaveSink), and its end - another tab joined it, it was
    *  deleted, the account signed out - takes the player to the door with the reason. */
-  const realmSession = realmBoot ? createRealmSession({ io: realmIoNow(), id: params.get('realm'), lease: realmBoot.lease, seq: realmBoot.seq, gzip: realmBoot.gzip, onLost: (why) => realmLost(why) }) : null;   // REALM-GZIP: packed when the join said so
+  const sessionOptions = realmBoot && { ...realmAt, lease: realmBoot.lease, seq: realmBoot.seq, gzip: realmBoot.gzip, onLost: (why) => realmLost(why) };
+  const realmSession = !sessionOptions ? null : characterSessions
+    ? characterSessions.attachCharacter(sessionOptions, { entity: playerEntity })
+    : createRealmSession(sessionOptions);   // REALM-GZIP: packed when the join said so
   // LEGACY7 (bible/06-Systems/Legacy-Arc.md section 9): ONLINE, PROJECT LEGACY'S LINES ARE THE REALM'S - read into the
   // device's store before any save is restored (a death another device wrote stands here), written after each of the
   // device's writes; and the account's living realm characters, the question "is there a save of this member?" online
